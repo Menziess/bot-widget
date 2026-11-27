@@ -32,7 +32,7 @@ WRITERS = {"write_file", "edit", "shell", "delete_file"}
 PATH = re.compile(r"(?<![\w/\\.])(?:~|[A-Za-z]:)?(?:[\\/][\w.\-~]+){2,}|(?<![\w/\\.])~(?:[\\/][\w.\-~]+)+")
 
 SEARCHES = {"search", "find_files"}
-CHANGERS = {"write_file", "edit", "delete_file"}  # shell can change things too, but a shell call is also how a check runs
+CHANGERS = {"write_file", "edit", "delete_file", "memory_write", "memory_forget"}  # shell can change things too, but a shell call is also how a check runs
 
 # The user asking for something to be changed.
 CHANGE_ASK = re.compile(r"\b(write|create|change|fix|repair|delete|remove|schrijf|maak|wijzig|verwijder|repareer)\b",
@@ -51,8 +51,8 @@ CHANGE_NUDGE = ("The user asked you to {what} something, and no tool that can ch
                 "now with a tool, or say plainly that you did not.")
 CLAIM_NUDGE = ("You ended on a promise, or on a claim of work that this turn has no tool call for. Do it now "
                "with a tool call. If no tool can do it, say so plainly and do not invent a result.")
-VERIFY_NUDGE = ("You changed a file and have not looked at the result since. Check it now with a tool (read the file, "
-                "run its test, or check the status). Then answer once, in one or two short sentences: what you did, "
+VERIFY_NUDGE = ("You changed something and have not looked at the result since. Check it now with a tool (read the "
+                "file or the memories, run its test, or check the status). Then answer once, in one or two short sentences: what you did, "
                 "and that the check agreed or what it showed. Do not repeat the file's content.")
 SKILL_NUDGE = ("That message ended without a tool call. If the skill still has steps, do the next one now with a tool "
                "call. If you are finished call done, if you wait for the user's answer call wait_for_user, and if the "
@@ -86,7 +86,7 @@ class Turn:
     offered: set[str]
     skill_on: bool = False
     called: set[str] = field(default_factory=set)
-    unverified: bool = False  # a file was changed and no later step looked at anything
+    unverified: bool = False  # something was changed and no later step looked at anything
     tool_failed: bool = False  # the step before this one called tools, and every one failed
 
 

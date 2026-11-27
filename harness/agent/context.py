@@ -270,7 +270,7 @@ def build(store, bot: str, model_window: int = 0, model=None, workspace: str | N
         memories = memory_mod.retrieve_memories(query, workspace=ws_path or None)
         if memories:
             mem_lines = [
-                f"[{m['scope']}{' [' + m['topic'] + ']' if m.get('topic') else ''}] {m['text']}"
+                f"[{m['scope']}{' [' + m['topic'] + ']' if m.get('topic') else ''}] ({m['id']}) {m['text']}"
                 for m in memories
             ]
             twin_ids = memory_mod.overlapping(memories)
