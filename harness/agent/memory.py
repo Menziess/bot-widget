@@ -44,6 +44,9 @@ import uuid
 TOPIC_THRESHOLD = 0.15  # overlap score to reuse a topic
 RETRIEVE_TOP_K = 10     # max memories injected per request
 RETRIEVE_MAX_CHARS = 2048  # character cap for injected memory text
+# Two memories about one tool share most of the words of the shorter one; unrelated ones share almost none (measured on
+# real memories: 0.45 to 0.76 against 0.19 at most). shortcut: words, not meaning; upgrade to embeddings if it misfires.
+TWIN_OVERLAP = 0.4
 
 
 # ── ID helpers ──────────────────────────────────────────────────────
@@ -65,6 +68,25 @@ def _tokenise(text: str) -> set[str]:
     for word in re.findall(r"\b[A-Z][A-Z0-9]+(?:-[A-Z0-9]+)+\b", text):
         caps.add(word)
     return words | caps
+
+
+def _shared(a: str, b: str) -> float:
+    """How much of the shorter text's words the other one has too."""
+    ta, tb = _tokenise(a), _tokenise(b)
+    return len(ta & tb) / min(len(ta), len(tb)) if ta and tb else 0.0
+
+
+def twins(text: str, entries: list[dict] | None = None) -> list[dict]:
+    """The memories, in every scope and every workspace, that say much the same as *text*."""
+    return [e for e in (list_memories(None) if entries is None else entries)
+            if _shared(text, e.get("text", "")) >= TWIN_OVERLAP]
+
+
+def overlapping(entries: list[dict]) -> list[str]:
+    """The ids among *entries* that have a twin among them: the memories to merge."""
+    return [a["id"] for i, a in enumerate(entries)
+            if any(_shared(a.get("text", ""), b.get("text", "")) >= TWIN_OVERLAP
+                   for j, b in enumerate(entries) if j != i)]
 
 
 def _overlap_score(a: str, b: str) -> float:
@@ -162,10 +184,11 @@ def write_memory(text: str, scope: str = "user", topic: str = "",
 
 def retrieve_memories(query: str, top_k: int = RETRIEVE_TOP_K,
                       max_chars: int = RETRIEVE_MAX_CHARS,
-                      workspace: str | None = None) -> list[dict]:
+                      workspace: str | None = None, everywhere: bool = False) -> list[dict]:
     """Score all memories against *query* and return the top-k, capped at *max_chars*.
 
-    Topics that match the query get a 2× boost.
+    Topics that match the query get a 2× boost. *everywhere* looks in every workspace's project memories too, which
+    managing memories needs and a turn's own context does not.
     """
     q_tokens = _tokenise(query)
     if not q_tokens:
@@ -174,8 +197,8 @@ def retrieve_memories(query: str, top_k: int = RETRIEVE_TOP_K,
     # Determine the best topic for this query.
     best_topic = _pick_topic(query, workspace)
 
-    all_entries: list[dict] = []
-    for scope in ("user", "project", "topic"):
+    all_entries: list[dict] = list_memories(None) if everywhere else []
+    for scope in () if everywhere else ("user", "project", "topic"):
         path = _memory_path(scope, workspace)
         if path is None:
             continue
@@ -370,8 +393,14 @@ def memory_write_tool(workspace: str | None = None):
         if not text:
             return "Nothing to write."
         replaces = str(arguments.get("id") or "").strip()
-        if replaces:
-            return update_memory(replaces, text, str(arguments["topic"]) if "topic" in arguments else None, workspace)
+        if replaces:  # any memory by its id, whichever workspace it was made in
+            return update_memory(replaces, text, str(arguments["topic"]) if "topic" in arguments else None)
+        like = [] if arguments.get("separate") else twins(text)
+        if like:
+            shown = "\n".join(f"({e['id']}) {e['text'][:120]}" for e in like[:5])
+            return ("Not stored: memories on this subject exist already:\n" + shown + "\nMerge into one: memory_write "
+                    "with the id of the one to keep and the combined text, then memory_forget the others. If this is "
+                    "a different subject, call again with separate=true.")
         scope = str(arguments.get("scope") or "user")
         if scope not in ("user", "project", "topic"):
             scope = "user"
@@ -393,6 +422,7 @@ def memory_write_tool(workspace: str | None = None):
                 "scope": {"type": "string", "enum": ["user", "project", "topic"]},
                 "topic": {"type": "string"},
                 "id": {"type": "string"},
+                "separate": {"type": "boolean"},
             },
             "required": ["text"],
         },
@@ -401,14 +431,14 @@ def memory_write_tool(workspace: str | None = None):
     )
 
 
-def memory_read_tool(workspace: str | None = None):
+def memory_read_tool():
     """Return a Tool for memory_read."""
     from harness.agent.tools import Tool
 
     def run(arguments: dict) -> str:
         query = str(arguments.get("query") or "").strip()
         # A question like "which memories do you have?" shares no word with any memory: list them instead.
-        results = (query and retrieve_memories(query, workspace=workspace)) or list_memories(workspace)[:RETRIEVE_TOP_K]
+        results = (query and retrieve_memories(query, everywhere=True)) or list_memories(None)[:RETRIEVE_TOP_K]
         if not results:
             return "(no memories)"
         lines = []
@@ -431,7 +461,7 @@ def memory_read_tool(workspace: str | None = None):
     )
 
 
-def memory_forget_tool(workspace: str | None = None):
+def memory_forget_tool():
     """Return a Tool for memory_forget."""
     from harness.agent.tools import Tool
 
@@ -439,7 +469,7 @@ def memory_forget_tool(workspace: str | None = None):
         target = str(arguments.get("target") or arguments.get("id") or arguments.get("text") or "").strip()
         if not target:
             return "Nothing to forget."
-        return forget_memory(target, workspace)
+        return forget_memory(target)
 
     return Tool(
         "memory_forget",
@@ -462,6 +492,6 @@ def memory_tools_for(workspace: str | None = None) -> list:
     """Return the three memory tools."""
     return [
         memory_write_tool(workspace),
-        memory_read_tool(workspace),
-        memory_forget_tool(workspace),
+        memory_read_tool(),
+        memory_forget_tool(),
     ]

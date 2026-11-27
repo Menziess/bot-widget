@@ -273,7 +273,10 @@ def build(store, bot: str, model_window: int = 0, model=None, workspace: str | N
                 f"[{m['scope']}{' [' + m['topic'] + ']' if m.get('topic') else ''}] {m['text']}"
                 for m in memories
             ]
-            _push("system", "Relevant memories:\n" + "\n".join(mem_lines))
+            twin_ids = memory_mod.overlapping(memories)
+            merge = (f"\nThese overlap, ids {', '.join(twin_ids)}: merge them with memory_write and one id, then "
+                     "memory_forget the others." if twin_ids else "")
+            _push("system", "Relevant memories:\n" + "\n".join(mem_lines) + merge)
     except Exception:
         pass  # memory errors must never break the turn
 

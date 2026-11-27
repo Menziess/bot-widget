@@ -328,6 +328,39 @@ class MemoryTools(unittest.TestCase):
         items = list_memories()
         self.assertEqual([m["text"] for m in items], ["better way"])
 
+    SCRIPT = "Slack draait in Chrome. Gebruik het watch-slack script: python3 slack.py <commando>. Commando's: me, channels, history, search, send."
+    SKILL = ("watch-slack skill: logs en interactie. Slack draait in Chrome, niet als app. Het script slack.py heeft de "
+             "commando's me, channels, history, search en send. Log: channel.err en agent.log in de skill map.")
+
+    def test_a_memory_that_repeats_one_that_exists_is_not_stored_but_names_it(self):
+        tool = memory_write_tool()
+        first = tool.run({"text": self.SCRIPT})
+        self.assertIn("Stored", first)
+        refused = tool.run({"text": self.SKILL, "scope": "project"})
+        self.assertIn("Not stored", refused)
+        self.assertIn(list_memories()[0]["id"], refused)
+        self.assertEqual(len(list_memories()), 1)
+        self.assertIn("Stored", tool.run({"text": self.SKILL, "separate": True}))
+        self.assertIn("Stored", tool.run({"text": "Parkeren op P12: boek via het Schiphol portaal met kenteken."}))
+
+    def test_the_memory_tools_manage_every_workspace_not_only_their_own(self):
+        elsewhere = write_memory("Slack script: python3 slack.py me channels", "project", workspace="/tmp/ws-a")
+        tools = {t.name: t for t in memory_tools_for(workspace="/tmp/ws-b")}
+        self.assertIn(elsewhere, tools["memory_read"].run({"query": "slack script"}))
+        self.assertIn("Not stored", tools["memory_write"].run({"text": "Slack script: python3 slack.py me channels history"}))
+        self.assertEqual(tools["memory_write"].run({"text": "Slack script gebruik: python3 slack.py me channels", "id": elsewhere}), "Updated.")
+        self.assertIn("Removed", tools["memory_forget"].run({"target": elsewhere}))
+        self.assertEqual(list_memories(), [])
+
+    def test_memories_that_overlap_are_pointed_out_in_the_context_to_merge(self):
+        from harness.agent.memory import overlapping
+        a = write_memory(self.SCRIPT, "user")
+        b = write_memory(self.SKILL, "project", workspace="/tmp/ws-a")
+        c = write_memory("Parkeren op P12: boek via het Schiphol portaal met kenteken.", "user")
+        found = overlapping(list_memories())
+        self.assertEqual(sorted(found), sorted([a, b]))
+        self.assertNotIn(c, found)
+
     def test_memory_write_tool_empty(self):
         tool = memory_write_tool()
         self.assertEqual(tool.run({}), "Nothing to write.")
@@ -404,6 +437,19 @@ class ContextMemoryIntegration(unittest.TestCase):
         system_texts = [m["content"] for m in messages if m["role"] == "system"]
         found = any("dark mode" in text for text in system_texts)
         self.assertTrue(found, f"memory text should be injected into the context. system texts: {[t[:80] for t in system_texts]}")
+
+    def test_twin_memories_in_the_context_ask_to_be_merged_and_unrelated_ones_do_not(self):
+        store = SessionStore(self.agent_dir)
+        write_memory("Slack draait in Chrome. Gebruik het watch-slack script: python3 slack.py <commando>. Commando's: me, channels, history.", "user")
+        write_memory("Slack draait in Chrome, niet als app. Het script slack.py heeft de commando's me, channels, history, search.", "user")
+        store.add("user", "Kan je mijn slack script gebruiken om channels en history te lezen?")
+        text = "\n".join(m["content"] for m in context.build(store, "TestBot") if m["role"] == "system")
+        self.assertIn("These overlap", text)
+        self.assertIn("memory_forget", text)
+        write_memory("Parkeren op P12: boek via het Schiphol portaal met kenteken.", "user")
+        store.add("user", "Waar parkeer ik op Schiphol?")
+        later = "\n".join(m["content"] for m in context.build(store, "TestBot") if m["role"] == "system")
+        self.assertIn("P12", later)
 
     def test_empty_memory_does_not_break_build(self):
         store = SessionStore(self.agent_dir)
