@@ -24,6 +24,31 @@ def _guard_key(base_url: str) -> None:
                          "address may not hold a user name or password.")
 
 
+def coalesce_system_messages(messages: list[dict]) -> list[dict]:
+    """One leading system message, or none. Qwen (and similar Jinja chat templates) raise
+    'System message must be at the beginning' when a second role=system appears after the first
+    turn, or when the first system is followed by another system before the first user turn.
+
+    Context build, reminders, skill text, memories and earlier tool results can all insert extra
+    system messages. This is the last stop on the OpenAI-compatible path, so every source is
+    covered. System texts stay system (not rewritten as user notes) and keep their order, joined
+    with a blank line. The input list is not changed, so a turn that is still appending tool
+    results keeps its own copy.
+    """
+    texts: list[str] = []
+    rest: list[dict] = []
+    for message in messages:
+        if message.get("role") == "system":
+            content = message.get("content") or ""
+            if content:
+                texts.append(content)
+        else:
+            rest.append(message)
+    if not texts:
+        return list(rest)
+    return [{"role": "system", "content": "\n\n".join(texts)}, *rest]
+
+
 def http_error(error: urllib.error.HTTPError, key: str = "") -> ModelError:
     """The provider's refusal, with what it said (cut short). A chat template that cannot take tools or this message
     order comes back as a 400 about the template: that is a choice of model or server, so the message says so."""
@@ -48,7 +73,7 @@ class ChatCompletions:
         self.model_owned_by = ""
 
     def _request(self, messages: list[dict], stream: bool, tools: list[dict] | None = None, tool: str = ""):
-        payload = {"model": self.model, "messages": messages, "stream": stream}
+        payload = {"model": self.model, "messages": coalesce_system_messages(messages), "stream": stream}
         if tools:
             payload["tools"] = tools
             if tool:

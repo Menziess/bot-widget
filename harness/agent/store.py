@@ -7,6 +7,7 @@ and jq than a table is to query.
 
 import json
 import os
+import re
 import sqlite3
 import time
 
@@ -31,6 +32,26 @@ create table if not exists meta (key text primary key, value text not null);
 
 MAX_STORED_RESULT = 2_000_000  # characters of one tool answer kept in the session
 
+# ModelError / HTTP refusals must never become conversation turns: a later build would
+# send them back to the model, and a Qwen template stays broken after the first 500.
+_ERROR_HEAD = re.compile(r"^HTTP [45]\d\d:\s")
+_TEMPLATE_FAULT = "System message must be at the beginning"
+
+
+def agent_dir(bot: str = "bot", env=None) -> str:
+    """Where this bot's session.sqlite lives. HARNESS_AGENT_DIR wins; otherwise the shared default."""
+    env = os.environ if env is None else env
+    override = (env.get("HARNESS_AGENT_DIR") or "").strip()
+    if override:
+        return os.path.expanduser(override)
+    return os.path.expanduser(f"~/.local/share/botwidget/harness/agent/{bot}")
+
+
+def is_persisted_error(text: str) -> bool:
+    """True for a model refusal that was written down as if it were a bot reply."""
+    text = (text or "").strip()
+    return bool(_ERROR_HEAD.match(text)) or _TEMPLATE_FAULT in text
+
 
 class SessionStore:
     """One bot's file. Writes are small and immediate, so a crash loses at most the last line."""
@@ -42,8 +63,11 @@ class SessionStore:
         self.db = sqlite3.connect(self.path, check_same_thread=False)
         self.db.executescript(SCHEMA)
         self.db.commit()
+        self.sanitize()
 
     def add(self, role: str, text: str) -> None:
+        if role == "system" or is_persisted_error(text):
+            return  # system belongs in meta; a 500 must not become the next turn's history
         self.db.execute("insert into messages (role, text, ts) values (?, ?, ?)", (role, text, time.time()))
         self.db.commit()
 
@@ -72,6 +96,16 @@ class SessionStore:
         """Start over: a skill's session is made new for every run."""
         for table in ("messages", "tool_results", "meta"):
             self.db.execute(f"delete from {table}")
+        self.db.commit()
+
+    def sanitize(self) -> None:
+        """On open: drop mid-history system rows and persisted HTTP errors, so a broken chat
+        works after a pull with no manual steps."""
+        rows = self.db.execute("select id, role, text from messages").fetchall()
+        drop = [row_id for row_id, role, text in rows if role == "system" or is_persisted_error(text)]
+        if not drop:
+            return
+        self.db.executemany("delete from messages where id = ?", [(row_id,) for row_id in drop])
         self.db.commit()
 
     def count(self) -> int:

@@ -41,7 +41,7 @@ from acp.schema import (
 from harness import RESUME_PROMPT, approvals
 from harness.agent import context
 from harness.agent.models import ModelError
-from harness.agent.store import SessionStore
+from harness.agent.store import SessionStore, agent_dir
 from harness.agent.tools import TOOL_OUTPUT, Tool, ToolError, Tools
 from harness.agent.turn import CHANGERS, Governor, LoopDetector, Step, Turn, call_key
 from harness.agent.workspace import (
@@ -100,8 +100,7 @@ class LeanAgent:
                                     {name.strip() for name in
                                      (os.environ.get("HARNESS_MCP_READ_ONLY") or "").split(",") if name.strip()},
                                     workspace=workspace, permission=permission)
-        self.folder = folder or os.environ.get("HARNESS_AGENT_DIR") or os.path.expanduser(
-            f"~/.local/share/botwidget/harness/agent/{bot}")
+        self.folder = folder or agent_dir(bot)
         self.stores: dict[str, SessionStore] = {}
         self._cwds: dict[str, str] = {}  # the folder the ACP client opened each session in
         self._own_tools = tools is None  # only tools built here follow the session's folder
@@ -167,6 +166,7 @@ class LeanAgent:
                            additional_directories=None, **kwargs):
         """A restart finds the conversation where it was: the same file, replayed to the widget."""
         store = self.stores.setdefault(session_id, SessionStore(self.folder))
+        store.sanitize()
         self._cwds[session_id] = cwd or ""
         self._advertise_skills(session_id)
         # Jobs left by the agent before this one are picked up now, not at the next message: one that ends in the

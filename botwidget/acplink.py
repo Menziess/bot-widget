@@ -400,6 +400,7 @@ class AcpLink:
                 os.remove(os.path.join(self.room(), "session.json"))
             except OSError:
                 pass
+            self._clear_session_store()
             with self._lock:
                 self.messages, self._history = [], []
                 self._activity = self._thought = self._note = self._context = self.failed = ""
@@ -484,6 +485,27 @@ class AcpLink:
                 self._note = f"The turn ended ({turn.stop_reason or 'no reason given'}) with no answer."
         from botwidget.dev import note_tool
         note_tool(False)
+
+    def agent_dir(self) -> str:
+        """Where the lean agent's session.sqlite for this face lives (not widget.json)."""
+        from harness.agent.store import agent_dir as _agent_dir
+        merged = {**os.environ, **(self.env or {})}
+        return _agent_dir(merged.get("HARNESS_BOT") or "bot", merged)
+
+    def _clear_session_store(self) -> None:
+        """Empty the session store in memory and on disk. session.json alone is not enough:
+        every new session for this bot reopens the same session.sqlite."""
+        from harness.agent.store import SessionStore
+        folder = self.agent_dir()
+        for path in (folder, os.path.join(folder, "skill")):
+            sqlite = os.path.join(path, "session.sqlite")
+            if not os.path.exists(sqlite) and not os.path.isdir(path):
+                continue
+            store = SessionStore(path)
+            try:
+                store.reset()
+            finally:
+                store.close()
 
     def room(self) -> str:
         """This face's own folder: one session file and a usage log per bot, also after a restart."""

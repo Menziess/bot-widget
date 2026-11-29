@@ -95,6 +95,12 @@ class AcpTurns(unittest.TestCase):
     def link(self, **kwargs) -> AcpLink:
         face = "acp:test-" + next(tempfile._get_candidate_names())
         kwargs.setdefault("face", face)
+        env = dict(kwargs.get("env") or {})
+        if "HARNESS_AGENT_DIR" not in env:
+            agent_folder = tempfile.mkdtemp()
+            self.addCleanup(shutil.rmtree, agent_folder, True)
+            env["HARNESS_AGENT_DIR"] = agent_folder
+        kwargs["env"] = env
         link = AcpLink(FAKE, **kwargs)
         self.addCleanup(shutil.rmtree, link.room(), True)
         self.addCleanup(link.close)
@@ -125,6 +131,31 @@ class AcpTurns(unittest.TestCase):
         link.send("again")
         self.assertTrue(wait_for(lambda: not link.active()))
         self.assertEqual([message["role"] for message in link.chat()["messages"]], ["user", "bot"])
+
+    def test_a_reset_clears_the_session_store_in_memory_and_on_disk(self):
+        """session.json was not enough: the same session.sqlite was reopened, so a Qwen 500 stuck."""
+        from harness.agent.store import SessionStore
+        folder = tempfile.mkdtemp()
+        self.addCleanup(shutil.rmtree, folder, True)
+        store = SessionStore(folder)
+        store.add("user", "hello")
+        store.add("bot", "hi")
+        store.add_tool_result("read_file", "shown", "full")
+        store.set("facts", "keep me?")
+        store.close()
+        link = self.link(env={"HARNESS_AGENT_DIR": folder, "HARNESS_BOT": "Ada"})
+        self.assertEqual(link.agent_dir(), folder)
+        link.send("hello")
+        self.assertTrue(wait_for(lambda: not link.active()))
+        link.reset()
+        self.assertTrue(wait_for(lambda: not link.active() and not os.path.exists(
+            os.path.join(link.room(), "session.json"))))
+        self.assertEqual(link.chat()["messages"], [])
+        again = SessionStore(folder)
+        self.addCleanup(again.close)
+        self.assertEqual(again.messages(), [])
+        self.assertEqual(again.tool_results(), [])
+        self.assertEqual(again.get("facts"), "")
 
     def test_a_restart_loads_the_saved_session(self):
         face = "acp:restart-" + next(tempfile._get_candidate_names())
