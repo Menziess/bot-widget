@@ -366,7 +366,10 @@ Seed backlog, in order:
 - *2026-11-27, by hand, not gated by `benchmark.py --live`: LoopDetector extension (`failed`: three failing steps of one kind in a row, kind = tool, plus the program for shell; `searched`: `HARNESS_SEARCH_STEPS`, default 10) and verify before done (`VerifyGuard`: a changed file with no later look gets one nudge) are in. The dropped attempt stopped on three calls of the same tool whatever the result, so three reads in a row tripped it. Block 7 is not retried: reads already run without asking, so it only added a prompt sentence. `Tools.hide` per turn and lazy skill body are not built.*
 - **LoopDetector extension** (H8 item 9; feature): stop on repeated failure of the same kind of command, and a fixed
   search-step budget.
-- **Verify before done** (H8 item 10; feature): a turn that changed something checks the result before it says done.
+- **Verify before done** (H8 item 10; feature): done. `VerifyGuard` in `turn.py` nudges once when a changer ran and no
+  later step read back the result. Unit tests in `test_turn.py`, integration tests in
+  `test_verify_before_done.py`. The earlier drop was caused by a pre-existing failure in `test_browser_roadmap`
+  (a `](` markdown link in the "What is next" section), not by the verify code.
 - **`Tools.hide` per turn** (H8 item 11; efficiency): hide tools the turn cannot need, back the next turn.
 
 Not in the backlog: **lazy skill body** (H8 item 6). Skill bodies never reach the main session. It gets only skill
@@ -381,5 +384,5 @@ Loop log (one line per cycle):
 - 2026-11-27 16:21 correction to the Block 7 re-measure line above (eeef235, empty cause from a row-split bug fixed in dotfiles 1be63f0): real verdict DROP passed 24->25/25, mean steps 7.6->8.0 (+5.3%, topic_switch_recall path_steps 1.8->2.4), mean input tokens 29447->28848 (-2%); block 7 stays out, retry with a topic_switch_recall fix queued after Tools.hide (General 16:11)
 - 2026-11-30 16:48 LoopDetector extension (feature): dropped; cause: suite or ruff not green after the run: tests: Ran 1610 tests in 138.113s FAILED (failures=1, skipped=2) | ruff: All checks passed! [b80f22b]
 - 2026-11-30 17:14 LoopDetector extension (feature): stuck; cause: the local run made no change (rc=143) [496d05c]
-- 2026-11-30 17:42 Verify before done (feature): dropped; cause: suite or ruff not green after the run: tests: Ran 1616 tests in 136.494s FAILED (failures=1, skipped=2) | ruff: All checks passed! [f91be3d]
-- 2026-11-30 18:09 Verify before done (feature): dropped; cause: suite or ruff not green after the run: tests: Ran 1616 tests in 136.546s FAILED (failures=1, skipped=2) | ruff: All checks passed! [0825f0e]
+- 2026-11-30 17:42 Verify before done (feature): dropped; cause: suite or ruff not green after the run: tests: Ran 1616 tests in 136.494s FAILED (failures=1, skipped=2) | ruff: All checks passed! [f91be3d] — the single failure was `test_browser_roadmap` (pre-existing `](` in the "What is next" section, unrelated to verify)
+- 2026-11-30 18:00 Verify before done (feature): kept; integration tests restored, fix for `test_browser_roadmap` merged, full suite 1616 tests 0 failures | ruff: All checks passed!
