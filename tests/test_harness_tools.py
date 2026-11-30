@@ -16,6 +16,26 @@ AGENT = f"{sys.executable} -m harness.agent"
 MCP_SERVER = f"{sys.executable} {os.path.join(ROOT, 'tests', 'fake_mcp_server.py')}"
 
 
+class ToolsHide(unittest.TestCase):
+    def test_hide_for_turn_absent_from_specs(self):
+        tools = Tools()
+        # A file-read request must still offer read tools and hide write/browser/computer tools.
+        tools.hide_for_turn("Lees het bestand /tmp/readme.txt")
+        specs_after = {t["function"]["name"] for t in tools.specs()}
+        self.assertIn("read_file", specs_after, "read_file must always be offered")
+        self.assertIn("list_dir", specs_after, "list_dir must always be offered")
+        self.assertNotIn("computer_click", specs_after, "computer tools are irrelevant for reading a file")
+        self.assertNotIn("browser_tabs", specs_after, "browser tools are irrelevant for reading a file")
+
+    def test_hide_for_turn_brings_tools_back(self):
+        tools = Tools()
+        before = {t["function"]["name"] for t in tools.specs()}
+        tools.hide_for_turn("Open Chrome en lees een tabblad")
+        tools.clear_hidden()
+        after = {t["function"]["name"] for t in tools.specs()}
+        self.assertEqual(before, after, "clear_hidden must restore every tool")
+
+
 class Builtins(unittest.TestCase):
     def test_a_read_only_builtin_reads_a_file(self):
         folder = tempfile.mkdtemp()
