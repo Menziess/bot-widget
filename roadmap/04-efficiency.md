@@ -383,3 +383,4 @@ Loop log (one line per cycle):
 - 2026-11-30 17:14 LoopDetector extension (feature): stuck; cause: the local run made no change (rc=143) [496d05c]
 - 2026-11-30 17:42 Verify before done (feature): dropped; cause: suite or ruff not green after the run: tests: Ran 1616 tests in 136.494s FAILED (failures=1, skipped=2) | ruff: All checks passed! [f91be3d]
 - 2026-11-30 18:09 Verify before done (feature): dropped; cause: suite or ruff not green after the run: tests: Ran 1616 tests in 136.546s FAILED (failures=1, skipped=2) | ruff: All checks passed! [0825f0e]
+- 2026-11-30 18:56 Verify before done (feature): dropped, DROP passed 38->38/25 mean steps 44.4->54.0 mean input_tokens 170126->199301 (5+5 alternating; feature: at most one extra fail, mean tokens and steps up at most 5%); cause: gate: DROP passed 38->38/25 mean steps 44.4->54.0 mean input_tokens 170126->199301 (5+5 alternating; feature: at most one extra fail, mean tokens and steps up at most 5%) [e5d733c]
