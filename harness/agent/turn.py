@@ -248,21 +248,12 @@ class LoopDetector:
         return ""
 
     def failed(self, step: Step, results: list) -> str:
-        """Called after the tools ran. Tracks each individual failed call's normalised command (call_key).
-        Any step with at least one success resets the per-key counters for ALL keys.
-        Returns the call_key when the same key fails `repeats` times in a row."""
-        if not step.calls:
-            return ""
-        # Build per-call failure status
-        call_status = [(call, str(result)) for call, result in zip(step.calls, results, strict=False)]
-        failed_calls = [call for call, result in call_status if result.startswith("The tool failed")]
-        # If any call succeeded, clear everything
-        if len(failed_calls) != len(call_status):
+        """Called after the tools ran. A step in which every call failed is one kind of failure: the tool name, and for
+        shell the program that ran. Any step with a success starts the count again."""
+        if not step.calls or not all(str(result).startswith("The tool failed") for result in results):
             self.kinds.clear()
             return ""
-        # Track each failed call's normalised command (call_key) individually
-        for call in failed_calls:
-            self.kinds.append(call_key(call))
+        self.kinds.append("|".join(sorted({_kind(call) for call in step.calls})))
         if self.repeats > 1 and len(self.kinds) >= self.repeats and len(set(self.kinds[-self.repeats:])) == 1:
             return self.kinds[-1]
         return ""
@@ -272,3 +263,15 @@ class LoopDetector:
         only_search = bool(step.calls) and step.tool_names <= SEARCHES
         self.searching = self.searching + 1 if only_search else 0
         return self.search_steps > 0 and self.searching >= self.search_steps
+
+
+def _kind(call: dict) -> str:
+    function = call.get("function") or {}
+    name = function.get("name") or ""
+    if name != "shell":
+        return name
+    try:
+        words = str(json.loads(function.get("arguments") or "{}").get("command") or "").split()
+    except json.JSONDecodeError:
+        words = []
+    return f"shell {words[0]}" if words else name
