@@ -536,6 +536,11 @@ def shell_run(workspace: str, command: str, timeout: int = 30, env: dict | None 
     return (stdout or "").strip()[:MAX_READ_CHARS]  # a long answer is spilled to a file by the agent
 
 
+def shell_check_command() -> str:
+    """The optional check command from HARNESS_CHECK_COMMAND, or empty."""
+    return os.environ.get("HARNESS_CHECK_COMMAND", "") or ""
+
+
 def shell_retry(workspace: str, command: str, wait_s: int, env: dict | None = None) -> str:
     """shell_run again every 2 seconds until it succeeds; the last failure is raised after wait_s (at most 120)."""
     deadline = time.monotonic() + min(max(wait_s, 0), 120)

@@ -43,13 +43,15 @@ from harness.agent import context
 from harness.agent.models import ModelError
 from harness.agent.store import SessionStore, agent_dir
 from harness.agent.tools import TOOL_OUTPUT, Tool, ToolError, Tools
-from harness.agent.turn import CHANGERS, Governor, LoopDetector, Step, Turn, call_key
+from harness.agent.turn import CHANGERS, Governor, LoopDetector, Nudge, Step, Turn, call_key
 from harness.agent.workspace import (
     _diff_text,
     _real_path,
     compute_edit,
     outside_workspace,
     project_root,
+    shell_check_command,
+    shell_run,
     shell_segments,
 )
 from harness.stream_text import fold_chunk, note_raw
@@ -450,6 +452,9 @@ class LeanAgent:
         progress: list[list[str]] = []
         notice = ""
         answer_id = uuid.uuid4().hex
+        # Completion gate: the last command's exit result in this turn.
+        # On a text-only step, if this is a failure, send a nudge with the error text.
+        _last_result = None  # "ok" or a failure message string; None means no command ran
         await self._wait_for_summary()
         self._stream_idle.clear()
         self._streaming = True
@@ -492,6 +497,12 @@ class LeanAgent:
                         "text_tail": step.text[-200:]}
                 if step.cancelled or not step.calls:
                     nudge = None if step.cancelled else governor.review(turn, step)
+                    # Completion gate: if the model ends on text and the last command failed,
+                    # send a nudge with the error text so the model can retry. This outranks
+                    # the Governor's other nudges because the model needs to see the error.
+                    if _last_result is not None and str(_last_result) != "ok":
+                        nudge = Nudge(f"The last command failed:\n{_last_result}\n\nFix the command and try again, "
+                                      "or say plainly that it cannot be fixed.")
                     if nudge:
                         if nudge.keeps_text:
                             await say(step.chunks)
@@ -523,6 +534,24 @@ class LeanAgent:
                     messages.append({"role": "tool", "tool_call_id": call["id"],
                                      "content": TOOL_OUTPUT + "\n" + result})
                 turn.tool_failed = bool(results) and all(str(result).startswith("The tool failed") for result in results)
+                # Completion gate: track the last command's exit result.
+                # shell_run raises ToolError on non-zero exit; capture the error text.
+                for call, result in zip(step.calls, results, strict=False):
+                    name = (call.get("function") or {}).get("name") or ""
+                    if name in ("shell", "shell_background"):
+                        if str(result).startswith("The tool failed"):
+                            # Extract the error message after "The tool failed: "
+                            _last_result = str(result)
+                        else:
+                            _last_result = "ok"
+                # Optional check command runs only after write_file in the same turn.
+                if "write_file" in step.tool_names or "edit" in step.tool_names:
+                    check_cmd = shell_check_command()
+                    if check_cmd:
+                        try:
+                            check_result = shell_run(self._workspace, check_cmd, env=getattr(self, "_check_env", None))
+                        except ToolError as error:
+                            _last_result = f"The check command failed ({error})"
                 if step.tool_names & CHANGERS:
                     turn.unverified = True
                 elif step.tool_names:
