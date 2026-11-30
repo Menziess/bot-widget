@@ -382,3 +382,4 @@ Loop log (one line per cycle):
 - 2026-11-30 16:48 LoopDetector extension (feature): dropped; cause: suite or ruff not green after the run: tests: Ran 1610 tests in 138.113s FAILED (failures=1, skipped=2) | ruff: All checks passed! [b80f22b]
 - 2026-11-30 17:14 LoopDetector extension (feature): stuck; cause: the local run made no change (rc=143) [496d05c]
 - 2026-11-30 17:42 Verify before done (feature): dropped; cause: suite or ruff not green after the run: tests: Ran 1616 tests in 136.494s FAILED (failures=1, skipped=2) | ruff: All checks passed! [f91be3d]
+- 2026-11-30 18:09 Verify before done (feature): dropped; cause: suite or ruff not green after the run: tests: Ran 1616 tests in 136.546s FAILED (failures=1, skipped=2) | ruff: All checks passed! [0825f0e]
