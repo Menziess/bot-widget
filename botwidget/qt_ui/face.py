@@ -1563,6 +1563,12 @@ class FaceWindow(QWidget):
         """Cloud during a running turn, the conversation as long as the bubble is pinned or fresh."""
         self._working = bool(chat.get("activity")) or self._has_attention()
         self._waiting = bool(chat.get("waiting"))
+        # OpenBot: the last turn failed (a spent provider, say). The face shows it like Grok Bot offline.
+        self._failed_note = chat.get("failed") or ""
+        if self._asked and self._failed_note and not self._working and self._failed_since_asked(chat.get("failed_at")):
+            # The turn for the message that went out ended in failure: no answer is coming, so no more thinking.
+            self._asked = False
+            self.react("error")
         self._place_thinking()
         if getattr(self, "_screenshot_active", False):
             # The screen is dark and the pointer is on the overlay: a bubble would only stay behind, empty.
@@ -1570,12 +1576,6 @@ class FaceWindow(QWidget):
             return
         if not (self._working or self._waiting) or self._has_attention():
             self._answer_view = False  # a question outranks the answer view
-        # OpenBot: the last turn failed (a spent provider, say). The face shows it like Grok Bot offline.
-        self._failed_note = chat.get("failed") or ""
-        if self._asked and self._failed_note and not self._working and self._failed_since_asked(chat.get("failed_at")):
-            # The turn for the message that went out ended in failure: no answer is coming, so no more thinking.
-            self._asked = False
-            self.react("error")
         self.bubble.set_queueing(self._working, len(self._queue), answering=self._open_question() is not None)
         self._next_queued()
         stored = chat.get("messages") or []
@@ -1945,6 +1945,9 @@ class FaceWindow(QWidget):
         self.pinned = False
         # Not for a message that waits in the queue: the cloud is open for that and shows the queue.
         self._think_held = True
+        # Mark asked synchronously so the Thinking indicator shows right away,
+        # before the network call finishes and _on_message_done sets it again.
+        self._asked = True
         text = attachments.message_with(text, files)
         day = datetime.datetime.now(datetime.timezone.utc).strftime("%Y-%m-%d")
         cid = hashlib.sha256(f"{self.agent_id}\n{text}\n{day}".encode()).hexdigest()[:32]
@@ -2267,6 +2270,7 @@ class FaceWindow(QWidget):
             item = next((i for i in self._outbox.items if i["cid"] == cid), None)
             wait = self._outbox.failed(cid, retryable)
             if wait is None:
+                self._asked = False
                 self._send_status = ""
                 self._refused = True
                 self.react("error")

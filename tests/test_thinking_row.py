@@ -265,3 +265,147 @@ class ThinkingRowUnderWorkingFace(unittest.TestCase):
         plate = image.pixelColor(3, image.height() // 2)
         self.assertGreater(plate.alpha(), 20, "no glass in the padding beside the word")
         self.assertLess(plate.alpha(), 250, "the glass is translucent")
+
+
+
+class ThinkingIndicatorOnSubmit(unittest.TestCase):
+    """The Thinking row must appear synchronously when the user submits a question,
+    before any network call or agent response arrives."""
+
+    @classmethod
+    def setUpClass(cls):
+        try:
+            from PySide6.QtWidgets import QApplication
+
+            from botwidget.qt_ui.faces import Faces
+        except ImportError as error:
+            raise unittest.SkipTest(f"no Qt: {error}") from error
+        cls.Faces = Faces
+        cls.app = QApplication.instance() or QApplication([])
+
+    def setUp(self):
+        fd, path = tempfile.mkstemp(suffix=".json")
+        os.close(fd)
+        with open(path, "w") as fh:
+            json.dump({"enabled": ["home"], "pos": {"home": [400, 400]}}, fh)
+        self.addCleanup(lambda: os.path.exists(path) and os.remove(path))
+        bots = [
+            {"id": "home", "name": "Home", "threadId": "t-home", "hue": None, "seed": "home",
+             "status": "ready"},
+        ]
+        stack = ExitStack()
+        self.addCleanup(stack.close)
+        stack.enter_context(mock.patch("botwidget.qt_ui.faces.STATE_PATH", path))
+        stack.enter_context(mock.patch("botwidget.qt_ui.faces.list_bots", return_value=bots))
+        stack.enter_context(mock.patch("botwidget.qt_ui.faces.gbot_installed", return_value=False))
+        stack.enter_context(mock.patch("botwidget.qt_ui.faces.hermesbot.is_hermes_installed", return_value=False))
+        stack.enter_context(mock.patch("botwidget.qt_ui.faces.check_updates", return_value=False))
+        stack.enter_context(mock.patch("botwidget.qt_ui.faces.acplink.configured_bots", return_value=[]))
+        stack.enter_context(mock.patch("botwidget.qt_ui.faces.source_enabled", return_value=True))
+        self.faces = self.Faces()
+        self.window = self.faces.faces["home"]
+        self.app.processEvents()
+        self.window._poll_timer.stop()
+        self.addCleanup(self._close)
+
+    def _close(self):
+        self.faces._semicircle_timer.stop()
+        self.faces._semicircle_hide_timer.stop()
+        app = type(self).app
+        app.removeEventFilter(self.faces)
+        for face in list(self.faces.faces.values()) + list(self.faces._arc_guests.values()):
+            face._poll_timer.stop()
+            face._anim_timer.stop()
+            face.close_face()
+        self.faces._catcher.close()
+        app.processEvents()
+
+    def _rows(self, face):
+        """Visible Thinking lines that belong to this face."""
+        from PySide6.QtWidgets import QApplication
+
+        found = []
+        for widget in QApplication.allWidgets():
+            if widget is face or not widget.isVisible():
+                continue
+            text = widget.text() if callable(getattr(widget, "text", None)) else ""
+            if text not in ("Thinking", "Watching"):
+                continue
+            if widget.parent() is face or getattr(widget, "face", None) is face:
+                found.append(widget)
+        return found
+
+    def _submit(self):
+        """Submit a message via on_user_message and return after processEvents."""
+        with mock.patch("botwidget.qt_ui.face.openbot_installed", return_value=True), \
+                mock.patch("botwidget.qt_ui.face.automation_ready", return_value=True):
+            self.window.bubble._entry.setText("Hello")
+            self.window.on_user_message("Hello")
+        self.app.processEvents()
+
+    def test_thinking_shows_immediately_after_submit(self):
+        """Submitting a question must make the Thinking indicator visible
+        after one processEvents call — no network call needed."""
+        # Ensure the face starts idle.
+        self.window._asked = False
+        self.window._working = False
+        self.window._sending = False
+        self.window._outbox.items.clear()
+        self.window.bubble.close_bubble("close")
+        self.app.processEvents()
+        rows = self._rows(self.window)
+        self.assertEqual(len(rows), 0, "idle: no Thinking row")
+        # Submit a message.
+        self._submit()
+        rows = self._rows(self.window)
+        self.assertGreaterEqual(len(rows), 1, "Thinking row must appear after submit")
+        self.assertEqual(rows[-1].text(), "Thinking")
+
+    def test_thinking_clears_on_error(self):
+        """When the send fails, the Thinking indicator goes away."""
+        # Ensure the face starts idle.
+        self.window._asked = False
+        self.window._working = False
+        self.window._sending = False
+        self.window._outbox.items.clear()
+        self.window.bubble.close_bubble("close")
+        self.app.processEvents()
+        # Submit a message.
+        self._submit()
+        rows = self._rows(self.window)
+        self.assertGreaterEqual(len(rows), 1, "Thinking row must appear after submit")
+        # Simulate a send failure: message_done emits with ok=False.
+        # Use the real CID from the outbox so outbox.failed() finds and drops the item.
+        cid = self.window._outbox.items[0]["cid"] if self.window._outbox.items else "any-cid"
+        self.window._on_message_done(cid, ok=False, retryable=False, error="Network error")
+        self.app.processEvents()
+        rows = self._rows(self.window)
+        self.assertEqual(len(rows), 0, "Thinking row must disappear on error")
+
+    def test_thinking_clears_on_cancel(self):
+        """When the user cancels, the Thinking indicator goes away."""
+        # Ensure the face starts idle.
+        self.window._asked = False
+        self.window._working = False
+        self.window._sending = False
+        self.window._outbox.items.clear()
+        self.window.bubble.close_bubble("close")
+        self.app.processEvents()
+        # Submit a message.
+        self._submit()
+        rows = self._rows(self.window)
+        self.assertGreaterEqual(len(rows), 1, "Thinking row must appear after submit")
+        # First simulate the send failing (permanent), which clears the outbox item and _asked.
+        cid = self.window._outbox.items[0]["cid"] if self.window._outbox.items else "any-cid"
+        self.window._on_message_done(cid, ok=False, retryable=False, error="Cancelled.")
+        self.app.processEvents()
+        # Simulate the agent cancelling: activity cleared, stop signal.
+        import datetime
+        failed_at = datetime.datetime.now(datetime.timezone.utc).isoformat()
+        self.window._sync_bubble({
+            "messages": [], "activity": "",
+            "failed": "Cancelled.", "failed_at": failed_at,
+        })
+        self.app.processEvents()
+        rows = self._rows(self.window)
+        self.assertEqual(len(rows), 0, "Thinking row must disappear after cancel")
