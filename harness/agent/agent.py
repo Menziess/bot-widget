@@ -410,74 +410,6 @@ class LeanAgent:
                 self._turns.discard(session_id)
                 self._cancelled.discard(session_id)
 
-    def _todo_tools(self, store: SessionStore) -> list:
-        """Todo management tools per session. The list lives in the store, not in a growing chat."""
-
-        def todo_list(_arguments: dict) -> str:
-            data = store.get("todos", "[]")
-            try:
-                items = json.loads(data)
-            except (ValueError, TypeError):
-                return "(corrupted todo list)"
-            if not items:
-                return "(no todos)"
-            lines = [f"- [{item.get('status', 'pending')}]: {item['title']}" for item in items]
-            return "\n".join(lines)
-
-        def todo_add(arguments: dict) -> str:
-            data = store.get("todos", "[]")
-            try:
-                items = json.loads(data)
-            except (ValueError, TypeError):
-                items = []
-            title = str(arguments.get("title") or "").strip()
-            if not title:
-                return "Nothing to add."
-            items.append({"title": title, "status": "pending"})
-            store.set("todos", json.dumps(items))
-            return f"Added: {title}."
-
-        def todo_done(arguments: dict) -> str:
-            data = store.get("todos", "[]")
-            try:
-                items = json.loads(data)
-            except (ValueError, TypeError):
-                return "(no todo list)"
-            index = arguments.get("index")
-            if index is not None:
-                try:
-                    idx = int(index)
-                except (ValueError, TypeError):
-                    return f"Invalid index: {index}."
-                if 0 <= idx < len(items):
-                    items[idx]["status"] = "done"
-                    store.set("todos", json.dumps(items))
-                    return f"Marked done: {items[idx]['title']}."
-                return f"Index {idx} out of range (0-{len(items)-1})."
-            done_count = sum(1 for i in items if i.get("status") != "done")
-            for item in items:
-                item["status"] = "done"
-            store.set("todos", json.dumps(items))
-            return f"All done. ({done_count} items marked done.)"
-
-        return [
-            Tool("todo_list", "Show the current todo list for this session. Call it before deciding a task is done.",
-                 {"type": "object", "properties": {}}, todo_list),
-            Tool("todo_add", "Add one task to the session todo list. Call it when starting work on something.",
-                 {"type": "object", "properties": {"title": {"type": "string"}}, "required": ["title"]}, todo_add),
-            Tool("todo_done", "Mark one task (by index) or all tasks as done. Call it after finishing each item.",
-                 {"type": "object", "properties": {"index": {"type": "integer"}}}, todo_done),
-        ]
-
-    def _open_todos(self, store: SessionStore) -> list[str]:
-        """Return the titles of todo items that are not done yet, for nudge messages."""
-        data = store.get("todos", "[]")
-        try:
-            items = json.loads(data)
-        except (ValueError, TypeError):
-            return []
-        return [item["title"] for item in items if item.get("status", "pending") != "done"]
-
     async def _offer_tools(self, session_id: str, store: SessionStore) -> bool:
         """The tools this turn may use. True when a skill runs: it also gets the ways to end itself."""
         self._tool_session = session_id
@@ -486,7 +418,7 @@ class LeanAgent:
         await self.tools.start()
         self._ensure_job_tools()
         self.tools.add(self._pin(store))
-        for t in (*self._memory_tools(), *self._self_tools(), *self._todo_tools(store)):
+        for t in (*self._memory_tools(), *self._self_tools()):
             self.tools.add(t)
         skill_on = bool(store.get("skill"))
         self.tools.hide([pattern for pattern in store.get("skill_deny").split(",") if pattern])
@@ -551,7 +483,6 @@ class LeanAgent:
                 self._checked = True
             messages = context.build(store, self.bot, model=self.model, workspace=self._workspace)
             await self._usage(session_id, store)
-            todo_loop = 0  # how many times we've nudged for unfinished todos this turn
             for _step in range(max_steps):
                 steps += 1
                 step = await self._step(session_id, messages, usage, governor.nudged, required)
@@ -572,15 +503,6 @@ class LeanAgent:
                         required = nudge.tool  # asked for one tool: the next request has to call it
                         continue
                     await say(step.chunks)
-                    # H9: if the model wants to stop but there are still open todos,
-                    # send one nudge naming them and keep the loop going (at most twice).
-                    open_items = self._open_todos(store)
-                    if open_items and todo_loop < 2:
-                        todo_loop += 1
-                        messages.append({"role": "assistant", "content": step.text})
-                        messages.append({"role": "user",
-                                         "content": f"Still pending: {', '.join(open_items)}. Finish them before stopping."})
-                        continue
                     break
                 turn.called |= step.tool_names
                 ending = [name for name in step.tool_names if name in SKILL_ENDINGS] if skill_on else []
