@@ -380,3 +380,4 @@ Loop log (one line per cycle):
 - 2026-11-27 16:21 LoopDetector extension (feature): dropped; cause: suite or ruff not green after the run: tests: Ran 1568 tests in 136.464s FAILED (failures=4, skipped=2) | ruff: All checks passed! [9d62167]
 - 2026-11-27 16:21 correction to the Block 7 re-measure line above (eeef235, empty cause from a row-split bug fixed in dotfiles 1be63f0): real verdict DROP passed 24->25/25, mean steps 7.6->8.0 (+5.3%, topic_switch_recall path_steps 1.8->2.4), mean input tokens 29447->28848 (-2%); block 7 stays out, retry with a topic_switch_recall fix queued after Tools.hide (General 16:11)
 - 2026-11-30 16:48 LoopDetector extension (feature): dropped; cause: suite or ruff not green after the run: tests: Ran 1610 tests in 138.113s FAILED (failures=1, skipped=2) | ruff: All checks passed! [b80f22b]
+- 2026-11-30 17:14 LoopDetector extension (feature): stuck; cause: the local run made no change (rc=143) [496d05c]
