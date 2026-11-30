@@ -536,6 +536,18 @@ def shell_run(workspace: str, command: str, timeout: int = 30, env: dict | None 
     return (stdout or "").strip()[:MAX_READ_CHARS]  # a long answer is spilled to a file by the agent
 
 
+def shell_retry(workspace: str, command: str, wait_s: int, env: dict | None = None) -> str:
+    """shell_run again every 2 seconds until it succeeds; the last failure is raised after wait_s (at most 120)."""
+    deadline = time.monotonic() + min(max(wait_s, 0), 120)
+    while True:
+        try:
+            return shell_run(workspace, command, env=env)
+        except ToolError:
+            if time.monotonic() + 2 > deadline:
+                raise
+            time.sleep(2)
+
+
 # ── Read-only shell commands and saved prefixes ───────────────────────
 
 # Commands that only read. Anything else asks, unless a saved prefix covers it.
@@ -1161,11 +1173,13 @@ def workspace_builtins(workspace: str, edit: EditStore) -> list[Tool]:
         # ── shell ──
         Tool("shell",
              "Run a shell command. It starts in the working folder and can reach any folder. A command that only reads runs "
-             "without asking; any other asks first.",
+             "without asking; any other asks first. wait_s makes it run again every 2 seconds until it succeeds, for at "
+             "most that many seconds (up to 120): use it to wait for something that is starting, with a command that is "
+             "safe to repeat.",
              {"type": "object",
-              "properties": {"command": {"type": "string"}},
+              "properties": {"command": {"type": "string"}, "wait_s": {"type": "integer"}},
               "required": ["command"]},
-             lambda a: shell_run(workspace, a["command"], env=a.get("_env")),
+             lambda a: shell_retry(workspace, a["command"], int(a.get("wait_s") or 0), env=a.get("_env")),
              writes=True),
     ]
 

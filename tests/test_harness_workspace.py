@@ -27,6 +27,7 @@ from harness.agent.workspace import (
     outside_workspace,
     resolve_workspace,
     search_files,
+    shell_retry,
     shell_run,
     workspace_builtins,
 )
@@ -45,6 +46,18 @@ def _write(path, content="x"):
 
 
 # ── Containment ───────────────────────────────────────────────────────
+
+class ShellRetry(unittest.TestCase):
+    def test_runs_again_until_it_succeeds(self):
+        with tempfile.TemporaryDirectory() as folder, unittest.mock.patch("harness.agent.workspace.time.sleep") as nap:
+            command = f"test -f {folder}/n || {{ touch {folder}/n; exit 1; }}; echo up"
+            self.assertEqual(shell_retry(folder, command, 10), "up")
+            nap.assert_called_once()
+
+    def test_without_wait_it_runs_once_and_fails(self):
+        with tempfile.TemporaryDirectory() as folder, self.assertRaises(ToolError):
+            shell_retry(folder, "exit 1", 0)
+
 
 class Containment(unittest.TestCase):
     def test_resolve_workspace_returns_realpath(self):
