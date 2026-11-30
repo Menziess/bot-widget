@@ -624,6 +624,92 @@ class DirectAgent(unittest.IsolatedAsyncioTestCase):
             await Tools._caller("x", Session())({})
 
 
+class ToolHidePerTurn(unittest.IsolatedAsyncioTestCase):
+    """H8 item 11: Tools.hide per turn. Hide tools a turn cannot need, restore the next turn."""
+
+    def setUp(self):
+        self.folder = tempfile.mkdtemp()
+        self.addCleanup(shutil.rmtree, self.folder, True)
+
+    def test_hide_adds_not_replaces(self):
+        """hide() should add to hidden, not replace; a second hide extends the set."""
+        tools = Tools()
+        initial_specs = {spec["function"]["name"] for spec in tools.specs()}
+        tools.hide(["browser_tabs", "browser_read"])
+        after_first = {spec["function"]["name"] for spec in tools.specs()}
+        self.assertTrue(initial_specs - after_first)  # browser tools hidden
+        tools.hide(["computer_click", "computer_scroll"])
+        after_second = {spec["function"]["name"] for spec in tools.specs()}
+        self.assertTrue(after_first - after_second)  # computer tools now also hidden
+
+    def test_restore_clears_hidden(self):
+        """restore() should clear all hidden tools so specs returns everything again."""
+        tools = Tools()
+        tools.hide(["browser_tabs", "computer_click"])
+        self.assertFalse(any(spec["function"]["name"] == "browser_tabs"
+                             for spec in tools.specs()))
+        self.assertFalse(any(spec["function"]["name"] == "computer_click"
+                             for spec in tools.specs()))
+        tools.restore()
+        all_names = {spec["function"]["name"] for spec in tools.specs()}
+        self.assertIn("browser_tabs", all_names)
+        self.assertIn("computer_click", all_names)
+
+    def test_hidden_tools_are_absent_from_request(self):
+        """Hidden tools must not appear in specs() used by the model."""
+        tools = Tools()
+        all_before = {spec["function"]["name"] for spec in tools.specs()}
+        tools.hide(["accessibility"])
+        specs_names = {spec["function"]["name"] for spec in tools.specs()}
+        self.assertNotIn("accessibility", specs_names)
+        self.assertIn("read_file", specs_names)  # other tools still present
+
+    async def test_hidden_tools_are_present_on_next_turn(self):
+        """After restore at the next turn, hidden tools are back in specs()."""
+        tools = Tools()
+        tools.hide(["browser_tabs", "browser_read"])
+        names_turn1 = {spec["function"]["name"] for spec in tools.specs()}
+        self.assertNotIn("browser_tabs", names_turn1)
+        tools.restore()
+        names_turn2 = {spec["function"]["name"] for spec in tools.specs()}
+        self.assertIn("browser_tabs", names_turn2)
+        self.assertIn("browser_read", names_turn2)
+
+    async def test_turn_with_browser_message_keeps_browser_tools(self):
+        """When the user mentions browser, browser tools stay visible."""
+        model = ScriptModel([[("text", "hier is het")]])
+        agent = LeanAgent("Ada", model, folder=self.folder)
+        session = (await agent.new_session(".")).session_id
+        result = await agent.prompt(session, [Block("wat staat er in chrome")])
+        self.assertEqual(result.stop_reason, "end_turn")
+        # browser tools should NOT be hidden because the message mentions "chrome"
+        tool_names = {spec["function"]["name"] for spec in agent.tools.specs()}
+        self.assertIn("browser_tabs", tool_names)
+
+    async def test_turn_without_browser_message_hides_browser_tools(self):
+        """When the user asks about files, browser tools are hidden for that turn."""
+        model = ScriptModel([[("text", "gedaan")], [("text", "ok")]])
+        agent = LeanAgent("Ada", model, folder=self.folder)
+        session = (await agent.new_session(".")).session_id
+        result = await agent.prompt(session, [Block("lees bestand.txt")])
+        self.assertEqual(result.stop_reason, "end_turn")
+        # browser tools should be hidden because the message is about files only
+        tool_names = {spec["function"]["name"] for spec in agent.tools.specs()}
+        self.assertNotIn("browser_tabs", tool_names)
+
+    async def test_generic_message_keeps_all_tools(self):
+        """A generic message does not hide any tools since the Obligation guards may need them."""
+        model = ScriptModel([[("text", "ok")]])
+        agent = LeanAgent("Ada", model, folder=self.folder)
+        session = (await agent.new_session(".")).session_id
+        result = await agent.prompt(session, [Block("Doe iets nuttigs")])
+        self.assertEqual(result.stop_reason, "end_turn")
+        # all tools should be present because the message is generic
+        tool_names = {spec["function"]["name"] for spec in agent.tools.specs()}
+        self.assertIn("browser_tabs", tool_names)
+        self.assertIn("accessibility", tool_names)
+
+
 class DirectModels(unittest.TestCase):
     """Should read a local chat server and the Anthropic shape without a real model."""
 
