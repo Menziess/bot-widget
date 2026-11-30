@@ -23,6 +23,63 @@ ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 AGENT = f"{sys.executable} -m harness.agent"
 
 
+class TodoGate(unittest.IsolatedAsyncioTestCase):
+    """The todo stop gate: the harness keeps going when items are unfinished, stops when they are all done."""
+
+    async def test_open_todos_nudge_until_done(self):
+        """A fake model writes two todos, replies with neutral text while one is open,
+        receives exactly one todo nudge, then marks both done and the turn ends."""
+        # Script: first call adds two todos, second call is text (no promise/done patterns),
+        # third call marks both done, fourth call is neutral text (no todos left → end).
+        model = FakeModel(script=[
+            {"tool_calls": [
+                {"name": "todo_add", "arguments": {"title": "Item A"}},
+                {"name": "todo_add", "arguments": {"title": "Item B"}},
+            ]},
+            "Processing the request now.",
+            {"tool_calls": [
+                {"name": "todo_done", "arguments": {"index": 0}},
+                {"name": "todo_done", "arguments": {"index": 1}},
+            ]},
+            "Finished.",
+        ])
+        self.addCleanup(model.close)
+        folder = tempfile.mkdtemp()
+        self.addCleanup(shutil.rmtree, folder, True)
+
+        async with AcpClient(*AGENT.split(), cwd=ROOT,
+                             env={"HARNESS_BOT": "Todo", "HARNESS_MODEL_BASE_URL": model.base_url,
+                                  "HARNESS_MODEL": "fake-todo", "HARNESS_AGENT_DIR": folder}) as client:
+            await client.start()
+            turn = await client.prompt("Finish the todos.")
+        self.assertEqual(turn.stop_reason, "end_turn")
+        full_text = "".join(update.text for update in turn.updates if update.kind == "text")
+        self.assertIn("Finished.", full_text)
+        # Verify todos are stored and done
+        store = SessionStore(folder)
+        self.addCleanup(store.close)
+        data = json.loads(store.get("todos", "[]"))
+        self.assertEqual(len(data), 2)
+        self.assertTrue(all(item.get("status") == "done" for item in data))
+
+    async def test_no_todos_stops_immediately(self):
+        """A turn with no todos ends on the first text reply with no extra step."""
+        model = FakeModel(script=["All clear, nothing pending."])
+        self.addCleanup(model.close)
+        folder = tempfile.mkdtemp()
+        self.addCleanup(shutil.rmtree, folder, True)
+
+        async with AcpClient(*AGENT.split(), cwd=ROOT,
+                             env={"HARNESS_BOT": "NoTodo", "HARNESS_MODEL_BASE_URL": model.base_url,
+                                  "HARNESS_MODEL": "fake-notodo", "HARNESS_AGENT_DIR": folder}) as client:
+            await client.start()
+            turn = await client.prompt("Anything to do?")
+        self.assertEqual(turn.stop_reason, "end_turn")
+        full_text = "".join(update.text for update in turn.updates if update.kind == "text")
+        self.assertIn("all clear", full_text.lower(),
+                      "the first text reply went through without a todo nudge")
+
+
 class FirstText(unittest.IsolatedAsyncioTestCase):
     """The number the face shows is when the answer starts, not when anything arrives."""
 
