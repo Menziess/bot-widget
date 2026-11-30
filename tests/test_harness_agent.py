@@ -481,42 +481,6 @@ class Turns(unittest.IsolatedAsyncioTestCase):
         self.assertTrue(summary, "the summary lands in the background, between turns")
 
 
-class ToolsHidePerTurn(unittest.IsolatedAsyncioTestCase):
-    """H8 item 11: Tools.hide per turn."""
-
-    def setUp(self):
-        self.folder = tempfile.mkdtemp()
-        self.addCleanup(shutil.rmtree, self.folder, True)
-        self.model = FakeModel("Klaar.")
-        self.addCleanup(self.model.close)
-
-    def client(self) -> AcpClient:
-        return AcpClient(*AGENT.split(), cwd=ROOT,
-                         env={"HARNESS_BOT": "Test", "HARNESS_MODEL_BASE_URL": self.model.base_url,
-                              "HARNESS_MODEL": "fake-model", "HARNESS_AGENT_DIR": self.folder})
-
-    async def test_hidden_tools_are_absent_from_that_request(self):
-        """A file-read request must not offer browser or computer tools."""
-        async with self.client() as client:
-            await client.start()
-            await client.prompt("Lees het bestand /tmp/readme.txt")
-        offered = {tool["function"]["name"] for tool in self.model.requests[-1]["tools"]}
-        self.assertIn("read_file", offered)
-        self.assertNotIn("browser_tabs", offered)
-        self.assertNotIn("computer_click", offered)
-
-    async def test_tools_come_back_after_the_next_turn(self):
-        """Tools hidden in one turn must be back in the next."""
-        async with self.client() as client:
-            await client.start()
-            await client.prompt("Open Chrome en lees een tabblad")
-            browser_offered = {tool["function"]["name"] for tool in self.model.requests[-1]["tools"]}
-            self.assertIn("browser_tabs", browser_offered)
-            await client.prompt("Wat is de volgende regel?")
-        after = {tool["function"]["name"] for tool in self.model.requests[-1]["tools"]}
-        self.assertIn("browser_tabs", after, "tools offered in a prior turn must be back")
-
-
 if __name__ == "__main__":
     unittest.main()
 

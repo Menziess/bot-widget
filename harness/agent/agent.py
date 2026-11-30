@@ -432,8 +432,6 @@ class LeanAgent:
 
     async def _answer(self, session_id: str, store: SessionStore) -> PromptResponse:
         skill_on = await self._offer_tools(session_id, store)
-        # H8 item 11: hide tools the turn cannot need; clear_hidden in the finally block restores them.
-        self.tools.hide_for_turn(next((m["text"] for m in reversed(store.messages()) if m["role"] == "user"), ""))
         offered = {name for name in self.tools.tools if self.tools.find(name) is not None}
         turn = Turn(user_text=next((m["text"] for m in reversed(store.messages()) if m["role"] == "user"), ""),
                     offered=offered, skill_on=skill_on)
@@ -560,7 +558,6 @@ class LeanAgent:
         finally:
             self._streaming = False
             self._stream_idle.set()
-            self.tools.clear_hidden()
         cancelled = cancelled or session_id in self._cancelled
         self._cancelled.discard(session_id)
         said = "".join(answer)
