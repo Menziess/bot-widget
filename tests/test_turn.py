@@ -132,11 +132,26 @@ class Loops(unittest.TestCase):
         call = {"id": "s", "function": {"name": "shell", "arguments": json.dumps({"command": command})}}
         return Step(chunks=[""], calls=[call])
 
-    def test_the_same_kind_of_call_failing_in_a_row_is_a_loop_even_with_other_arguments(self):
+    def test_the_same_call_key_failing_three_times_stops_the_turn(self):
         loop = LoopDetector(3)
         failed = ["The tool failed: no"]
-        stops = [loop.failed(self.shell_step(f"ls /x{n}"), failed) for n in range(3)]
-        self.assertEqual(stops, ["", "", "shell ls"])
+        # Three identical shell commands (same call_key) stop
+        stops = [loop.failed(self.shell_step("ls /x"), failed) for _ in range(3)]
+        self.assertEqual(stops, ["", "", '{"args": {"command": "ls /x"}, "name": "shell"}'])
+        # Three identical read_file calls stop
+        stops = [loop.failed(Step(chunks=[""], calls=[{"id": "r", "function": {"name": "read_file", "arguments": json.dumps({"path": "/etc/passwd"})}}]), failed) for _ in range(3)]
+        self.assertEqual(stops, ["", "", '{"args": {"path": "/etc/passwd"}, "name": "read_file"}'])
+
+    def test_different_commands_of_the_same_tool_do_not_triple(self):
+        loop = LoopDetector(3)
+        failed = ["The tool failed: no"]
+        # Different shell commands → different call_keys → no stop
+        for command in ("ls /x1", "ls /x2", "ls /x3"):
+            self.assertEqual(loop.failed(self.shell_step(command), failed), "")
+        # Different read_file paths → different call_keys → no stop
+        for path in ("/a", "/b", "/a"):
+            read_step = Step(chunks=[""], calls=[{"id": "r", "function": {"name": "read_file", "arguments": json.dumps({"path": path})}}])
+            self.assertEqual(loop.failed(read_step, failed), "")
 
     def test_a_success_or_another_program_breaks_the_failing_run(self):
         loop = LoopDetector(3)
