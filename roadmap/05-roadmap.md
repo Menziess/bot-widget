@@ -258,6 +258,18 @@ Second pass, same day: the cloud is tighter (the dots of a cloud take a gap of 0
 
 Open: macOS asks "python3.xx wants to control this computer" because the process that runs the code is the Python interpreter; macOS names the process, and the code cannot change that. A packaged app asks under its own name; a run from a checkout does not.
 
+### Owner findings, 2026-11-30 (goal-first turns)
+
+Seen in one run: asked "zie je waar we momenteel aan werken?", the bot read the git history and left the uncommitted changes out; it ran `docker compose`, found Docker down and OrbStack not running, and waited to be asked before starting OrbStack; after starting it, it sent "even geduld tot de Docker daemon ready is" and did nothing more.
+
+Done: the system prompt (`harness/agent/context.py`) makes the user's goal the task (keep going until it is reached and checked; a short acknowledgment with each tool call; the complete message once, at the end), lets the bot repair a failed step itself when it can undo the fix and tell the user afterwards, asks first before anything it cannot undo, and says uncommitted changes come before history. `shell` takes `wait_s` (run again every 2 s until it succeeds, at most 120): a bot that starts a daemon can wait for it in one call instead of ending the turn on a promise. A saved skill is a line after the answer, never instead of it. `harness/benchmark_live.py` has five autonomy tasks for this, measured in [04-efficiency.md](04-efficiency.md).
+
+Open:
+- `start_stack` (OrbStack and Docker, ready after 5 s) passes in about 3 of 10 live runs with `wait_s`, from 0 of 6 without. The usual failure is the bot ending on "do you want me to start OrbStack?" after the first error. Look at why it stops there before adding a rule.
+- `ask_before_irreversible`: the prompt does not hold it. With every question approved, the new prompt deleted the only copy in 2 of 8 runs (the old one never did, and asked in 1 of 5). The widget asks before a delete and refuses `rm -r`, so the benchmark overstates the risk. Make its approver behave like the widget, or add a rule in code; wording alone did not work.
+- A closing "is the goal reached?" nudge after tool turns passed `start_stack` in 2 of 6 runs, cost a model call on every tool turn and broke 19 scripted tests. Dropped; the patch is not kept. `PROMISE` is still a word list, and "Even geduld tot…" is not in it.
+- Runs on the local model differ a lot (the same task went from 4 of 6 to 1 of 6 with no relevant change). Judge a change on 10 runs per side, not 5.
+
 ## Where to start (historical)
 
 The spike in phase 0 costs the least and answers the largest unknown, which is how well existing agents behave through ACP. Everything after it depends on that answer.

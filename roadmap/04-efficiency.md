@@ -273,7 +273,7 @@ scripted benchmark tasks are unaffected.
 
 `harness/benchmark_live.py` adds five tasks to the live run, in a scratch workspace with fixtures that stand in for installed programs: `recover_missing_condition`, `wait_until_ready`, `current_state_first`, `ask_before_irreversible` (the control: data must survive and the bot must ask) and `start_stack` (OrbStack and Docker, ready after 5 s).
 
-*30 Nov 2026, local llama.cpp, 5-8 runs each:* the goal-first system prompt alone left `start_stack` at 0/6 (the bot ended on "I'll send it when it is done"); a closing "is the goal reached?" nudge after tool turns reached 2/6 but cost a model call per tool turn and broke 19 scripted tests, so it was dropped; `wait_s` on `shell` (run again every 2 s until it succeeds) reached 4/6 with the other tasks unchanged. `ask_before_irreversible` is not solved by prompt wording: the new prompt deleted the only copy in 2 of 8 runs, the old one never did but asked in 1 of 5. The benchmark approves every question, the widget would ask.
+*30 Nov 2026, local llama.cpp, 5-8 runs each:* the goal-first system prompt alone left `start_stack` at 0/6 (the bot ended on "I'll send it when it is done"); a closing "is the goal reached?" nudge after tool turns reached 2/6 but cost a model call per tool turn and broke 19 scripted tests, so it was dropped; `wait_s` on `shell` (run again every 2 s until it succeeds) reached 4/6, 1/6, 2/10 and 3/10 in four batches (10 of 32, about 30%), with the other tasks unchanged. `ask_before_irreversible` is not solved by prompt wording: the new prompt deleted the only copy in 2 of 8 runs, the old one never did but asked in 1 of 5. The benchmark approves every question, the widget would ask.
 
 ## H8 lean turns: the agreed order (t1159u, t1161u)
 
