@@ -354,13 +354,9 @@ class Tools:
     def specs(self) -> list[dict]:
         return [tool.spec() for tool in self.tools.values() if tool.name not in self.hidden]
 
-    def restore(self) -> None:
-        """Show every tool again. Call at the start of a turn so the tool list is complete."""
-        self.hidden = set()
-
     def hide(self, patterns: list[str]) -> None:
-        """Hide the tools that match these names or globs; adds to what is already hidden."""
-        self.hidden |= {name for name in self.tools if any(fnmatch.fnmatchcase(name, pattern) for pattern in patterns)}
+        """Hide the tools that match these names or globs; an empty list shows everything again."""
+        self.hidden = {name for name in self.tools if any(fnmatch.fnmatchcase(name, pattern) for pattern in patterns)}
 
     async def close(self) -> None:
         await self._stack.aclose()

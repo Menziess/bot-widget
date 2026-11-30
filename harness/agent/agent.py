@@ -416,7 +416,6 @@ class LeanAgent:
         self._aio = asyncio.get_running_loop()
         self._workspace = self._workspace_for(session_id)
         await self.tools.start()
-        self.tools.restore()  # bring back everything hidden by the previous turn
         self._ensure_job_tools()
         self.tools.add(self._pin(store))
         for t in (*self._memory_tools(), *self._self_tools()):
@@ -431,55 +430,11 @@ class LeanAgent:
                 self.tools.tools.pop(name, None)
         return skill_on
 
-    def _hide_for_turn(self, user_text: str) -> None:
-        """Hide tools that the turn's user message clearly does not need.
-
-        This is a single general mechanism: when the message contains none of a
-        tool category's keywords, that category is hidden. Keywords are checked
-        case-insensitively against the lowercased user text. Only known builtin
-        tool names are hidden so custom tools (MCP, test fixtures) are left alone.
-
-        If the user message triggers any Obligation guard (named tool, a path, or
-        a write/change request) or matches no domain keywords at all (a generic
-        request), tools are not hidden because a nudge may need them.
-        """
-        from harness.agent.turn import CHANGE_ASK, PATH, TOOL_NAME
-
-        text = user_text.lower()
-        # Don't hide when the user message might trigger an Obligation guard.
-        if TOOL_NAME.search(user_text) or PATH.search(user_text) or CHANGE_ASK.search(user_text):
-            return
-        # Don't hide when the message is generic (matches no domain at all).
-        file_kw = any(kw in text for kw in ("file", "bestand", "read_file", "list_dir",
-                                             "write_file", "read ", "write ", "edit ",
-                                             "open ", "directory", "folder", "dir "))
-        has_browser_kw = any(kw in text for kw in ("chrome", "browser", "web", "tab ", "tab.",
-                                                    "website", "www.", "internet", "page",
-                                                    "url", "http"))
-        has_computer_kw = any(kw in text for kw in ("click", "scroll", "type", "press", "drag",
-                                                     "mouse", "keyboard", "screen", "point",
-                                                     "cursor", "window ", "window."))
-        has_accessibility_kw = any(kw in text for kw in ("app", "application", "process", "accessibility",
-                                                          "atspi", "uiautomation", "ax "))
-        if not (file_kw or has_browser_kw or has_computer_kw or has_accessibility_kw):
-            return
-        to_hide: list[str] = []
-        if not has_browser_kw:
-            to_hide.extend(["browser_tabs", "browser_read"])
-        if not has_computer_kw:
-            to_hide.extend(["computer_click", "computer_scroll", "computer_type",
-                            "computer_key", "computer_drag", "computer_window"])
-        if not has_accessibility_kw:
-            to_hide.append("accessibility")
-        if to_hide:
-            self.tools.hide(to_hide)
-
     async def _answer(self, session_id: str, store: SessionStore) -> PromptResponse:
         skill_on = await self._offer_tools(session_id, store)
         offered = {name for name in self.tools.tools if self.tools.find(name) is not None}
         turn = Turn(user_text=next((m["text"] for m in reversed(store.messages()) if m["role"] == "user"), ""),
                     offered=offered, skill_on=skill_on)
-        self._hide_for_turn(turn.user_text)
         governor = Governor()
         required = ""
         loop = LoopDetector(_env_int("HARNESS_LOOP_REPEATS", LOOP_REPEATS), _env_int("HARNESS_SEARCH_STEPS", SEARCH_STEPS))
