@@ -481,6 +481,93 @@ class Turns(unittest.IsolatedAsyncioTestCase):
         self.assertTrue(summary, "the summary lands in the background, between turns")
 
 
+class CompletionRetry(unittest.IsolatedAsyncioTestCase):
+    """H8 item 9: one retry after a failed tool, then stop.
+
+    If the last tool result in the turn is a failure and the model answers with text
+    and no tool call, append that failure once and allow one more model step. A second
+    text stop ends the turn even if the tool is still failing.
+    """
+
+    def setUp(self):
+        self.folder = tempfile.mkdtemp()
+        self.addCleanup(shutil.rmtree, self.folder, True)
+
+    async def test_one_nudge_after_a_failing_tool_then_stop(self):
+        """Tool fails -> model says text (nudge once) -> model says text again -> turn ends."""
+        model = FakeModel(script=[
+            {"tool_calls": [{"name": "read_file", "arguments": {"path": "/nonexistent/path/file.txt"}}]},
+            "Het bestand is gelezen.",
+            "Klaar.",
+        ])
+        self.addCleanup(model.close)
+        client = AcpClient(*AGENT.split(), cwd=ROOT,
+                           env={"HARNESS_BOT": "Test", "HARNESS_MODEL_BASE_URL": model.base_url,
+                                "HARNESS_MODEL": "fake-model", "HARNESS_AGENT_DIR": self.folder})
+        async with client:
+            await client.start()
+            turn = await client.prompt("Lees /nonexistent/path/file.txt")
+        self.assertEqual(turn.stop_reason, "end_turn")
+        # "bezig…" appears as a thought chunk
+        thoughts = [u for u in turn.updates if u.kind == "thought"]
+        self.assertTrue(any("bezig" in (getattr(u, "text", "") or "") for u in thoughts), "ack appeared")
+        # The model's first text ("Het bestand is gelezen.") goes to thought (progress)
+        # The second text ("Klaar.") is the closing message — shown as text
+        text_updates = [u for u in turn.updates if u.kind == "text"]
+        self.assertTrue(any("Klaar" in (getattr(u, "text", "") or "") for u in text_updates),
+                        "the model's second text reply is shown in the chat")
+        usage = [json.loads(line) for line in Path(os.path.join(self.folder, "usage.jsonl")).read_text().splitlines()]
+        # 3 model steps: tool call -> text (nudge) -> text (no nudge, end)
+        self.assertEqual(usage[-1].get("steps", 0), 3,
+                         "tool failure + text nudge + text end = 3 steps")
+
+    async def test_successful_tool_no_extra_nudge(self):
+        """Tool succeeds -> model says text -> no nudge, turn ends immediately."""
+        import tempfile as _tempfile
+        fd, path = _tempfile.mkstemp(dir=self.folder)
+        os.write(fd, b"hello")
+        os.close(fd)
+
+        model = FakeModel(script=[
+            {"tool_calls": [{"name": "read_file", "arguments": {"path": path}}]},
+            "De inhoud is: hello. Klaar.",
+        ])
+        self.addCleanup(model.close)
+        client = AcpClient(*AGENT.split(), cwd=ROOT,
+                           env={"HARNESS_BOT": "Test", "HARNESS_MODEL_BASE_URL": model.base_url,
+                                "HARNESS_MODEL": "fake-model", "HARNESS_AGENT_DIR": self.folder})
+        async with client:
+            await client.start()
+            turn = await client.prompt(f"Lees {path}")
+        self.assertEqual(turn.stop_reason, "end_turn")
+        all_text = "".join(getattr(u, "text", "") or "" for u in turn.updates if u.kind == "text")
+        self.assertIn("Klaar", all_text, "the model's answer is shown")
+        usage = [json.loads(line) for line in Path(os.path.join(self.folder, "usage.jsonl")).read_text().splitlines()]
+        # 2 steps: tool call -> text (no nudge, end)
+        self.assertEqual(usage[-1].get("steps", 0), 2,
+                         "no extra step when the tool succeeded")
+
+    async def test_failure_words_no_nudge(self):
+        """When the model's closing text mentions the failure, no nudge is sent."""
+        model = FakeModel(script=[
+            {"tool_calls": [{"name": "read_file", "arguments": {"path": "/nonexistent/path/file.txt"}}]},
+            "I tried but it failed to read the file.",
+            "This should not appear.",
+        ])
+        self.addCleanup(model.close)
+        client = AcpClient(*AGENT.split(), cwd=ROOT,
+                           env={"HARNESS_BOT": "Test", "HARNESS_MODEL_BASE_URL": model.base_url,
+                                "HARNESS_MODEL": "fake-model", "HARNESS_AGENT_DIR": self.folder})
+        async with client:
+            await client.start()
+            turn = await client.prompt("Lees /nonexistent/path/file.txt")
+        self.assertEqual(turn.stop_reason, "end_turn")
+        usage = [json.loads(line) for line in Path(os.path.join(self.folder, "usage.jsonl")).read_text().splitlines()]
+        # 2 steps: tool call + text that mentions failure -> no nudge, no third step
+        self.assertEqual(usage[-1].get("steps", 0), 2,
+                         "failure words in text prevent the nudge")
+
+
 if __name__ == "__main__":
     unittest.main()
 
