@@ -79,6 +79,107 @@ class CacheMarks(unittest.TestCase):
         self.assertEqual(model.model, "claude-test")
 
 
+class PathScopedCacheControl(unittest.TestCase):
+    """H9: context path-scoped cache control markers for the Anthropic adapter.
+
+    The system block from build() is split into invariant and volatile parts.
+    Only the invariant prefix (SYSTEM constant + runtime facts) carries
+    cache_control; volatile blocks (workspace rules, summary, facts, skill,
+    background extract, memories, tool results, reminders) must not, so a
+    workspace rule change only evicts a small tail from the cache.
+    """
+
+    def setUp(self):
+        self.server = FakeAnthropic()
+        self.addCleanup(self.server.close)
+        self.model = AnthropicMessages("claude-test", "sk-test", self.server.base_url)
+
+    def _make_messages(self, *system_texts, user="Hallo"):
+        """Helper: one invariant system block + zero or more volatile blocks."""
+        messages = [{"role": "system", "content": "You are Test. Answer briefly."}]
+        messages.extend({"role": "system", "content": t} for t in system_texts)
+        messages.append({"role": "user", "content": user})
+        return messages
+
+    def test_only_first_system_block_has_cache_mark(self):
+        """Only the first system block (the invariant SYSTEM constant) carries
+        cache_control. Every subsequent system block is volatile and must not."""
+        messages = self._make_messages(
+            "# AGENTS.md\nWorkspace rules here.",
+            "Earlier in this conversation:\nA summary.",
+            "Facts to keep:\nCapital is Paris.",
+        )
+        list(self.model.stream(messages, tools=TOOLS))
+        body = self.server.requests[-1]
+        # First system block is the invariant prefix — must have cache_control.
+        self.assertEqual(body["system"][0]["cache_control"], {"type": "ephemeral"})
+        # All other system blocks must NOT have cache_control.
+        for i in range(1, len(body["system"])):
+            self.assertNotIn("cache_control", body["system"][i],
+                              f"system block {i} must not carry cache_control")
+        # The last conversation message must still get cache_control.
+        self.assertEqual(body["messages"][-1]["content"][-1]["cache_control"],
+                         {"type": "ephemeral"})
+
+    def test_single_volatile_block_has_no_cache_mark(self):
+        """A single volatile system block (e.g. workspace rules) must not carry
+        cache_control."""
+        messages = self._make_messages("# AGENTS.md\nRules here.")
+        list(self.model.stream(messages, tools=TOOLS))
+        body = self.server.requests[-1]
+        self.assertEqual(body["system"][0]["cache_control"], {"type": "ephemeral"})
+        self.assertNotIn("cache_control", body["system"][1])
+
+    def test_two_builds_with_different_workspace_rules_share_cached_prefix(self):
+        """Two requests with different workspace rules but the same SYSTEM:
+        the first system block is identical and cacheable; the volatile block
+        differs and must not carry cache_control."""
+        messages_a = self._make_messages("# AGENTS.md\nRules set A.")
+        messages_b = self._make_messages("# AGENTS.md\nRules set B — different text.")
+        list(self.model.stream(messages_a, tools=TOOLS))
+        body_a = self.server.requests[-1]
+        list(self.model.stream(messages_b, tools=TOOLS))
+        body_b = self.server.requests[-1]
+        # First system block is identical → cacheable.
+        self.assertEqual(body_a["system"][0], body_b["system"][0])
+        # Volatile blocks differ → no cache_control on them.
+        self.assertNotEqual(body_a["system"][1], body_b["system"][1])
+        self.assertNotIn("cache_control", body_a["system"][1])
+        self.assertNotIn("cache_control", body_b["system"][1])
+
+    def test_summary_block_has_no_cache_mark(self):
+        """Rolling summary is volatile and must not carry cache_control."""
+        messages = self._make_messages("Earlier in this conversation:\nA summary text.")
+        list(self.model.stream(messages, tools=TOOLS))
+        body = self.server.requests[-1]
+        self.assertEqual(body["system"][0]["cache_control"], {"type": "ephemeral"})
+        self.assertNotIn("cache_control", body["system"][1])
+
+    def test_facts_block_has_no_cache_mark(self):
+        """Stored facts go into a separate system block and must not be cached."""
+        messages = self._make_messages("Facts to keep:\nCapital is Paris.")
+        list(self.model.stream(messages, tools=TOOLS))
+        body = self.server.requests[-1]
+        self.assertEqual(body["system"][0]["cache_control"], {"type": "ephemeral"})
+        self.assertNotIn("cache_control", body["system"][1])
+
+    def test_skill_block_has_no_cache_mark(self):
+        """Skill text is volatile and must not carry cache_control."""
+        messages = self._make_messages("Skill: run tests with pytest.")
+        list(self.model.stream(messages, tools=TOOLS))
+        body = self.server.requests[-1]
+        self.assertEqual(body["system"][0]["cache_control"], {"type": "ephemeral"})
+        self.assertNotIn("cache_control", body["system"][1])
+
+    def test_background_extract_has_no_cache_mark(self):
+        """Background extract for older turns must not carry cache_control."""
+        messages = self._make_messages("[BACKGROUND — earlier turns awaiting a rolling summary:\nold stuff\n]")
+        list(self.model.stream(messages, tools=TOOLS))
+        body = self.server.requests[-1]
+        self.assertEqual(body["system"][0]["cache_control"], {"type": "ephemeral"})
+        self.assertNotIn("cache_control", body["system"][1])
+
+
 class AgentTurn(unittest.IsolatedAsyncioTestCase):
     """The whole agent, not only the adapter: a turn through the Anthropic shape lands in usage.jsonl."""
 

@@ -291,10 +291,18 @@ class AnthropicMessages:
 
     def _body(self, messages: list[dict], stream: bool, tools: list[dict] | None, tool: str = "") -> dict:
         system, conversation = [], []
-        for message in messages:
+        for idx, message in enumerate(messages):
             if message["role"] == "system":
-                system.append({"type": "text", "text": message["content"],
-                               "cache_control": {"type": "ephemeral"}})
+                block = {"type": "text", "text": message["content"]}
+                # Only the first system block carries cache_control: it holds the
+                # invariant SYSTEM constant (and runtime facts).  Everything that
+                # context.py appends afterwards — workspace rules, summary, facts,
+                # skill, background extract, memories, reminders, tool results — is
+                # volatile and must not be cached so a workspace rule change only
+                # evicts a small tail.
+                if idx == 0:
+                    block["cache_control"] = {"type": "ephemeral"}
+                system.append(block)
                 continue
             blocks = _anthropic_content(message)
             role = "assistant" if message["role"] == "assistant" else "user"
