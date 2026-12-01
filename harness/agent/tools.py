@@ -33,14 +33,8 @@ class Tool:
         self.writes = writes
 
     def spec(self) -> dict:
-        """Full schema. Used by the model when the tool is registered."""
         return {"type": "function", "function": {"name": self.name, "description": self.description,
                                                  "parameters": self.parameters}}
-
-    def stub(self) -> dict:
-        """A short schema for the baseline list: name and a one-line description only."""
-        short = self.description.split(".")[0] if "." in self.description else self.description[:80]
-        return {"type": "function", "function": {"name": self.name, "description": short}}
 
 
 def _path(raw) -> str:
@@ -358,11 +352,7 @@ class Tools:
         return None if name in self.hidden else self.tools.get(name)
 
     def specs(self) -> list[dict]:
-        return [tool.stub() for tool in self.tools.values() if tool.name not in self.hidden]
-
-    def registry(self) -> dict:
-        """Full schemas for every tool, keyed by name. Used by search_tools."""
-        return {name: tool.spec() for name, tool in self.tools.items() if name not in self.hidden}
+        return [tool.spec() for tool in self.tools.values() if tool.name not in self.hidden]
 
     def hide(self, patterns: list[str]) -> None:
         """Hide the tools that match these names or globs; an empty list shows everything again."""

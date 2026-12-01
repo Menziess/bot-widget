@@ -315,28 +315,6 @@ class LeanAgent:
             return f"The widget did not answer: {error}"
         return str(answer.get("error") or answer.get("text") or "")
 
-    @staticmethod
-    def _search_tool(tools: "Tools"):
-        """A tool the model calls when it needs a full schema for one or more tools.
-
-        The initial tool list carries stubs only (name + short description). When the
-        model needs to know the exact parameters, it calls search_tools and gets the
-        full schema back.
-        """
-        def run(arguments: dict) -> str:
-            import json
-            names = arguments.get("tools") or []
-            registry = tools.registry()
-            found = {name: registry[name] for name in names if name in registry}
-            return json.dumps(found, indent=2)
-
-        return Tool("search_tools",
-                    "Ask for the full parameter schema of tools whose stubs you saw in the tool list. "
-                    "Pass a list of tool names; you get back their complete parameter definitions.",
-                    {"type": "object", "properties": {"tools": {"type": "array", "items": {"type": "string"}}},
-                     "required": ["tools"]},
-                    run)
-
     def _self_tools(self) -> list:
         """Ask about myself: a topic at a time, so nothing of it sits in the prompt until it is needed."""
         async def about(args: dict) -> str:
@@ -440,7 +418,7 @@ class LeanAgent:
         await self.tools.start()
         self._ensure_job_tools()
         self.tools.add(self._pin(store))
-        for t in (*self._memory_tools(), *self._self_tools(), self._search_tool(self.tools)):
+        for t in (*self._memory_tools(), *self._self_tools()):
             self.tools.add(t)
         skill_on = bool(store.get("skill"))
         self.tools.hide([pattern for pattern in store.get("skill_deny").split(",") if pattern])
