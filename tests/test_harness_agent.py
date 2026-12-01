@@ -249,51 +249,6 @@ class Context(unittest.TestCase):
         self.assertEqual(older[-1]["text"], f"line {len(older) - 1}")
 
 
-class CachePing(unittest.IsolatedAsyncioTestCase):
-    """Cache-warm idle ping: a no-op request keeps the prompt cache hot.
-
-    H9 item 1: when the agent is idle, a background ping every 4 minutes sends
-    an empty user message so the provider cache TTL (5 min) does not expire.
-    The next real turn then sees a warm cache (≥ 80% cached_tokens share) versus
-    cold (< 60%).
-    """
-
-    async def test_a_ping_before_a_turn_warms_the_cache(self):
-        """With a ping, the next turn reports ≥ 80 % cached tokens; without it, < 60 %."""
-        ping_model = FakeModel("Done.", ping_cached=0.85)
-        self.addCleanup(ping_model.close)
-        cold_model = FakeModel("Done.", ping_cached=0)  # never warms
-        self.addCleanup(cold_model.close)
-
-        ping_folder = tempfile.mkdtemp()
-        self.addCleanup(shutil.rmtree, ping_folder, True)
-        cold_folder = tempfile.mkdtemp()
-        self.addCleanup(shutil.rmtree, cold_folder, True)
-
-        async def run_turn(model, folder) -> tuple[int, int]:
-            """Run one turn and return (cached_tokens, input_tokens)."""
-            client = AcpClient(*AGENT.split(), cwd=ROOT,
-                               env={"HARNESS_BOT": "Test", "HARNESS_MODEL_BASE_URL": model.base_url,
-                                    "HARNESS_MODEL": "fake-model", "HARNESS_AGENT_DIR": folder})
-            async with client:
-                await client.start()
-                await client.prompt("Hallo")
-            usage = [json.loads(line) for line in Path(os.path.join(folder, "usage.jsonl")).read_text().splitlines()]
-            return usage[0].get("cached_tokens", 0), usage[0].get("input_tokens", 0)
-
-        # Cold turn: no ping, so cached_tokens is 0 (FakeModel with ping_cached=0 reports 0).
-        cold_cached, cold_input = await run_turn(cold_model, cold_folder)
-        cold_share = cold_cached / cold_input if cold_input else 0
-
-        # Warm turn: simulate a ping FIRST (as if the idle ping ran), then the turn.
-        ping_model.simulate_ping()
-        ping_cached, ping_input = await run_turn(ping_model, ping_folder)
-        ping_share = ping_cached / ping_input if ping_input else 0
-
-        self.assertLess(cold_share, 0.60, "without a ping the cache share is low")
-        self.assertGreaterEqual(ping_share, 0.80, "with a ping the cache share is ≥ 80 %")
-
-
 class Turns(unittest.IsolatedAsyncioTestCase):
     def setUp(self):
         self.model = FakeModel("Antwoord in twee woorden.")

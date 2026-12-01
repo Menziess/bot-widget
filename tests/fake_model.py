@@ -15,7 +15,7 @@ class FakeModel:
 
     def __init__(self, reply: str = "Hello from the fake model.", slow_complete: float = 0.0,
                  first_delay: float = 0.0, script: list | None = None, status: int = 200,
-                 context_size: int = 0, ping_cached: float = 0.0):
+                 context_size: int = 0):
         self.reply = reply
         self.slow_complete = slow_complete  # a summary call, when it must not block a turn
         self.first_delay = first_delay  # a model that thinks before its first token
@@ -24,14 +24,11 @@ class FakeModel:
         self.model = "fake-model"
         self.status = status  # a server that answers, but not with an answer: a 401, say
         self.context_size = context_size  # what /props reports, like llama.cpp does
-        self.ping_cached = ping_cached  # cache share (0–1) to report after a cache-warm ping
         self.requests: list[dict] = []
         self.headers: list[dict] = []
         self.get_headers: list[dict] = []
         self.require_auth = False
         self._lock = threading.Lock()
-        self._pinged = threading.Event()  # set when a ping was sent (for testing)
-        self._last_ping_time = 0.0
         model = self
 
         class Handler(BaseHTTPRequestHandler):
@@ -145,18 +142,11 @@ class FakeModel:
         self.thread = threading.Thread(target=self.server.serve_forever, daemon=True)
         self.thread.start()
 
-    def usage(self, body) -> dict:
+    @staticmethod
+    def usage(body) -> dict:
         size = sum(len(message["content"]) for message in body.get("messages", []))
-        input_tokens = max(1, size // 4)
-        completion_tokens = 5
-        # After a cache-warm ping (within 300 s), report a warm cache share; otherwise cold.
-        cached = 0
-        now = time.time()
-        if self.ping_cached > 0 and self._pinged.is_set() and now - self._last_ping_time < 300:
-            cached = round(input_tokens * self.ping_cached)
-        return {"prompt_tokens": input_tokens, "completion_tokens": completion_tokens,
-                "cached_tokens": cached, "total_tokens": input_tokens + completion_tokens,
-                "prompt_tokens_details": {"cached_tokens": cached}}
+        return {"prompt_tokens": max(1, size // 4), "completion_tokens": 5,
+                "total_tokens": max(1, size // 4) + 5}
 
     @property
     def base_url(self) -> str:
@@ -165,9 +155,3 @@ class FakeModel:
     def close(self) -> None:
         self.server.shutdown()
         self.server.server_close()
-
-    def simulate_ping(self) -> None:
-        """Record that a cache-warm ping happened now (for test use)."""
-        with self._lock:
-            self._last_ping_time = time.time()
-            self._pinged.set()
