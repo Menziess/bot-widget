@@ -4,7 +4,6 @@ import os
 import re
 import shutil
 import subprocess
-import sys
 import tempfile
 import unittest
 import unittest.mock
@@ -51,10 +50,7 @@ def _write(path, content="x"):
 class ShellRetry(unittest.TestCase):
     def test_runs_again_until_it_succeeds(self):
         with tempfile.TemporaryDirectory() as folder, unittest.mock.patch("harness.agent.workspace.time.sleep") as nap:
-            script = os.path.join(folder, "once.py")
-            with open(script, "w") as f:
-                f.write("import os, sys\nif not os.path.exists('n'):\n    open('n', 'w').close()\n    sys.exit(1)\nprint('up')\n")
-            command = f'"{sys.executable}" once.py'
+            command = f"test -f {folder}/n || {{ touch {folder}/n; exit 1; }}; echo up"
             self.assertEqual(shell_retry(folder, command, 10), "up")
             nap.assert_called_once()
 
