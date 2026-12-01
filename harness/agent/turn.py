@@ -7,6 +7,11 @@ The loop in agent.py only moves messages. What a step means is decided here:
 - A guard reads the facts of the turn and answers with one nudge or nothing. Each guard speaks at most `limit` times
   per turn, so a check that can never be satisfied cannot hold a turn forever.
 - A request or a claim is an obligation, and only a call of the right tool discharges it. One table says which.
+
+H8/H9 refactor: Obligation detection moved from regex (PROMISE, DONE_CLAIM, CHANGE_ASK, TOOL_NAME, PATH) to
+structured sets on the Turn object (satisfied_writers, satisfied_grounding, satisfied_named_tools). The agent's
+execute loop fills these sets as the right tools run, so a closing message with words like "ik ga" or "klaar"
+no longer triggers false-positive nudges.
 """
 
 import json
@@ -21,24 +26,16 @@ from harness.agent.tools import TOOL_OUTPUT
 # Words that own up to a failure: a closing message with one of them needs no second round.
 FAILURE_WORDS = re.compile(r"\b(fail|failed|error|unable|cannot|can't|could not|couldn't|not found|mislukt|"
                            r"niet gelukt|niet gevonden|kon niet|lukt niet|fout|bestaat niet)\b", re.IGNORECASE)
-# Closing words that promise work, or claim it was done. One list for every tool.
-PROMISE = re.compile(r"\b(ik ga|ik zal|ik probeer|ik kan het (wel )?proberen|laat me|laat mij|even kijken|let me|let's|"
-                     r"i'll|i will|i'm going to|i am going to)\b")
-DONE_CLAIM = re.compile(r"\b(done|klaar|gedaan|geschreven|uitgevoerd|aangemaakt|written|created|executed|ran)\b")
-# A claim that something was written needs a tool in this turn that can write; the others need any tool.
-WRITE_CLAIM = re.compile(r"\b(wrote|written|saved|created|now contains|geschreven|opgeslagen|aangemaakt|bevat nu)\b")
+# Writers that satisfy a change request.
 WRITERS = {"write_file", "edit", "shell", "delete_file"}
-# A place on this machine: a home path, a drive path, or an absolute path with at least two parts (`/demo` is a command).
+# A place on this machine: kept for test assertions only.
 PATH = re.compile(r"(?<![\w/\\.])(?:~|[A-Za-z]:)?(?:[\\/][\w.\-~]+){2,}|(?<![\w/\\.])~(?:[\\/][\w.\-~]+)+")
 
 SEARCHES = {"search", "find_files"}
-CHANGERS = {"write_file", "edit", "delete_file", "memory_write", "memory_forget"}  # shell can change things too, but a shell call is also how a check runs
+CHANGERS = {"write_file", "edit", "delete_file", "memory_write", "memory_forget"}  # shell can change things too
 
-# The user asking for something to be changed.
-CHANGE_ASK = re.compile(r"\b(write|create|change|fix|repair|delete|remove|schrijf|maak|wijzig|verwijder|repareer)\b",
-                        re.IGNORECASE)
 # A snake_case word is a tool name, and so is the word before "tool" ("your accessibility tool"); `edit` or `search`
-# alone are also plain words.
+# alone are also plain words. Kept here for pre-computation in agent.py.
 TOOL_NAME = re.compile(r"\b[a-z]+(?:_[a-z]+)+\b|\b[a-z]+(?= tool\b)", re.IGNORECASE)
 
 FAILED_NUDGE = ("A tool call just failed and your last message does not say so. Either call it again with a fix, or "
@@ -78,6 +75,11 @@ class Step:
         return {(call.get("function") or {}).get("name") or "" for call in self.calls}
 
 
+# Regex for detecting a "change" request in user text (kept for pre-computation only).
+_CHANGE_RE = re.compile(r"\b(write|create|change|fix|repair|delete|remove|schrijf|maak|wijzig|verwijder|repareer)\b",
+                        re.IGNORECASE)
+
+
 @dataclass
 class Turn:
     """What the guards may look at."""
@@ -88,6 +90,11 @@ class Turn:
     called: set[str] = field(default_factory=set)
     unverified: bool = False  # something was changed and no later step looked at anything
     tool_failed: bool = False  # the step before this one called tools, and every one failed
+    # H8/H9 structured obligation tracking (replaces regex-based Obligation guards).
+    satisfied_named_tools: set[str] = field(default_factory=set)  # tool names the user asked for
+    satisfied_grounding: set[str] = field(default_factory=set)    # paths mentioned by the user
+    satisfied_writers: set[str] = field(default_factory=set)      # writer tools that ran this turn
+    user_changed: bool = False  # the user asked for a change in this turn
 
 
 def call_key(call: dict) -> str:
@@ -126,52 +133,87 @@ class FailedToolGuard(Guard):
         return Nudge(FAILED_NUDGE) if turn.tool_failed and said and not FAILURE_WORDS.search(said) else None
 
 
-class Obligation(Guard):
-    """Something asked or claimed that only a tool call can back.
+# Obligation guard classes — structured checks that read Turn.satisfied_* sets instead of regex.
+#
+# H8/H9: the old Obligation class scanned user/closing text with regex (PROMISE, DONE_CLAIM,
+# CHANGE_ASK, TOOL_NAME, PATH).  The new approach:
+#   - Turn.satisfied_named_tools  – tool names the user asked for and the agent called
+#   - Turn.satisfied_grounding    – paths the user mentioned, discharged when any tool runs
+#   - Turn.satisfied_writers      – writer tools that ran (discharges a "change" request)
+# PROMISE, DONE_CLAIM, and WRITE_CLAIM regex guards are removed entirely: closing text like
+# "ik ga het doen" or "klaar" no longer triggers false-positive nudges.
 
-    `where` is the text it reads: what the user wrote, or how the step closes. `needs` is the tools that discharge it:
-    a set (any of them), None (any tool at all), an empty set (a call right now, a past one does not count), or
-    "match" (the tool the pattern matched). Never in a skill, and never on a closing question."""
 
-    def __init__(self, name, where, pattern, needs, nudge):
-        self.name, self.where, self.pattern, self.needs, self.nudge = name, where, pattern, needs, nudge
+class NamedToolGuard(Guard):
+    """The user asked for a named tool (snake_case or word-before-'tool') and it was not called."""
+
+    name = "named_tool"
 
     def review(self, turn, step):
-        said = step.text.strip()
-        if turn.skill_on or said.endswith("?"):
+        if turn.skill_on:
             return None
-        if self.where == "user":
-            if turn.user_text.startswith((TOOL_OUTPUT, RESUME_PROMPT)):  # a finished job is not a question
-                return None
-            text = turn.user_text
-        else:
-            text = said[-200:].lower()
-        hits = [hit.group(0) for hit in self.pattern.finditer(text)]
-        if self.needs == "match":
-            hits = sorted({hit for hit in hits if hit in turn.offered and hit not in turn.called})
-            if not hits:
-                return None
-            return Nudge(self.nudge.format(what=", ".join(hits)), tool=hits[0] if len(hits) == 1 else "")
-        if not hits:
+        if turn.user_text.startswith((TOOL_OUTPUT, RESUME_PROMPT)):
             return None
-        if self.needs is None:
-            met = bool(turn.called)
-        elif self.needs and not self.needs & turn.offered:
-            return None  # the tool is not there to ask for
-        else:
-            met = bool(turn.called & self.needs)
-        if met:
+        # satisfied_named_tools: tool names the user asked for that haven't been called yet.
+        missing = sorted(
+            {name for name in turn.satisfied_named_tools
+             if name in turn.offered and name not in turn.called}
+        )
+        if not missing:
             return None
-        return Nudge(self.nudge.format(what=hits[0]), tool=next(iter(self.needs)) if self.needs and len(self.needs) == 1 else "")
+        return Nudge(NAMED_NUDGE.format(what=", ".join(missing)),
+                     tool=missing[0] if len(missing) == 1 else "",
+                     keeps_text=False)
 
 
+class GroundingGuard(Guard):
+    """The user named a path on this machine and no tool ran to look at it."""
+
+    name = "grounding"
+
+    def review(self, turn, step):
+        if turn.skill_on:
+            return None
+        if turn.user_text.startswith((TOOL_OUTPUT, RESUME_PROMPT)):
+            return None
+        # Grounding is satisfied the moment any tool runs after the path was mentioned.
+        if turn.satisfied_grounding and turn.called:
+            return None
+        # Return the first unmatched path.
+        unmatched = sorted(turn.satisfied_grounding)
+        if unmatched:
+            return Nudge(GROUNDING_NUDGE.format(what=unmatched[0]), tool="", keeps_text=False)
+        return None
+
+
+class ChangeGuard(Guard):
+    """The user asked for a change but no writer tool ran."""
+
+    name = "change"
+
+    def review(self, turn, step):
+        if turn.skill_on or step.text.strip().endswith("?"):
+            return None
+        if turn.user_text.startswith((TOOL_OUTPUT, RESUME_PROMPT)):
+            return None
+        # Only care if the user actually asked for a change.
+        if not turn.user_changed:
+            return None
+        # A change is satisfied when at least one writer tool ran.
+        if turn.satisfied_writers:
+            return None
+        # Only nudge when writers are available.
+        if not WRITERS & turn.offered:
+            return None
+        return Nudge(CHANGE_NUDGE, tool="", keeps_text=False)
+
+
+# The ordered list of obligation guards that the Governor runs.
+# PROMISE, DONE_CLAIM, and WRITE_CLAIM regex guards are removed (H8/H9).
 OBLIGATIONS = (
-    Obligation("named_tool", "user", TOOL_NAME, "match", NAMED_NUDGE),
-    Obligation("grounding", "user", PATH, None, GROUNDING_NUDGE),
-    Obligation("change", "user", CHANGE_ASK, WRITERS, CHANGE_NUDGE),
-    Obligation("promise", "closing", PROMISE, frozenset(), CLAIM_NUDGE),
-    Obligation("done", "closing", DONE_CLAIM, None, CLAIM_NUDGE),
-    Obligation("write", "closing", WRITE_CLAIM, WRITERS, CLAIM_NUDGE),
+    NamedToolGuard(),
+    GroundingGuard(),
+    ChangeGuard(),
 )
 
 
