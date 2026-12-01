@@ -144,6 +144,7 @@ class LeanAgent:
         self._locks: dict[str, asyncio.Lock] = {}
         self._aio = None
         self._shutting = False
+        self._ping_task = None  # cache-warm idle ping task
 
     # ── ACP ─────────────────────────────────────────────────────
 
@@ -160,6 +161,7 @@ class LeanAgent:
         self._cwds[session_id] = cwd or ""
         self.stores[session_id] = SessionStore(self.folder)
         self._advertise_skills(session_id)
+        self._start_cache_ping()
         return NewSessionResponse(session_id=session_id)
 
     async def load_session(self, cwd: str, session_id: str, mcp_servers=None,
@@ -184,7 +186,9 @@ class LeanAgent:
             await self._chunk(session_id, "user" if message["role"] == "user" else "agent", message["text"],
                               f"{session_id}:{index}")
         # A turn that was open when the process went away: say so, so the widget can ask it to pick up again.
-        return LoadSessionResponse(field_meta={"interrupted": True}) if store.get("open_turn") else None
+        interrupted = store.get("open_turn")
+        self._start_cache_ping()
+        return LoadSessionResponse(field_meta={"interrupted": True}) if interrupted else None
 
     def _advertise_skills(self, session_id: str) -> None:
         """Each skill becomes a slash command in the widget, sent once the session exists."""
@@ -639,6 +643,7 @@ class LeanAgent:
         self._shutting = True
         if self.jobs is not None:
             self.jobs.shutdown()
+        self._stop_cache_ping()
 
     def _session_lock(self, session_id: str) -> asyncio.Lock:
         lock = self._locks.get(session_id)
@@ -751,6 +756,52 @@ class LeanAgent:
             meta["followup"] = followup
         update = UsageUpdate(session_update="usage_update", used=0, size=0, field_meta=meta)
         await self.conn.session_update(session_id=session_id, update=update)
+
+    # ── cache-warm idle ping ────────────────────────────────────
+
+    def _start_cache_ping(self) -> None:
+        """Start the cache-warm idle ping loop. One task per agent lifetime."""
+        if self._ping_task is not None:
+            return
+        try:
+            loop = asyncio.get_running_loop()
+        except RuntimeError:
+            return
+        interval = _env_int("HARNESS_CACHE_PING_S", 240)  # 4 minutes default
+        if interval <= 0:
+            return
+        self._ping_task = loop.create_task(self._cache_ping_loop(interval))
+
+    def _stop_cache_ping(self) -> None:
+        """Cancel the cache-warm idle ping task."""
+        task = self._ping_task
+        self._ping_task = None
+        if task is not None and not task.done():
+            task.cancel()
+
+    async def _cache_ping_loop(self, interval: int) -> None:
+        """Send a no-op request every *interval* seconds while idle and not streaming."""
+        while not self._shutting:
+            await asyncio.sleep(interval)
+            if self._shutting or self._streaming or self._cancelled:
+                continue
+            for session_id in list(self.stores):
+                try:
+                    await self._do_cache_ping(session_id)
+                except Exception:
+                    pass  # a failed ping is a missed opportunity, not an error
+
+    async def _do_cache_ping(self, session_id: str) -> None:
+        """One no-op request: the prefix stays the same, a single empty user message goes out."""
+        main = self.stores.get(session_id)
+        if main is None:
+            return
+        messages = context.build(main, self.bot, model=self.model, workspace=self._workspace)
+        messages.append({"role": "user", "content": ""})
+        try:
+            self.model.complete(messages)
+        except ModelError:
+            pass  # model unreachable on local; that is fine
 
     def _job_finished(self, session_id: str, text: str) -> None:
         """Watcher thread: queue the result. Never enter a turn that is already running."""

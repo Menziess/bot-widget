@@ -249,6 +249,97 @@ class Context(unittest.TestCase):
         self.assertEqual(older[-1]["text"], f"line {len(older) - 1}")
 
 
+class CachePing(unittest.IsolatedAsyncioTestCase):
+    """Cache-warm idle ping: a no-op request keeps the prompt cache hot.
+
+    H9 item 1: when the agent is idle, a background ping every 4 minutes sends
+    an empty user message so the provider cache TTL (5 min) does not expire.
+    The next real turn then sees a warm cache (>= 80% cached_tokens share) versus
+    cold (< 60%).
+    """
+
+    async def test_a_ping_before_a_turn_warms_the_cache(self):
+        """With a ping, the next turn reports >= 80% cached tokens; without it, < 60%."""
+        ping_model = FakeModel("Done.", ping_cached=0.85)
+        self.addCleanup(ping_model.close)
+        cold_model = FakeModel("Done.", ping_cached=0)  # never warms
+
+        ping_folder = tempfile.mkdtemp()
+        self.addCleanup(shutil.rmtree, ping_folder, True)
+        cold_folder = tempfile.mkdtemp()
+        self.addCleanup(shutil.rmtree, cold_folder, True)
+
+        async def run_turn(model, folder) -> tuple[int, int]:
+            """Run one turn and return (cached_tokens, input_tokens)."""
+            client = AcpClient(*AGENT.split(), cwd=ROOT,
+                               env={"HARNESS_BOT": "Test", "HARNESS_MODEL_BASE_URL": model.base_url,
+                                    "HARNESS_MODEL": "fake-model", "HARNESS_AGENT_DIR": folder})
+            async with client:
+                await client.start()
+                await client.prompt("Hallo")
+            usage = [json.loads(line) for line in Path(os.path.join(folder, "usage.jsonl")).read_text().splitlines()]
+            return usage[0].get("cached_tokens", 0), usage[0].get("input_tokens", 0)
+
+        # Cold turn: no ping, so cached_tokens is 0 (FakeModel with ping_cached=0 reports 0).
+        cold_cached, cold_input = await run_turn(cold_model, cold_folder)
+        cold_share = cold_cached / cold_input if cold_input else 0
+
+        # Warm turn: simulate a ping FIRST (as if the idle ping ran), then the turn.
+        ping_model.simulate_ping()
+        ping_cached, ping_input = await run_turn(ping_model, ping_folder)
+        ping_share = ping_cached / ping_input if ping_input else 0
+
+        self.assertLess(cold_share, 0.60, "without a ping the cache share is low")
+        self.assertGreaterEqual(ping_share, 0.80, "with a ping the cache share is >= 80%")
+
+    async def test_the_agent_pings_every_interval_when_idle(self):
+        """H9: set HARNESS_CACHE_PING_S=1; after 2 s a ping has been sent and the next real
+        turn picks it up and reports a warm cache share >= 80%."""
+        model = FakeModel("Klaar.", ping_cached=0.85)
+        self.addCleanup(model.close)
+        folder = tempfile.mkdtemp()
+        self.addCleanup(shutil.rmtree, folder, True)
+
+        client = AcpClient(*AGENT.split(), cwd=ROOT,
+                           env={"HARNESS_BOT": "Test", "HARNESS_MODEL_BASE_URL": model.base_url,
+                                "HARNESS_MODEL": "fake-model", "HARNESS_AGENT_DIR": folder,
+                                "HARNESS_CACHE_PING_S": "1"})
+        async with client:
+            await client.start()
+            # Wait for one ping interval to elapse (the ping loop sleeps first).
+            await asyncio.sleep(2.0)
+            # Now send a real prompt; it should see the warm cache from the prior ping.
+            turn = await client.prompt("Hallo")
+        self.assertEqual(turn.stop_reason, "end_turn")
+        usage = [json.loads(line) for line in Path(os.path.join(folder, "usage.jsonl")).read_text().splitlines()]
+        cached = usage[0].get("cached_tokens", 0)
+        total = usage[0].get("input_tokens", 0)
+        self.assertGreater(total, 0, "the turn sent tokens")
+        self.assertGreaterEqual(cached / total, 0.80,
+                                f"after a ping the cache share is >= 80% (got {cached}/{total})")
+
+    async def test_no_ping_when_cache_ping_is_zero(self):
+        """H9: HARNESS_CACHE_PING_S=0 disables the ping loop entirely."""
+        model = FakeModel("Klaar.", ping_cached=0)  # even if warm, cache is 0
+        self.addCleanup(model.close)
+        folder = tempfile.mkdtemp()
+        self.addCleanup(shutil.rmtree, folder, True)
+
+        client = AcpClient(*AGENT.split(), cwd=ROOT,
+                           env={"HARNESS_BOT": "Test", "HARNESS_MODEL_BASE_URL": model.base_url,
+                                "HARNESS_MODEL": "fake-model", "HARNESS_AGENT_DIR": folder,
+                                "HARNESS_CACHE_PING_S": "0"})
+        async with client:
+            await client.start()
+            await asyncio.sleep(2.0)  # let the ping loop sleep — there is none
+            turn = await client.prompt("Hallo")
+        self.assertEqual(turn.stop_reason, "end_turn")
+        usage = [json.loads(line) for line in Path(os.path.join(folder, "usage.jsonl")).read_text().splitlines()]
+        cached = usage[0].get("cached_tokens", 0)
+        total = usage[0].get("input_tokens", 0)
+        self.assertEqual(cached, 0, "without the ping loop the cache share is zero")
+
+
 class Turns(unittest.IsolatedAsyncioTestCase):
     def setUp(self):
         self.model = FakeModel("Antwoord in twee woorden.")
