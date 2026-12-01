@@ -567,7 +567,6 @@ class LeanAgent:
             store.add("bot", notice)
         self._record_turn(store, said=said, cancelled=cancelled, started=started, first=first, steps=steps, last=last,
                           usage=usage, messages=messages)
-        store.set("reminder", "")  # cleared after the turn; next build() reads whatever is set
         return PromptResponse(stop_reason="cancelled" if cancelled else "end_turn")
 
     def _record_turn(self, store: SessionStore, *, said: str, cancelled: bool, started: float, first: float, steps: int,

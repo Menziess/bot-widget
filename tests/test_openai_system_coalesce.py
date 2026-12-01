@@ -83,11 +83,10 @@ class CoalesceSystem(unittest.TestCase):
         self.assert_qwen_ok(sent)
 
     def test_a_tool_turn_with_lean_ack_and_loop_detector_paths_obeys_the_qwen_rule(self):
-        """context.build emits several system messages, then the reminder and
-        earlier tool results tail-anchored to the last user message. A
-        tool-call step appends assistant tool_calls and tool results. Ack-first
-        and LoopDetector run in _answer on every such turn; they must not be
-        able to leave a second system message on the wire."""
+        """context.build emits several system messages, then reminder and earlier tool results
+        after the turns. A tool-call step appends assistant tool_calls and tool results. Ack-first
+        and LoopDetector run in _answer on every such turn; they must not be able to leave a second
+        system message on the wire."""
         LoopDetector(3, 4)  # constructed the way _answer does; it never injects role=system
         folder = tempfile.mkdtemp()
         self.addCleanup(shutil.rmtree, folder, True)
@@ -101,11 +100,6 @@ class CoalesceSystem(unittest.TestCase):
         store.add_tool_result("read_file", "note.txt: hello", "hello", "note.txt")
         built = context.build(store, "Ada")
         self.assertGreater(sum(1 for message in built if message["role"] == "system"), 1)
-        # The reminder and tool results are tail-anchored to the last user message.
-        last_text = built[-1]["content"]
-        self.assertIn("Stay in the workspace.", last_text)
-        self.assertIn("Earlier tool results", last_text)
-        self.assertIn("note.txt: hello", last_text)
         # Mid-turn tool step, as _answer appends after the first model reply.
         built.append({"role": "assistant", "content": "",
                       "tool_calls": [{"id": "c1", "type": "function",
@@ -114,8 +108,8 @@ class CoalesceSystem(unittest.TestCase):
         built.append({"role": "tool", "tool_call_id": "c1", "content": "hello"})
         sent = coalesce_system_messages(built)
         self.assert_qwen_ok(sent)
-        # Reminder and tool results are no longer in the system message; they are in the last user message.
-        self.assertNotIn("Stay in the workspace.", sent[0]["content"])
+        self.assertIn("Stay in the workspace.", sent[0]["content"])
+        self.assertIn("note.txt: hello", sent[0]["content"])
         self.assertEqual(sent[-1]["role"], "tool")
         # The Chat Completions request body is what llama.cpp actually renders.
         payload = json.loads(ChatCompletions("http://127.0.0.1:9/v1", "qwen")._request(
