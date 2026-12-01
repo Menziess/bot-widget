@@ -435,8 +435,6 @@ class LeanAgent:
         offered = {name for name in self.tools.tools if self.tools.find(name) is not None}
         turn = Turn(user_text=next((m["text"] for m in reversed(store.messages()) if m["role"] == "user"), ""),
                     offered=offered, skill_on=skill_on)
-        # H8 item 11: hide tools the turn cannot need, so they do not reach the model.
-        self.tools.hide(turn.turn_needed())
         governor = Governor()
         required = ""
         loop = LoopDetector(_env_int("HARNESS_LOOP_REPEATS", LOOP_REPEATS), _env_int("HARNESS_SEARCH_STEPS", SEARCH_STEPS))
