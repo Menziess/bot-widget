@@ -23,6 +23,60 @@ class CacheMarks(unittest.TestCase):
         self.addCleanup(self.server.close)
         self.model = AnthropicMessages("claude-test", "sk-test", self.server.base_url)
 
+    def test_workspace_rules_do_not_evict_the_whole_system_cache(self):
+        """When context.build() emits multiple system blocks (SYSTEM prefix + workspace
+        rules + summary + facts), only the first block (the invariant SYSTEM text) should
+        carry cache_control, so that volatile tail changes don't evict the whole cache."""
+        # Simulate what context.build() returns: multiple system messages followed
+        # by a user turn. The first system block is the invariant SYSTEM constant,
+        # the rest are volatile (workspace rules, summary, facts).
+        invariant_system = "You are TestBot, a chat bot in a desktop widget. Be brief.\n\nRuntime facts:\n- Model: claude-test"
+        workspace_rules_a = "# Project A rules\nFollow these conventions"
+        workspace_rules_b = "# Project B rules\nDo something different"
+        conversation = [{"role": "user", "content": "Hallo"}]
+
+        messages_a = [
+            {"role": "system", "content": invariant_system},
+            {"role": "system", "content": workspace_rules_a},
+        ] + conversation
+        messages_b = [
+            {"role": "system", "content": invariant_system},
+            {"role": "system", "content": workspace_rules_b},
+        ] + conversation
+
+        body_a = self.model._body(messages_a, True, None)
+        body_b = self.model._body(messages_b, True, None)
+
+        # Multiple system blocks: invariant prefix + workspace rules
+        system_blocks_a = body_a["system"]
+        self.assertGreater(len(system_blocks_a), 1,
+                           "system has invariant + volatile blocks")
+
+        # Only the first block (invariant SYSTEM prefix) carries cache_control
+        self.assertEqual(system_blocks_a[0].get("cache_control"),
+                         {"type": "ephemeral"})
+        self.assertNotIn("cache_control", system_blocks_a[1],
+                         "volatile blocks must not have cache_control")
+
+        # The second request has different workspace rules but the same invariant prefix
+        system_blocks_b = body_b["system"]
+        self.assertEqual(len(system_blocks_b), len(system_blocks_a))
+        self.assertEqual(system_blocks_b[0].get("cache_control"),
+                         {"type": "ephemeral"})
+        self.assertNotIn("cache_control", system_blocks_b[1])
+
+        # The invariant prefix is byte-identical between builds
+        self.assertEqual(system_blocks_a[0]["text"][:50],
+                         system_blocks_b[0]["text"][:50])
+        self.assertNotEqual(system_blocks_a[1]["text"],
+                            system_blocks_b[1]["text"])
+
+        # The newest conversation message still gets the cache mark on its last block
+        conv = body_a["messages"]
+        self.assertTrue(len(conv) > 0)
+        last_block = conv[-1]["content"][-1]
+        self.assertEqual(last_block.get("cache_control"), {"type": "ephemeral"})
+
     def test_the_stable_prefix_carries_a_cache_mark_and_the_newest_turn_does_too(self):
         messages = [{"role": "system", "content": "You are Test."},
                     {"role": "user", "content": "Hallo"}]
