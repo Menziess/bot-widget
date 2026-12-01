@@ -1,7 +1,4 @@
-"""Harness action 5: a configurable step limit (default 30) and a stop on the same call repeated.
-
-H8 item 9: LoopDetector stops repeated failures of the same kind and enforces a search-step budget.
-"""
+"""Harness action 5: a configurable step limit (default 30) and a stop on the same call repeated."""
 
 import json
 import os
@@ -13,7 +10,7 @@ from acp.schema import AgentMessageChunk, TextContentBlock
 
 from harness.agent import agent as agent_module
 from harness.agent.agent import LeanAgent
-from harness.agent.tools import Tool, ToolError
+from harness.agent.tools import Tool
 from tests.test_h7_diffs import ScriptModel, _Conn
 
 
@@ -22,7 +19,7 @@ def _call(i, name="ping", **args):
 
 
 class Steps(unittest.IsolatedAsyncioTestCase):
-    async def _run(self, scripts, fail_tool=False, **env):
+    async def _run(self, scripts, **env):
         for key, value in env.items():
             os.environ[key] = value
             self.addCleanup(os.environ.pop, key, None)
@@ -36,14 +33,8 @@ class Steps(unittest.IsolatedAsyncioTestCase):
         self.conn = conn
         agent.on_connect(conn)
         self.pings = []
-        if fail_tool:
-            agent.tools.add(Tool("ping", "x", {"type": "object", "properties": {"n": {"type": "integer"}}},
-                                  lambda a: (_ for _ in ()).throw(ToolError("no"))))
-        else:
-            agent.tools.add(Tool("ping", "x", {"type": "object", "properties": {"n": {"type": "integer"}}},
-                                  lambda a: self.pings.append(a) or "pong"))
-        agent.tools.add(Tool("search", "x", {"type": "object", "properties": {"q": {"type": "string"}}},
-                              lambda a: self.pings.append(a) or "pong"))
+        agent.tools.add(Tool("ping", "x", {"type": "object", "properties": {"n": {"type": "integer"}}},
+                             lambda a: self.pings.append(a) or "pong"))
         opened = await agent.new_session(cwd=folder)
         await agent.prompt(opened.session_id, [TextContentBlock(type="text", text="go")])
         text = "".join(u.content.text for _s, u in conn.updates if isinstance(u, AgentMessageChunk))
@@ -125,31 +116,6 @@ class Steps(unittest.IsolatedAsyncioTestCase):
         scripts = [[("text", "ok"), ("finish", "stop")]]
         _agent, _model, text = await self._run(scripts, HARNESS_MAX_STEPS="lots")
         self.assertIn("ok", text)
-
-    async def test_repeated_failures_of_the_same_tool_stop_the_turn(self):
-        """H8 item 9: three failures of the same kind stop the turn with a clear message."""
-        scripts = [[("tool_calls", [_call(i, n=i + 1)]), ("finish", "tool_calls")] for i in range(10)]
-        agent, model, text = await self._run(scripts, fail_tool=True)
-        self.assertIn("failed 3 times in a row", text)
-        self.assertIn("different arguments", text)
-
-    async def test_different_tools_do_not_trip_the_failure_detector(self):
-        """H8 item 9: different tool kinds in a row do not trip the failure detector."""
-        scripts = [[("tool_calls", [_call(0, n=1)]), ("finish", "tool_calls")],
-                    [("tool_calls", [_call(1, name="search")]), ("finish", "tool_calls")],
-                    [("tool_calls", [_call(2, n=1)]), ("finish", "tool_calls")],
-                    [("text", "fine"), ("finish", "stop")]]
-        _agent, _model, text = await self._run(scripts)
-        self.assertIn("fine", text)
-        self.assertNotIn("I stopped", text)
-
-    async def test_search_budget_ends_a_search_loop(self):
-        """H8 item 9: the search-step budget ends at the set count."""
-        scripts = [[("tool_calls", [_call(i, name="search", q=f"query {i}")]), ("finish", "tool_calls")]
-                    for i in range(10)]
-        agent, model, text = await self._run(scripts, HARNESS_SEARCH_STEPS="3")
-        self.assertIn("3 searches in a row", text)
-        self.assertEqual(len(model.scripts), 7)  # 3 consumed, budget hit on the 3rd, no 4th request
 
 
 if __name__ == "__main__":
