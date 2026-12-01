@@ -219,6 +219,97 @@ class Turns(unittest.IsolatedAsyncioTestCase):
         self.assertIn("pin_fact", offered)
         self.assertTrue({"read_file", "list_dir"} <= offered or "search" in offered)
 
+    async def test_a_read_only_turn_hides_write_browser_shell_and_gui_tools(self):
+        """A read-only turn hides write_file, shell, browser and GUI tools from the request."""
+        note = os.path.join(self.folder, "note.txt")
+        with open(note, "w") as fh:
+            fh.write("de kamer is blauw")
+        self.model.script = [{"tool_calls": [{"name": "read_file", "arguments": {"path": note}}]}, "Blauw."]
+        async with self.client() as client:
+            await client.start()
+            await client.prompt("Welke kleur heeft de kamer?")
+        offered = {tool["function"]["name"] for tool in self.model.requests[-1]["tools"]}
+        self.assertNotIn("write_file", offered, "write_file should be hidden on a read-only turn")
+        self.assertNotIn("shell", offered, "shell should be hidden on a read-only turn")
+        self.assertNotIn("browser_tabs", offered, "browser_tabs should be hidden on a read-only turn")
+
+    async def test_hidden_tools_come_back_on_the_next_turn(self):
+        """After a turn ends, hidden tools are present again in the next turn's request."""
+        note = os.path.join(self.folder, "note.txt")
+        with open(note, "w") as fh:
+            fh.write("first")
+        # First turn: read-only prompt.
+        self.model.script = [{"tool_calls": [{"name": "read_file", "arguments": {"path": note}}]}, "Done."]
+        async with self.client() as client:
+            await client.start()
+            await client.prompt("Lees het bestand")
+        first_offered = {tool["function"]["name"] for tool in self.model.requests[-1]["tools"]}
+        self.assertNotIn("write_file", first_offered)
+        # Second turn: coding prompt — write_file should be back.
+        self.model.script = ["Second turn."]
+        async with self.client() as client:
+            await client.start()
+            await client.prompt("Schrijf een functie in het bestand")
+        second_offered = {tool["function"]["name"] for tool in self.model.requests[-1]["tools"]}
+        self.assertIn("write_file", second_offered, "write_file must be offered on a coding turn")
+
+
+class TurnNeeded(unittest.TestCase):
+    def test_a_read_turn_hides_writers(self):
+        from harness.agent.turn import Turn
+        turn = Turn(user_text="Read the file and tell me what it says.",
+                    offered={"read_file", "write_file", "edit", "delete_file", "list_dir", "shell"})
+        hide = turn.turn_needed()
+        self.assertIn("write_file", hide)
+        self.assertIn("edit", hide)
+        self.assertIn("delete_file", hide)
+        self.assertIn("shell", hide)
+
+    def test_a_read_turn_hides_browser_tools(self):
+        from harness.agent.turn import Turn
+        turn = Turn(user_text="What is in /home?", offered={"read_file", "list_dir", "browser_tabs", "browser_read"})
+        hide = turn.turn_needed()
+        self.assertIn("browser_tabs", hide)
+        self.assertIn("browser_read", hide)
+
+    def test_a_read_turn_hides_gui_tools(self):
+        from harness.agent.turn import Turn
+        turn = Turn(user_text="List the directory.", offered={"list_dir", "computer_click", "computer_type"})
+        hide = turn.turn_needed()
+        self.assertIn("computer_click", hide)
+        self.assertIn("computer_type", hide)
+
+    def test_a_coding_turn_does_not_hide_writers(self):
+        from harness.agent.turn import Turn
+        turn = Turn(user_text="Edit the file and add a function.",
+                    offered={"read_file", "write_file", "edit", "shell"})
+        hide = turn.turn_needed()
+        self.assertNotIn("write_file", hide)
+        self.assertNotIn("edit", hide)
+
+    def test_a_turn_that_called_a_writer_does_not_hide(self):
+        from harness.agent.turn import Turn
+        turn = Turn(user_text="Write something then read it back.",
+                    offered={"read_file", "write_file", "edit"}, called={"write_file"})
+        hide = turn.turn_needed()
+        self.assertEqual(hide, [])
+
+    def test_a_browser_turn_does_not_hide_browser_tools(self):
+        from harness.agent.turn import Turn
+        turn = Turn(user_text="Open the browser and read the first tab.",
+                    offered={"browser_tabs", "browser_read", "read_file"})
+        hide = turn.turn_needed()
+        self.assertNotIn("browser_tabs", hide)
+        self.assertNotIn("browser_read", hide)
+
+    def test_a_skill_turn_does_not_hide(self):
+        """Skill turns must not apply the heuristic — the skill's deny-tools handle that."""
+        from harness.agent.turn import Turn
+        turn = Turn(user_text="Lees note.txt", offered={"read_file", "browser_tabs", "write_file"},
+                    skill_on=True)
+        hide = turn.turn_needed()
+        self.assertEqual(hide, [])
+
 
 if __name__ == "__main__":
     unittest.main()

@@ -7,6 +7,8 @@ B  tool_read            – scripted tool call reads a file containing a known t
 C  topic_switch_recall  – two user facts in one store, then ask for one back.
 D  compact_without_summary – long thread without a summary: the unique fact is in context.
 E  compact_with_summary  – same seed but a summary preserves the unique fact.
+F  tool_hide              – turn_needed hides write/browser/shell/GUI on a read-only turn,
+                           they are absent from that request, and present again next turn.
 
 Run
 ---
@@ -49,6 +51,7 @@ class ScriptModel:
         }
         self.ready_calls = 0
         self.reply = None
+        self.requests: list[dict] = []
 
     def ready(self):
         self.ready_calls += 1
@@ -57,6 +60,7 @@ class ScriptModel:
         step = self.scripts.pop(0)
         if opened is not None and self.reply is not None:
             opened(self.reply)
+        self.requests.append({"messages": messages, "tools": tools})
         if isinstance(step, BaseException):
             raise step
         if callable(step):
@@ -292,6 +296,65 @@ def task_compact_with_summary():
         shutil.rmtree(folder, True)
 
 
+async def task_tool_hide():
+    """F: verify that turn_needed hides write/browser/shell/GUI tools on a read-only turn,
+    and that they come back in the next turn.
+
+    Uses a ScriptModel and the agent's normal flow (no manual hiding).
+    """
+    folder = tempfile.mkdtemp()
+    try:
+        note = os.path.join(folder, "readme.txt")
+        with open(note, "w") as fh:
+            fh.write("The quick brown fox.")
+
+        def read_step(stop):
+            yield ("tool_calls", [{"id": "t1", "function": {"name": "read_file",
+                             "arguments": json.dumps({"path": note})}}])
+            yield ("usage", {"prompt_tokens": 20, "completion_tokens": 5,
+                              "prompt_tokens_details": {"cached_tokens": 5}})
+
+        def answer_step(stop):
+            yield ("text", "The file says: The quick brown fox.")
+            yield ("usage", {"prompt_tokens": 30, "completion_tokens": 8,
+                              "prompt_tokens_details": {"cached_tokens": 10}})
+
+        # First turn: read-only prompt — turn_needed should hide writers/browser/shell/GUI.
+        model = ScriptModel([read_step, answer_step])
+        model.reply = type("Reply", (), {"close": lambda self: None})()
+        agent = LeanAgent("Bench", model, folder=folder, tools=Tools("", workspace=folder))
+        session = (await agent.new_session(".")).session_id
+        answer, path_steps = await _run_turn(agent, session,
+                                              "Read readme.txt and tell me what it says.")
+
+        # After the turn: verify hidden tools were absent from the last request.
+        specs_after = {t["function"]["name"] for t in agent.model.requests[-1]["tools"]}
+        hide_before_answer = agent.tools.hidden
+
+        # Second turn: tools must come back (fresh _offer_tools call hides nothing on a coding turn).
+        def second_step(stop):
+            yield ("text", "Second turn answer.")
+            yield ("usage", {"prompt_tokens": 25, "completion_tokens": 5,
+                              "prompt_tokens_details": {"cached_tokens": 8}})
+
+        model.scripts = [second_step]
+        session2 = (await agent.new_session(".")).session_id
+        answer2, path_steps2 = await _run_turn(agent, session2, "And now?")
+
+        # Verify: hidden tools on the read-only turn, present again on the next.
+        ok = (
+            "write_file" in hide_before_answer and
+            "shell" in hide_before_answer and
+            "browser_tabs" in hide_before_answer and
+            "computer_click" in hide_before_answer and
+            "write_file" not in specs_after and
+            "shell" not in specs_after
+        )
+        return {"ok": ok, "answer": answer2, "path_steps": path_steps2}
+    finally:
+        shutil.rmtree(folder, True)
+
+
 # ── Summary computation ────────────────────────────────────────────────
 
 def _median(values):
@@ -328,6 +391,7 @@ TASKS = [
     ("topic_switch_recall", task_topic_switch_recall, True),
     ("compact_without_summary", task_compact_without_summary, False),
     ("compact_with_summary", task_compact_with_summary, False),
+    ("tool_hide", task_tool_hide, True),
 ]
 
 

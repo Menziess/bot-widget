@@ -420,21 +420,24 @@ class LeanAgent:
         self.tools.add(self._pin(store))
         for t in (*self._memory_tools(), *self._self_tools()):
             self.tools.add(t)
-        skill_on = bool(store.get("skill"))
-        self.tools.hide([pattern for pattern in store.get("skill_deny").split(",") if pattern])
+        self._skill_on = bool(store.get("skill"))
+        self._skill_deny = [pattern for pattern in store.get("skill_deny").split(",") if pattern]
         self._skill_ended = ""
         for name, what in SKILL_ENDINGS.items():
-            if skill_on:
+            if self._skill_on:
                 self.tools.add(Tool(name, what, {"type": "object", "properties": {}}, lambda _args: "Ok."))
             else:
                 self.tools.tools.pop(name, None)
-        return skill_on
+        return self._skill_on
 
     async def _answer(self, session_id: str, store: SessionStore) -> PromptResponse:
         skill_on = await self._offer_tools(session_id, store)
         offered = {name for name in self.tools.tools if self.tools.find(name) is not None}
         turn = Turn(user_text=next((m["text"] for m in reversed(store.messages()) if m["role"] == "user"), ""),
                     offered=offered, skill_on=skill_on)
+        # H8 item 11: hide tools the turn cannot need so they do not reach the model.
+        # Merge with skill_deny: hide() replaces, so apply both in one call.
+        self.tools.hide(self._skill_deny + turn.turn_needed())
         governor = Governor()
         required = ""
         loop = LoopDetector(_env_int("HARNESS_LOOP_REPEATS", LOOP_REPEATS), _env_int("HARNESS_SEARCH_STEPS", SEARCH_STEPS))
