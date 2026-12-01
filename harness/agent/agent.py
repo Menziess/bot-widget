@@ -40,7 +40,6 @@ from acp.schema import (
 
 from harness import RESUME_PROMPT, approvals
 from harness.agent import context
-from harness.agent import turn as turn_module
 from harness.agent.models import ModelError
 from harness.agent.store import SessionStore, agent_dir
 from harness.agent.tools import TOOL_OUTPUT, Tool, ToolError, Tools
@@ -434,20 +433,8 @@ class LeanAgent:
     async def _answer(self, session_id: str, store: SessionStore) -> PromptResponse:
         skill_on = await self._offer_tools(session_id, store)
         offered = {name for name in self.tools.tools if self.tools.find(name) is not None}
-        user_text = next((m["text"] for m in reversed(store.messages()) if m["role"] == "user"), "")
-        # H8/H9: pre-compute structured obligations from user text (replaces regex matching).
-        satisfied_named_tools = {
-            hit.group(0) for hit in turn_module.TOOL_NAME.finditer(user_text)
-            if hit.group(0) in offered
-        }
-        satisfied_grounding = {
-            hit.group(0) for hit in turn_module.PATH.finditer(user_text)
-        }
-        user_changed = bool(turn_module._CHANGE_RE.search(user_text)) if not user_text.startswith((TOOL_OUTPUT, RESUME_PROMPT)) else False
-        turn = Turn(user_text=user_text, offered=offered, skill_on=skill_on,
-                    satisfied_named_tools=satisfied_named_tools,
-                    satisfied_grounding=satisfied_grounding,
-                    user_changed=user_changed)
+        turn = Turn(user_text=next((m["text"] for m in reversed(store.messages()) if m["role"] == "user"), ""),
+                    offered=offered, skill_on=skill_on)
         governor = Governor()
         required = ""
         loop = LoopDetector(_env_int("HARNESS_LOOP_REPEATS", LOOP_REPEATS), _env_int("HARNESS_SEARCH_STEPS", SEARCH_STEPS))
@@ -536,8 +523,6 @@ class LeanAgent:
                     messages.append({"role": "tool", "tool_call_id": call["id"],
                                      "content": TOOL_OUTPUT + "\n" + result})
                 turn.tool_failed = bool(results) and all(str(result).startswith("The tool failed") for result in results)
-                # H8/H9: mark writer obligations as satisfied when a writer tool runs.
-                turn.satisfied_writers |= step.tool_names & turn_module.WRITERS
                 if step.tool_names & CHANGERS:
                     turn.unverified = True
                 elif step.tool_names:
