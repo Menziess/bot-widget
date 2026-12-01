@@ -421,12 +421,7 @@ class LeanAgent:
         for t in (*self._memory_tools(), *self._self_tools()):
             self.tools.add(t)
         skill_on = bool(store.get("skill"))
-        patterns: list[str] = [pattern for pattern in store.get("skill_deny").split(",") if pattern]
-        # H8 item 11: per-turn tool pruning from HARNESS_TOOL_HIDE env var.
-        hide_env = os.environ.get("HARNESS_TOOL_HIDE") or ""
-        if hide_env:
-            patterns.extend(pattern for pattern in hide_env.split(",") if pattern)
-        self.tools.hide(patterns)
+        self.tools.hide([pattern for pattern in store.get("skill_deny").split(",") if pattern])
         self._skill_ended = ""
         for name, what in SKILL_ENDINGS.items():
             if skill_on:
