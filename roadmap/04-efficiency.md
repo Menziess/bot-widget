@@ -393,3 +393,4 @@ Loop log (one line per cycle):
 - 2026-12-01 10:26 Replace regex-based guards with structured obligation checks (refactor): stuck; cause: run ended without commit (rc=0) and not green: tests: Ran 1624 tests in 136.980s FAILED (failures=2, errors=1, skipped=2) | ruff: All checks passed! [5d551ea]
 - 2026-12-01 11:04 Per-turn tool filter (H8 item 11) (feature): dropped; cause: suite or ruff not green after the run: tests: Ran 1620 tests in 159.392s FAILED (failures=2, skipped=2) | ruff: All checks passed! [319b8c4]
 - 2026-12-01 11:41 Per-turn tool filter (H8 item 11) (feature): dropped; cause: suite or ruff not green after the run: tests: Ran 1621 tests in 141.611s FAILED (failures=1, skipped=2) | ruff: All checks passed! [7cf7e15]
+- 2026-12-01 12:08 Per-turn tool filter (H8 item 11) (feature): dropped; cause: suite or ruff not green after the run: tests: Ran 1620 tests in 141.888s FAILED (failures=3, skipped=2) | ruff: All checks passed! [cf8d61b]
