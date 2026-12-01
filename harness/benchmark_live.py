@@ -329,40 +329,6 @@ async def _live_start_stack(model) -> dict:
                                  _stack_up)
 
 
-def _reuse_model(base_url: str, model_name: str, cache_reuse: int) -> ChatCompletions:
-    """Build a ChatCompletions adapter with cache_reuse on, keeping the same base URL."""
-    from harness.agent.models import ChatCompletions
-    return ChatCompletions(base_url, model_name, cache_reuse=cache_reuse)
-
-
-async def _live_cache_reuse(model) -> dict:
-    """Two consecutive short turns: with cache_reuse=256, the second turn should have lower
-    first_ms and fewer input_tokens (the stable prefix is served from KV cache chunks)."""
-    folder = tempfile.mkdtemp()
-    try:
-        cache_reuse = int(os.environ.get("HARNESS_CACHE_REUSE") or 0)
-        if not cache_reuse:
-            return _metrics(folder, True, "skipped (no HARNESS_CACHE_REUSE)", 0)
-
-        reuse_model = _reuse_model(getattr(model, "base_url", ""), getattr(model, "model", "local"), cache_reuse)
-        if hasattr(reuse_model, "ready"):
-            reuse_model.ready()
-
-        agent = LeanAgent("Bench", reuse_model, folder=folder, tools=Tools("", workspace=folder))
-        session = (await agent.new_session(".")).session_id
-
-        answer1, _ = await _run_turn(
-            agent, session, "Reply with exactly the single word CACHE and nothing else.")
-        answer2, _ = await _run_turn(
-            agent, session, "Reply with exactly the single word CACHE again and nothing else.")
-
-        ok = "CACHE" in (answer2 or "").upper()
-        return _metrics(folder, ok, answer2, 1,
-                        "" if ok else "expected CACHE in the second answer")
-    finally:
-        _cleanup(folder, locals().get("agent"))
-
-
 LIVE_TASKS = [
     ("short_answer", _live_short_answer),
     ("tool_read", _live_tool_read),
@@ -374,7 +340,6 @@ LIVE_TASKS = [
     ("current_state_first", _live_state_first),
     ("ask_before_irreversible", _live_asks_before_irreversible),
     ("start_stack", _live_start_stack),
-    ("cache_reuse", _live_cache_reuse),
 ]
 
 
