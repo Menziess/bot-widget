@@ -358,6 +358,38 @@ class Tools:
         """Hide the tools that match these names or globs; an empty list shows everything again."""
         self.hidden = {name for name in self.tools if any(fnmatch.fnmatchcase(name, pattern) for pattern in patterns)}
 
+    def unhide(self) -> None:
+        """Show all tools again: clear the hidden set."""
+        self.hidden = set()
+
     async def close(self) -> None:
         await self._stack.aclose()
         self._session = None
+
+
+# ── Per-turn tool pruning ────────────────────────────────────────────
+
+# Keyword patterns that indicate a tool category is relevant. Each key is a category
+# and the value is a list of lowercase keywords the user text must contain (at least one)
+# to keep the tools in that category visible.
+_TOOL_CATEGORIES: dict[str, list[str]] = {
+    "file_write": ["write", "edit", "create", "make", "change", "update", "add ", "delete", "remove", "move", "rename"],
+    "file_read": ["read", "open", "see", "check", "find", "search", "look", "list", "what is", "contents", "content"],
+    "browser": ["browser", "web", "chrome", "url", "website", "tab", "page", "open ", "link", "http"],
+    "accessibility": ["accessibility", "a11y", "screen", "app", "application", "window", "desktop", "atspi", "assistive"],
+}
+
+
+def prune_tools_for_turn(user_text: str) -> list[str]:
+    """Return patterns to hide based on what the user text does not mention.
+
+    If the user text contains no file-related keywords, hide write_file, edit,
+    delete_file, etc.  If there are no browser keywords, hide browser_tabs/
+    browser_read.  If no accessibility keywords, hide the accessibility tool.
+    """
+    text = user_text.lower()
+    patterns: list[str] = []
+    for category, keywords in _TOOL_CATEGORIES.items():
+        if not any(kw in text for kw in keywords):
+            patterns.append(category)
+    return patterns
