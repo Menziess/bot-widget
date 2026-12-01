@@ -100,7 +100,7 @@ class TestRunAll(unittest.IsolatedAsyncioTestCase):
         report = await benchmark.run_all()
         self.assertEqual(report["suite"], "h2")
         self.assertEqual(report["mode"], "scripted")
-        self.assertEqual(len(report["tasks"]), 5)
+        self.assertEqual(len(report["tasks"]), 7)
         self.assertIn("summary", report)
         summary = report["summary"]
         self.assertIsInstance(summary["passed"], int)
@@ -138,7 +138,7 @@ class TestCLI(unittest.TestCase):
             with open(path) as fh:
                 report = json.load(fh)
             self.assertEqual(report["suite"], "h2")
-            self.assertEqual(len(report["tasks"]), 5)
+            self.assertEqual(len(report["tasks"]), 7)
             self.assertIn("summary", report)
         finally:
             os.unlink(path)
