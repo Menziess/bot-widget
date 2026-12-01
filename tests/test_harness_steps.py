@@ -117,6 +117,21 @@ class Steps(unittest.IsolatedAsyncioTestCase):
         _agent, _model, text = await self._run(scripts, HARNESS_MAX_STEPS="lots")
         self.assertIn("ok", text)
 
+    async def test_hidden_tools_are_absent_from_the_request_specs(self):
+        """H8 item 11: hide adds to self.hidden and specs() skips them."""
+        from harness.agent import tools as tools_mod
+        tools = tools_mod.Tools()
+        offered_before = {t["function"]["name"] for t in tools.specs()}
+        self.assertIn("read_file", offered_before)
+        self.assertIn("browser_tabs", offered_before)
+        tools.hide(["browser_*"])
+        offered_after = {t["function"]["name"] for t in tools.specs()}
+        self.assertNotIn("browser_tabs", offered_after)
+        self.assertIn("read_file", offered_after)
+        tools.hide([])
+        offered_unhidden = {t["function"]["name"] for t in tools.specs()}
+        self.assertIn("browser_tabs", offered_unhidden)
+
 
 if __name__ == "__main__":
     unittest.main()

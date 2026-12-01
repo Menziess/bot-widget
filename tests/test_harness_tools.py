@@ -220,5 +220,78 @@ class Turns(unittest.IsolatedAsyncioTestCase):
         self.assertTrue({"read_file", "list_dir"} <= offered or "search" in offered)
 
 
+class HideLifecycle(unittest.IsolatedAsyncioTestCase):
+    """H8 item 11: Tools.hide / unhide lifecycle and per-turn pruning."""
+
+    def test_hide_clears_on_empty_list(self):
+        tools = Tools()
+        tools.hide(["browser_*"])
+        names_after_hide = {t["function"]["name"] for t in tools.specs()}
+        self.assertNotIn("browser_tabs", names_after_hide)
+        tools.hide([])
+        names_after_clear = {t["function"]["name"] for t in tools.specs()}
+        self.assertIn("browser_tabs", names_after_clear)
+
+    def test_hide_matches_glob_patterns(self):
+        tools = Tools()
+        tools.hide(["browser_*", "computer_*"])
+        names = {t["function"]["name"] for t in tools.specs()}
+        self.assertNotIn("browser_tabs", names)
+        self.assertNotIn("browser_read", names)
+        self.assertNotIn("computer_click", names)
+        self.assertIn("read_file", names)
+
+    def test_hide_and_unhide_in_a_cycle(self):
+        tools = Tools()
+        # Hide browser tools
+        tools.hide(["browser_*"])
+        self.assertNotIn("browser_tabs", {t["function"]["name"] for t in tools.specs()})
+        # Unhide everything
+        tools.hide([])
+        self.assertIn("browser_tabs", {t["function"]["name"] for t in tools.specs()})
+        # Hide file tools
+        tools.hide(["write_file", "delete_file"])
+        names = {t["function"]["name"] for t in tools.specs()}
+        self.assertNotIn("write_file", names)
+        self.assertNotIn("delete_file", names)
+        # Unhide
+        tools.hide([])
+        names = {t["function"]["name"] for t in tools.specs()}
+        self.assertIn("write_file", names)
+        self.assertIn("delete_file", names)
+
+    def test_skill_deny_and_env_patterns_accumulate(self):
+        """Both skill_deny patterns and HARNESS_TOOL_HIDE patterns are combined."""
+        tools = Tools()
+        # Simulate: skill_deny hides write_file, env hides browser_*
+        patterns: list[str] = ["write_file"]
+        patterns.extend(pattern for pattern in "browser_*".split(",") if pattern)
+        tools.hide(patterns)
+        names = {t["function"]["name"] for t in tools.specs()}
+        self.assertNotIn("write_file", names)
+        self.assertNotIn("browser_tabs", names)
+
+    async def test_hidden_tools_are_not_offered_in_request(self):
+        """HARNESS_TOOL_HIDE removes tools from the request's tool list."""
+        folder = tempfile.mkdtemp()
+        self.addCleanup(shutil.rmtree, folder, True)
+        model = FakeModel("Klaar.")
+        self.addCleanup(model.close)
+        target = os.path.join(folder, "x.txt")
+        with open(target, "w") as fh:
+            fh.write("hidden")
+        model.script = [{"tool_calls": [{"name": "read_file", "arguments": {"path": target}}]}, "Done."]
+        async with AcpClient(*AGENT.split(), cwd=ROOT,
+                             env={"HARNESS_BOT": "Test", "HARNESS_MODEL_BASE_URL": model.base_url,
+                                  "HARNESS_MODEL": "fake-model", "HARNESS_AGENT_DIR": folder,
+                                  "HARNESS_WORKSPACE": folder, "HARNESS_TOOL_HIDE": "browser_*"}) as client:
+            await client.start()
+            await client.prompt("Lees het bestand")
+        # browser_tabs must not be in the offered tools
+        offered = {tool["function"]["name"] for tool in model.requests[-1]["tools"]}
+        self.assertNotIn("browser_tabs", offered)
+        self.assertNotIn("browser_read", offered)
+
+
 if __name__ == "__main__":
     unittest.main()
