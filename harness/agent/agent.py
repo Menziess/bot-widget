@@ -420,11 +420,8 @@ class LeanAgent:
         self.tools.add(self._pin(store))
         for t in (*self._memory_tools(), *self._self_tools()):
             self.tools.add(t)
-        # H8 item 11: clear previous turn's hidden tools, then apply per-turn pruning.
-        self.tools.unhide()
         skill_on = bool(store.get("skill"))
         self.tools.hide([pattern for pattern in store.get("skill_deny").split(",") if pattern])
-        self._apply_per_turn_hide(store)
         self._skill_ended = ""
         for name, what in SKILL_ENDINGS.items():
             if skill_on:
@@ -432,14 +429,6 @@ class LeanAgent:
             else:
                 self.tools.tools.pop(name, None)
         return skill_on
-
-    def _apply_per_turn_hide(self, store: "SessionStore") -> None:
-        """Hide tools the current turn cannot need, based on the user text."""
-        from harness.agent.tools import prune_tools_for_turn
-        user_text = next((m["text"] for m in reversed(store.messages()) if m["role"] == "user"), "")
-        patterns = prune_tools_for_turn(user_text)
-        if patterns:
-            self.tools.hide(patterns)
 
     async def _answer(self, session_id: str, store: SessionStore) -> PromptResponse:
         skill_on = await self._offer_tools(session_id, store)

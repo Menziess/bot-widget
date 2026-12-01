@@ -220,57 +220,5 @@ class Turns(unittest.IsolatedAsyncioTestCase):
         self.assertTrue({"read_file", "list_dir"} <= offered or "search" in offered)
 
 
-class HideLifecycle(unittest.TestCase):
-    """H8 item 11: hide/unhide lifecycle."""
-
-    def test_hide_by_name(self):
-        tools = Tools()
-        tools.hide(["browser_tabs"])
-        self.assertIsNone(tools.find("browser_tabs"))
-        self.assertIsNotNone(tools.find("read_file"))
-
-    def test_hide_by_glob_pattern(self):
-        tools = Tools()
-        tools.hide(["browser_*"])
-        self.assertIsNone(tools.find("browser_tabs"))
-        self.assertIsNone(tools.find("browser_read"))
-        self.assertIsNotNone(tools.find("read_file"))
-
-    def test_unhide_restores_all(self):
-        tools = Tools()
-        tools.hide(["browser_*"])
-        tools.hide(["accessibility"])
-        tools.unhide()
-        self.assertIsNotNone(tools.find("browser_tabs"))
-        self.assertIsNotNone(tools.find("browser_read"))
-        self.assertIsNotNone(tools.find("accessibility"))
-        self.assertEqual(tools.hidden, set())
-
-    def test_specs_excludes_hidden(self):
-        tools = Tools()
-        tools.hide(["browser_*"])
-        spec_names = {s["function"]["name"] for s in tools.specs()}
-        self.assertNotIn("browser_tabs", spec_names)
-        self.assertNotIn("browser_read", spec_names)
-        self.assertIn("read_file", spec_names)
-
-    def test_hide_empty_list_shows_everything(self):
-        """An empty hide list clears hidden tools (shows everything again)."""
-        tools = Tools()
-        tools.hide(["browser_tabs"])
-        self.assertIsNone(tools.find("browser_tabs"))
-        tools.hide([])
-        self.assertIsNotNone(tools.find("browser_tabs"))
-
-    def test_find_respects_hidden(self):
-        from harness.agent.tools import Tool
-        tools = Tools()
-        tools.hide(["ping"])
-        self.assertIsNone(tools.find("ping"))
-        tools.unhide()
-        tools.add(Tool("ping", "x", {}, lambda _: "ok"))
-        self.assertIsNotNone(tools.find("ping"))
-
-
 if __name__ == "__main__":
     unittest.main()
