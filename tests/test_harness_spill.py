@@ -98,6 +98,76 @@ class AgentKeepsFullResults(_SpillEnv, unittest.IsolatedAsyncioTestCase):
         self.assertIn(kept[0]["path"], text)
 
 
+class DedupResults(_SpillEnv):
+    """Background extract deduplication — repeated tool outputs collapse."""
+
+    def test_identical_full_content_collapses_to_reference(self):
+        """Two reads of the same file: the older one becomes a reference."""
+        content = "the same file content" * 100
+        results = [
+            {"name": "read_file", "shown": content, "full": content, "path": ""},
+            {"name": "read_file", "shown": content, "full": content, "path": ""},
+        ]
+        deduped = list(spill.dedup_results(results))
+        # First result stays as-is
+        self.assertEqual(deduped[0]["name"], "read_file")
+        self.assertIn(content[:80], deduped[0]["shown"])
+        # Second result is deduplicated — shown becomes a reference
+        self.assertIn("same as", deduped[1]["shown"].lower())
+        self.assertIn("read_file", deduped[1]["shown"])
+
+    def test_different_content_passes_through(self):
+        """Two reads with different content: both stay as-is."""
+        results = [
+            {"name": "read_file", "shown": "first content", "full": "first content", "path": ""},
+            {"name": "read_file", "shown": "second content", "full": "second content", "path": ""},
+        ]
+        deduped = list(spill.dedup_results(results))
+        self.assertEqual(len(deduped), 2)
+        self.assertNotIn("same as", deduped[0]["shown"].lower())
+        self.assertNotIn("same as", deduped[1]["shown"].lower())
+
+    def test_empty_results_returns_empty(self):
+        self.assertEqual(list(spill.dedup_results([])), [])
+
+    def test_single_result_unchanged(self):
+        results = [{"name": "read_file", "shown": "solo", "full": "solo", "path": ""}]
+        deduped = list(spill.dedup_results(results))
+        self.assertEqual(len(deduped), 1)
+        self.assertIn("solo", deduped[0]["shown"])
+
+
+class ContextDedupIntegration(unittest.TestCase):
+    """Dedup works end-to-end in context.build tool results section."""
+
+    def setUp(self):
+        self.dir = tempfile.mkdtemp()
+        self.addCleanup(shutil.rmtree, self.dir, True)
+        self.store = SessionStore(self.dir)
+        self.addCleanup(self.store.close)
+
+    def test_duplicate_tool_results_collapse_in_context(self):
+        """Two identical reads: context build includes a reference for the older one."""
+        content = "A" * 500
+        self.store.add_tool_result("read_file", content, content, "")
+        self.store.add_tool_result("read_file", content, content, "")
+        text = "\n".join(m["content"] for m in context.build(self.store, "b"))
+        # The deduplicated result should carry a reference, not the full content
+        self.assertIn("same as", text.lower())
+        # The content appears only once (for the newest), not twice
+        self.assertEqual(text.count(content), 1)
+
+    def test_different_tool_results_both_appear(self):
+        """Two different reads: both appear in context."""
+        c1 = "first content" + "." * 500
+        c2 = "second content" + "." * 500
+        self.store.add_tool_result("read_file", c1, c1, "")
+        self.store.add_tool_result("read_file", c2, c2, "")
+        text = "\n".join(m["content"] for m in context.build(self.store, "b"))
+        self.assertIn("first content", text)
+        self.assertIn("second content", text)
+
+
 class ShrinkingOldResults(unittest.TestCase):
     def setUp(self):
         self.dir = tempfile.mkdtemp()
