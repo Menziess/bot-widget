@@ -396,4 +396,3 @@ Loop log (one line per cycle):
 - 2026-12-01 12:08 Per-turn tool filter (H8 item 11) (feature): dropped; cause: suite or ruff not green after the run: tests: Ran 1620 tests in 141.888s FAILED (failures=3, skipped=2) | ruff: All checks passed! [cf8d61b]
 - 2026-12-01 12:41 Cache-warm ping on idle (efficiency): stuck; cause: run ended without commit (rc=0) and not green: tests: Ran 1614 tests in 152.423s FAILED (failures=1, skipped=2) | ruff: Found 1 error. [a8e7642]
 - 2026-12-01 13:08 Cache-warm ping on idle (efficiency): dropped; cause: suite or ruff not green after the run: tests: Ran 1613 tests in 142.433s FAILED (failures=1, skipped=2) | ruff: All checks passed! [d93e18c]
-- 2026-12-01 14:00 Cache-warm ping on idle (efficiency): kept; cause: gate — 3 new tests, 0 extra fails, ruff clean. Ping every 4 min (HARNESS_CACHE_PING_S, default 240) sends an empty user message; FakeModel simulates warm cache after a recent ping. [current]
