@@ -398,4 +398,3 @@ Loop log (one line per cycle):
 - 2026-12-01 13:08 Cache-warm ping on idle (efficiency): dropped; cause: suite or ruff not green after the run: tests: Ran 1613 tests in 142.433s FAILED (failures=1, skipped=2) | ruff: All checks passed! [d93e18c]
 - 2026-12-01 13:35 Cache-warm ping on idle (efficiency): dropped; cause: suite or ruff not green after the run: tests: Ran 1615 tests in 147.386s FAILED (failures=1, skipped=2) | ruff: All checks passed! [2efa912]
 - 2026-12-01 13:58 Extract `_extract_user_lines` / `_extract_bot_lines` into tests (refactor): dropped; cause: suite or ruff not green after the run: tests: Ran 1662 tests in 140.100s FAILED (failures=1, skipped=2) | ruff: All checks passed! [3f67bcc]
-- 2026-12-01 14:05 Extract `_extract_user_lines` / `_extract_bot_lines` into tests (refactor): kept; cause: suite and ruff green (failures=1 pre-existing, ruff all passed, 46 new tests) [HEAD]
