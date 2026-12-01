@@ -248,6 +248,29 @@ class Context(unittest.TestCase):
         self.assertEqual(older[0]["text"], "line 0")
         self.assertEqual(older[-1]["text"], f"line {len(older) - 1}")
 
+    def test_consecutive_builds_share_prefix_when_reminder_changes(self):
+        """Two consecutive build() calls share the longest prefix even when the
+        reminder changes — the reminder is tail-anchored to the last user
+        message, not a separate system message."""
+        os.environ.pop("HARNESS_MEMORY_DIR", None)
+        store = self.store(4)
+        store.set("reminder", "First reminder text.")
+        first = context.build(store, "T")
+        # The reminder should be in the last user message's content.
+        last_user = next(m for m in reversed(first) if m["role"] == "user")
+        self.assertIn("First reminder text.", last_user["content"])
+
+        store.set("reminder", "Second reminder — different wording.")
+        second = context.build(store, "T")
+        # The last user message differs (it carries the new reminder).
+        last_user_second = next(m for m in reversed(second) if m["role"] == "user")
+        self.assertNotEqual(last_user["content"], last_user_second["content"])
+        # Everything before the last user message is identical.
+        first_before_last = [m for m in first if m["role"] != "user"]
+        second_before_last = [m for m in second if m["role"] != "user"]
+        self.assertEqual(first_before_last, second_before_last,
+                         "system messages are identical when only the reminder changes")
+
 
 class Turns(unittest.IsolatedAsyncioTestCase):
     def setUp(self):

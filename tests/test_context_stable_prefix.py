@@ -70,17 +70,20 @@ class TestStablePrefix(unittest.TestCase):
         store.set("reminder", "Second build.")
         b = build(store, "Bot", model_window=8192)
 
-        # The reminder is at the very end; the shared prefix is everything before it.
-        shared = self._prefixes(a, b)
-        # There must be at least the system message shared.
-        self.assertGreater(shared, 0,
-                           "stable prefix must exist even with a reminder change")
-        # The last message(s) differ (the reminder is in the tail).
-        self.assertNotEqual(a[-1], b[-1],
+        # The reminder is tail-anchored to the last user message.
+        def _last_user(messages):
+            return next(m for m in reversed(messages) if m["role"] == "user")
+        # The last user messages differ (they carry the different reminders).
+        self.assertNotEqual(_last_user(a), _last_user(b),
                             "the tail must differ when the reminder changes")
+        # Everything else is identical — the prefix is stable.
+        def _prefix(messages):
+            return [m for m in messages if m["role"] != "user"]
+        self.assertEqual(_prefix(a), _prefix(b),
+                         "system messages are identical when only the reminder changes")
 
     def test_newest_tool_results_at_tail(self):
-        """Newest tool results appear after the kept conversation, at the very end."""
+        """Newest tool results appear after the kept conversation, in the last user message."""
         store = self._make_store(
             [("user", "hi"), ("bot", "hello")],
         )
@@ -89,22 +92,10 @@ class TestStablePrefix(unittest.TestCase):
         os.environ.pop("HARNESS_MEMORY_DIR", None)
         context = build(store, "Bot", model_window=8192)
 
-        # Find the index of the tool results block: it should be after all
-        # system and conversation messages.
-        # The system messages come first, then conversation (user/bot), then tool results.
-        last_system_idx = -1
-        last_conv_idx = -1
-        for i, msg in enumerate(context):
-            if msg["role"] == "system":
-                last_system_idx = i
-            elif msg["role"] in ("user", "assistant"):
-                last_conv_idx = i
-
-        # Tool results are also system messages but come after conversation.
-        # So the very last messages should contain the tool result text.
-        tool_text = context[-1]["content"] if context else ""
-        self.assertIn("read_file", tool_text,
-                      "newest tool results should appear in the tail")
+        # Tool results are tail-anchored to the last user message.
+        last_user = next(m for m in reversed(context) if m["role"] == "user")
+        self.assertIn("read_file", last_user["content"],
+                      "newest tool results should appear in the last user message's tail")
 
     def test_consecutive_builds_with_new_tool_result_change_tail(self):
         """Adding a tool result changes only the tail; the stable prefix is shared."""
@@ -117,17 +108,20 @@ class TestStablePrefix(unittest.TestCase):
         store.add_tool_result("shell", "exit 0", "exit 0")
         b = build(store, "Bot", model_window=8192)
 
-        # There must be a shared prefix that is not just the system message.
-        shared = self._prefixes(a, b)
-        self.assertGreater(shared, 0,
-                           "stable prefix must exist when only tool results change")
-        # The last message(s) differ.
-        self.assertNotEqual(a[-1], b[-1],
+        # The tail (last user message) differs.
+        def _last_user(messages):
+            return next(m for m in reversed(messages) if m["role"] == "user")
+        self.assertNotEqual(_last_user(a), _last_user(b),
                             "the tail must differ when tool results are added")
+        # Everything else is identical.
+        def _prefix(messages):
+            return [m for m in messages if m["role"] != "user"]
+        self.assertEqual(_prefix(a), _prefix(b),
+                         "system messages are identical when only tool results change")
 
 
 class TestPrefixOrder(unittest.TestCase):
-    """The order of blocks in build() is: system → facts/summary → kept conversation → per-turn tail."""
+    """The order of blocks in build() is: system -> facts/summary -> kept conversation -> per-turn tail."""
 
     def _make_store(self, messages=None, **meta):
         """Create a temp store and optionally seed it."""
@@ -174,17 +168,10 @@ class TestPrefixOrder(unittest.TestCase):
         os.environ.pop("HARNESS_MEMORY_DIR", None)
         context = build(store, "Bot", model_window=8192)
 
-        # Find the last user/assistant message and the last tool result block.
-        last_conv_idx = -1
-        last_result_idx = -1
-        for i, msg in enumerate(context):
-            if msg["role"] in ("user", "assistant"):
-                last_conv_idx = i
-            if "read_file" in msg.get("content", ""):
-                last_result_idx = i
-
-        self.assertGreaterEqual(last_result_idx, last_conv_idx,
-                                "tool results must come after kept conversation")
+        # The last user message carries the tail (tool results).
+        last_user = next(m for m in reversed(context) if m["role"] == "user")
+        self.assertIn("read_file", last_user["content"],
+                      "tool results are in the last user message's tail")
 
 
 class TestReminderAtEnd(unittest.TestCase):
@@ -211,9 +198,10 @@ class TestReminderAtEnd(unittest.TestCase):
         os.environ.pop("HARNESS_MEMORY_DIR", None)
         context = build(store, "Bot", model_window=8192)
 
-        # The last message should contain the reminder text.
-        self.assertIn("Remember to check the diff.", context[-1]["content"],
-                      "the reminder must be in the last message")
+        # The last user message should contain the reminder text (tail-anchored).
+        last_user = next(m for m in reversed(context) if m["role"] == "user")
+        self.assertIn("Remember to check the diff.", last_user["content"],
+                      "the reminder must be in the last user message's tail")
 
 
 if __name__ == "__main__":
