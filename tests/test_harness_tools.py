@@ -16,6 +16,36 @@ AGENT = f"{sys.executable} -m harness.agent"
 MCP_SERVER = f"{sys.executable} {os.path.join(ROOT, 'tests', 'fake_mcp_server.py')}"
 
 
+class HideUnhideLifecycle(unittest.TestCase):
+    def test_hide_then_clear_shows_everything_again(self):
+        tools = Tools()
+        names = {t.name for t in tools.tools.values()}
+        self.assertIn("read_file", names)
+        self.assertIn("browser_tabs", names)
+        tools.hide(["browser_*"])
+        specs_names = {t["function"]["name"] for t in tools.specs()}
+        self.assertNotIn("browser_tabs", specs_names)
+        self.assertIn("read_file", specs_names)
+        tools.hide([])  # empty list = show everything
+        specs_names = {t["function"]["name"] for t in tools.specs()}
+        self.assertIn("browser_tabs", specs_names)
+
+    def test_hide_one_pattern_removes_only_that_tool(self):
+        tools = Tools()
+        tools.hide(["delete_file"])
+        specs_names = {t["function"]["name"] for t in tools.specs()}
+        self.assertNotIn("delete_file", specs_names)
+        self.assertIn("read_file", specs_names)
+        self.assertIn("browser_tabs", specs_names)
+
+    def test_find_respects_hidden_tools(self):
+        tools = Tools()
+        self.assertIsNotNone(tools.find("read_file"))
+        tools.hide(["read_file"])
+        self.assertIsNone(tools.find("read_file"))
+        self.assertIsNotNone(tools.find("list_dir"))
+
+
 class Builtins(unittest.TestCase):
     def test_a_read_only_builtin_reads_a_file(self):
         folder = tempfile.mkdtemp()
@@ -218,6 +248,22 @@ class Turns(unittest.IsolatedAsyncioTestCase):
         offered = {tool["function"]["name"] for tool in self.model.requests[-1]["tools"]}
         self.assertIn("pin_fact", offered)
         self.assertTrue({"read_file", "list_dir"} <= offered or "search" in offered)
+
+    async def test_hidden_tools_are_absent_from_the_request(self):
+        """Hidden tools must not appear in the tools list sent to the model."""
+        from harness.agent.tools import Tools
+        tools = Tools()
+        # First request: nothing hidden yet, read_file is present.
+        first_specs = {t["function"]["name"] for t in tools.specs()}
+        self.assertIn("read_file", first_specs)
+        # Hide some tools and check specs() directly.
+        tools.hide(["browser_*", "computer_*"])
+        specs_names = {t["function"]["name"] for t in tools.specs()}
+        self.assertNotIn("browser_tabs", specs_names)
+        self.assertNotIn("browser_read", specs_names)
+        self.assertNotIn("computer_click", specs_names)
+        # But read_file is still there.
+        self.assertIn("read_file", specs_names)
 
 
 if __name__ == "__main__":

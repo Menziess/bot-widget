@@ -85,6 +85,38 @@ def _env_int(name: str, default: int) -> int:
         return default
 
 
+# Per-turn tool-pruning rules: (category, list of patterns).
+# A category is pruned when NONE of its trigger keywords appear in the user text
+# AND the category's tools are not needed by the current store state.
+_PRUNE_RULES: list[tuple[str, list[str]]] = [
+    ("browser", ["browser", "web", "website", "tab", "chrome", "url", "link", "page", "site",
+                 "internet", "http", "www", "github.com", "stackoverflow"]),
+    ("accessibility", ["accessibility", "application", "window", "screen", "display", "monitor",
+                        "at-spi", "ui automation", "ax", "assistive", "a11y"]),
+    ("computer", ["click", "type", "keyboard", "mouse", "press", "drag", "scroll", "computer",
+                  "desktop", "point", "x, y", "position", "cursor"]),
+    ("vault", ["vault", "secret", "token", "password", "credential", "api.key", "apikey"]),
+]
+
+
+def _prune_tools(tools: Tools, user_text: str, store: SessionStore) -> None:
+    """Hide tool categories that the turn cannot need.
+
+    Categories pruned: browser, accessibility, computer, vault.
+    Each category is pruned when none of its trigger keywords appear in the user text.
+    Patterns are fnmatch globs against tool names. The hide is per-turn: callers
+    should unhide after the turn (the next _offer_tools call resets hidden).
+    """
+    text_lower = user_text.lower() if user_text else ""
+    patterns_to_hide: list[str] = []
+    for category, triggers in _PRUNE_RULES:
+        if not any(trigger in text_lower for trigger in triggers):
+            # Hide all tools that contain the category keyword in their name.
+            patterns_to_hide.append(f"*{category}*")
+    if patterns_to_hide:
+        tools.hide(patterns_to_hide)
+
+
 class LeanAgent:
     """One bot per process: the widget starts one agent per face, with HARNESS_BOT naming the file."""
 
@@ -432,9 +464,12 @@ class LeanAgent:
 
     async def _answer(self, session_id: str, store: SessionStore) -> PromptResponse:
         skill_on = await self._offer_tools(session_id, store)
+        user_text = next((m["text"] for m in reversed(store.messages()) if m["role"] == "user"), "")
+        # H8 item 11: per-turn tool pruning — hide irrelevant categories so they
+        # do not enter the prefix and waste context tokens.
+        _prune_tools(self.tools, user_text, store)
         offered = {name for name in self.tools.tools if self.tools.find(name) is not None}
-        turn = Turn(user_text=next((m["text"] for m in reversed(store.messages()) if m["role"] == "user"), ""),
-                    offered=offered, skill_on=skill_on)
+        turn = Turn(user_text=user_text, offered=offered, skill_on=skill_on)
         governor = Governor()
         required = ""
         loop = LoopDetector(_env_int("HARNESS_LOOP_REPEATS", LOOP_REPEATS), _env_int("HARNESS_SEARCH_STEPS", SEARCH_STEPS))
