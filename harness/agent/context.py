@@ -340,7 +340,17 @@ def build(store, bot: str, model_window: int = 0, model=None, workspace: str | N
     # Instructions, summary and pinned facts are system messages; only the stored turns are a
     # conversation. Sent as assistant text they read as the bot contradicting itself.
     roles = {"system": "system", "user": "user", "bot": "assistant", "assistant": "assistant"}
-    return [{"role": roles[message["role"]], "content": message["text"]} for message in messages]
+    # Mark the first system block as cacheable; subsequent system blocks (workspace rules,
+    # summary, facts, skill) are volatile and should not hold the cache hostage.
+    first_system = True
+    result: list[dict] = []
+    for message in messages:
+        entry: dict = {"role": roles[message["role"]], "content": message["text"]}
+        if message["role"] == "system":
+            entry["cache"] = first_system
+            first_system = False
+        result.append(entry)
+    return result
 
 
 # ── Background extract ──────────────────────────────────────────────

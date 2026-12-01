@@ -103,5 +103,35 @@ class AgentTurn(unittest.IsolatedAsyncioTestCase):
         self.assertGreater(usage[-1]["input_tokens"], usage[-1]["cached_tokens"])
 
 
+class CacheScope(unittest.TestCase):
+    """Path-scoped cache control: volatile system blocks stay unmarked."""
+
+    def setUp(self):
+        self.server = FakeAnthropic()
+        self.addCleanup(self.server.close)
+        self.model = AnthropicMessages("claude-test", "sk-test", self.server.base_url)
+
+    def test_volatile_system_blocks_have_no_cache_mark(self):
+        """When workspace rules, summary or facts change, only the invariant prefix loses
+        cache. The volatile tail goes out without cache_control so the provider can still
+        cache the invariant prefix."""
+        messages = [
+            {"role": "system", "content": "You are a bot.", "cache": True},
+            {"role": "system", "content": "# Workspace rules\nAlways be nice.", "cache": False},
+            {"role": "system", "content": "Earlier: did X.", "cache": False},
+            {"role": "user", "content": "Hallo"},
+        ]
+        list(self.model.stream(messages))
+        body = self.server.requests[-1]
+        # First system block: invariant prefix — has cache_control.
+        self.assertEqual(body["system"][0]["cache_control"], {"type": "ephemeral"})
+        # Second system block: volatile rules — no cache_control.
+        self.assertNotIn("cache_control", body["system"][1])
+        # Third system block: volatile summary — no cache_control.
+        self.assertNotIn("cache_control", body["system"][2])
+        # Newest turn still gets cache_control (the breakpoint).
+        self.assertEqual(body["messages"][-1]["content"][-1]["cache_control"], {"type": "ephemeral"})
+
+
 if __name__ == "__main__":
     unittest.main()
