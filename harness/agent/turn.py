@@ -34,6 +34,22 @@ PATH = re.compile(r"(?<![\w/\\.])(?:~|[A-Za-z]:)?(?:[\\/][\w.\-~]+){2,}|(?<![\w/
 SEARCHES = {"search", "find_files"}
 CHANGERS = {"write_file", "edit", "delete_file", "memory_write", "memory_forget"}  # shell can change things too, but a shell call is also how a check runs
 
+# Tools that are pure reads — no file change, no system call, no window manipulation.
+READ_ONLY_TOOLS = frozenset({
+    "read_file", "list_dir", "vault_list", "accessibility", "browser_tabs", "browser_read",
+    "search", "find_files", "git_status", "git_log", "git_diff", "diff",
+    "computer_click", "computer_scroll", "computer_type", "computer_key", "computer_drag",
+    "computer_window", "memory_read", "memory_forget",
+})
+# Tools that modify files.
+FILE_WRITERS = frozenset({"write_file", "edit", "delete_file", "edit_file"})
+# Tools that call the OS.
+OS_TOOLS = frozenset({"shell"})
+# Tools that talk to the browser.
+BROWSER_TOOLS = frozenset({"browser_tabs", "browser_read"})
+# Tools that drive the desktop GUI.
+GUI_TOOLS = frozenset({"computer_click", "computer_scroll", "computer_type", "computer_key", "computer_drag", "computer_window"})
+
 # The user asking for something to be changed.
 CHANGE_ASK = re.compile(r"\b(write|create|change|fix|repair|delete|remove|schrijf|maak|wijzig|verwijder|repareer)\b",
                         re.IGNORECASE)
@@ -88,6 +104,49 @@ class Turn:
     called: set[str] = field(default_factory=set)
     unverified: bool = False  # something was changed and no later step looked at anything
     tool_failed: bool = False  # the step before this one called tools, and every one failed
+
+    def turn_needed(self) -> list[str]:
+        """Return tool names this turn cannot possibly need.
+
+        The heuristic looks at what the user asked for and which tools were already called.
+        A turn that only reads cannot need ``write_file``, ``edit``, ``delete_file``,
+        ``shell``, or any desktop-GUI tool.  A turn with no coding hints doesn't need
+        ``edit`` or ``delete_file``.  A turn that did not mention a browser doesn't need
+        ``browser_tabs`` / ``browser_read``.
+
+        Returns a list of tool names to hide for the duration of this turn.
+        """
+        text = self.user_text.lower()
+        hide = []
+
+        # The turn has already called something that writes: a coding turn — do not hide.
+        if self.called & FILE_WRITERS or self.called & OS_TOOLS:
+            return hide
+
+        # No coding hint and the turn has not called any writer: hide file writers.
+        coding_words = {"code", "script", "edit", "write", "create", "fix", "bug", "error",
+                        "programm", "function", "class", "import", "package", "codeer",
+                        "schrijf", "maak", "wijzig", "verwijder"}
+        if not (coding_words & set(text.split())):
+            hide.extend(t for t in FILE_WRITERS if t in self.offered)
+
+        # No coding hint and no shell: hide shell.
+        if "shell" not in self.called and not (coding_words & set(text.split())):
+            if "shell" in self.offered:
+                hide.append("shell")
+
+        # The user did not mention a browser: hide browser tools.
+        browser_words = {"browser", "chrome", "web", "url", "tab", "pagina", "website"}
+        if not (browser_words & set(text.split())):
+            hide.extend(t for t in BROWSER_TOOLS if t in self.offered)
+
+        # The user did not ask for desktop automation: hide GUI tools.
+        gui_words = {"click", "type", "press", "drag", "window", "app", "desktop",
+                     "venster", "klik", "typ", "slepen", "scherm"}
+        if not (gui_words & set(text.split())):
+            hide.extend(t for t in GUI_TOOLS if t in self.offered)
+
+        return hide
 
 
 def call_key(call: dict) -> str:
