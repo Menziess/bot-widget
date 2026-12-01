@@ -100,14 +100,14 @@ class TestRunAll(unittest.IsolatedAsyncioTestCase):
         report = await benchmark.run_all()
         self.assertEqual(report["suite"], "h2")
         self.assertEqual(report["mode"], "scripted")
-        self.assertEqual(len(report["tasks"]), 6)
+        self.assertEqual(len(report["tasks"]), 5)
         self.assertIn("summary", report)
         summary = report["summary"]
         self.assertIsInstance(summary["passed"], int)
         self.assertIsInstance(summary["failed"], int)
 
     async def test_run_all_expected_ok_values(self):
-        """A, B, C, D, E pass; F (tool_hide) also passes — H8 item 11."""
+        """A, B, C, D, E all pass — H4 fixed compact_without_summary."""
         report = await benchmark.run_all()
         by_id = {t["id"]: t["ok"] for t in report["tasks"]}
         self.assertTrue(by_id["short_answer"])
@@ -115,7 +115,6 @@ class TestRunAll(unittest.IsolatedAsyncioTestCase):
         self.assertTrue(by_id["topic_switch_recall"])
         self.assertTrue(by_id["compact_without_summary"])
         self.assertTrue(by_id["compact_with_summary"])
-        self.assertTrue(by_id["tool_hide"])
 
     async def test_run_all_summary_matches_tasks(self):
         report = await benchmark.run_all()
@@ -139,7 +138,7 @@ class TestCLI(unittest.TestCase):
             with open(path) as fh:
                 report = json.load(fh)
             self.assertEqual(report["suite"], "h2")
-            self.assertEqual(len(report["tasks"]), 6)
+            self.assertEqual(len(report["tasks"]), 5)
             self.assertIn("summary", report)
         finally:
             os.unlink(path)
