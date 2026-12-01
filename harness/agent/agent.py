@@ -85,13 +85,6 @@ def _env_int(name: str, default: int) -> int:
         return default
 
 
-def _env_float(name: str, default: float) -> float:
-    try:
-        return float(os.environ.get(name) or default)
-    except ValueError:
-        return default
-
-
 class LeanAgent:
     """One bot per process: the widget starts one agent per face, with HARNESS_BOT naming the file."""
 
@@ -151,52 +144,6 @@ class LeanAgent:
         self._locks: dict[str, asyncio.Lock] = {}
         self._aio = None
         self._shutting = False
-        self._ping_task: asyncio.Task | None = None
-
-    # ── idle cache-ping ─────────────────────────────────────────
-
-    async def _cache_ping_loop(self) -> None:
-        """While idle, send an empty prompt every CACHE_PING_S to keep the provider's
-        prompt cache warm. The prefix (system, history) is identical to a real turn,
-        so the cache stays hot and the next real turn hits.
-
-        The task loops: wait until idle, sleep the interval, send a minimal request,
-        repeat. It is cancelled when the agent shuts down or a new turn starts."""
-        interval = _env_float("HARNESS_CACHE_PING_S", 240)
-        if interval <= 0:
-            return  # disabled
-        while not self._shutting:
-            # Wait until no answer is streaming (idle)
-            await self._stream_idle.wait()
-            # Sleep the ping interval; a new turn cancels this task.
-            await asyncio.sleep(interval)
-            # Build the same messages a real turn would get, then add an empty user message.
-            # The model gets the full prefix again, keeping the cache warm.
-            main = self.stores.get(self._tool_session)
-            if main is not None:
-                messages = context.build(main, self.bot, model=self.model, workspace=self._workspace)
-                messages.append({"role": "user", "content": ""})
-                try:
-                    await asyncio.to_thread(self.model.complete, messages)
-                except ModelError:
-                    pass  # a dead server: next loop retries
-
-    def _start_ping_task(self) -> None:
-        """Schedule the cache-ping loop on the agent's event loop."""
-        if self._ping_task is not None and not self._ping_task.done():
-            return
-        try:
-            loop = asyncio.get_running_loop()
-        except RuntimeError:
-            return
-        self._ping_task = loop.create_task(self._cache_ping_loop())
-        self._tasks.add(self._ping_task)
-        self._ping_task.add_done_callback(self._tasks.discard)
-
-    def _stop_ping_task(self) -> None:
-        """Cancel the cache-ping loop so the next idle cycle starts fresh."""
-        if self._ping_task is not None and not self._ping_task.done():
-            self._ping_task.cancel()
 
     # ── ACP ─────────────────────────────────────────────────────
 
@@ -454,8 +401,6 @@ class LeanAgent:
         async with self._session_lock(session_id):
             self._turns.add(session_id)
             try:
-                # A real turn just warmed the cache; cancel any pending idle ping.
-                self._stop_ping_task()
                 response = await self._answer_in(session_id, main, store)
                 # Only a turn that ended says so. One cut off by a vanished client (an error, a cancelled task) leaves
                 # the flag, and the next start picks the turn up again.
@@ -613,8 +558,6 @@ class LeanAgent:
         finally:
             self._streaming = False
             self._stream_idle.set()
-        # Cache-warm ping: while idle, an empty prompt keeps the provider cache hot for the next turn.
-        self._start_ping_task()
         cancelled = cancelled or session_id in self._cancelled
         self._cancelled.discard(session_id)
         said = "".join(answer)
@@ -694,7 +637,6 @@ class LeanAgent:
     def shutdown(self) -> None:
         """Kill background jobs. The bubble closing does not call this; the agent process does."""
         self._shutting = True
-        self._stop_ping_task()
         if self.jobs is not None:
             self.jobs.shutdown()
 
