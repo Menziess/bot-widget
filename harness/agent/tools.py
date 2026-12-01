@@ -6,7 +6,6 @@ answer text of a tool is data: the agent wraps it before it enters the prompt, s
 """
 
 import fnmatch
-import json
 import os
 import shutil
 import time
@@ -352,55 +351,8 @@ class Tools:
     def find(self, name: str) -> Tool | None:
         return None if name in self.hidden else self.tools.get(name)
 
-    def _stub_spec(self, tool: Tool) -> dict:
-        """A minimal spec for deferred tools: name and description only, no parameters."""
-        return {"type": "function", "function": {"name": tool.name,
-                                                  "description": tool.description,
-                                                  "parameters": {"type": "object", "defer_loading": True}}}
-
     def specs(self) -> list[dict]:
-        """The tool schemas offered to the model: stubs for deferred tools plus the search tool."""
-        result = [self._stub_spec(tool) for tool in self.tools.values() if tool.name not in self.hidden]
-        # Add the search_tools tool itself so the model knows how to resolve stubs.
-        result.append(self._search_tool.spec())
-        return result
-
-    def search_tools(self, arguments: dict) -> str:
-        """Return the full schema for tools matching the query.
-
-        The model calls this when it needs the parameters of a deferred tool.
-        """
-        query = str(arguments.get("query") or "").strip().lower()
-        if not query:
-            return "Provide a query to search for tools."
-        matches = []
-        for tool in self.tools.values():
-            if tool.name in self.hidden:
-                continue
-            if query in tool.name.lower() or query in tool.description.lower():
-                matches.append(tool.spec())
-        if not matches:
-            return f"No tools found matching '{query}'."
-        parts = []
-        for spec in matches:
-            name = spec["function"]["name"]
-            desc = spec["function"]["description"]
-            params = json.dumps(spec["function"]["parameters"], indent=2)
-            parts.append(f"Tool: {name}\nDescription: {desc}\nParameters: {params}")
-        return "\n\n".join(parts)
-
-    @property
-    def _search_tool(self) -> Tool:
-        """The search_tools tool that returns full schemas on demand."""
-        if not hasattr(self, "_search_tool_cache"):
-            self._search_tool_cache = Tool(
-                "search_tools",
-                "Call this to get the full schema (including parameters) for tools that have deferred_loading: true. "
-                "Pass a query string matching the tool name or description. "
-                "Always call this before using a deferred tool.",
-                {"type": "object", "properties": {"query": {"type": "string"}}, "required": ["query"]},
-                lambda args: self.search_tools(args))
-        return self._search_tool_cache
+        return [tool.spec() for tool in self.tools.values() if tool.name not in self.hidden]
 
     def hide(self, patterns: list[str]) -> None:
         """Hide the tools that match these names or globs; an empty list shows everything again."""
