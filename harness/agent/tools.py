@@ -272,22 +272,10 @@ class Tools:
     HARNESS_MCP_SERVER names the command that starts the server; HARNESS_MCP_READ_ONLY is a comma
     list of its tools that never ask, so a read-only server is not a click per call.
     HARNESS_WORKSPACE and HARNESS_WORKSPACE_PERMISSIONS scope the workspace.
-
-    H9: deferred tool loading — tools in DEFERRED are sent as stubs (name + short description)
-    so the model calls search_tools to get the real schema when it needs them. This cuts the
-    baseline tool list by roughly half for tasks that only edit files.
     """
-
-    # Tools whose full schema is deferred: the model sees only a stub, and must
-    # call search_tools to get the real parameters.
-    DEFERRED: set[str] = {"browser_tabs", "browser_read", "computer_click",
-                          "computer_scroll", "computer_type", "computer_key",
-                          "computer_drag", "computer_window", "vault_list",
-                          "accessibility"}
 
     def __init__(self, mcp_command: str = "", read_only: set[str] | None = None,
                  workspace: str = "", permission: str = "ask"):
-        from harness.agent.tool_registry import ToolRegistry
         self.mcp_command = mcp_command
         self.read_only = read_only or set()
         self.tools: dict[str, Tool] = {}
@@ -298,15 +286,10 @@ class Tools:
         self._stack = AsyncExitStack()
         self._session = None
         self.problems: list[str] = []
-        self._registry = ToolRegistry()  # deferred tool schema lookup
         # Always offer the builtins (read_file, list_dir, write_file) so the model
         # can always suggest file operations even when no workspace is configured.
         for tool in builtins():
             self.tools[tool.name] = tool
-        # Register all builtins in the deferred registry before adding search_tools.
-        self._build_registry()
-        self.tools["search_tools"] = self._search_tools_tool()
-        self._registry.register(self.tools["search_tools"])
 
     def _add_workspace_tools(self) -> None:
         """Add workspace-scoped tools if a workspace is set; they override the builtins."""
@@ -320,13 +303,11 @@ class Tools:
             self._edit = EditStore()
         for tool in workspace_builtins(resolved, self._edit):
             self.tools[tool.name] = tool
-            self._registry.register(tool)
 
     async def start(self) -> None:
         """Connect to the MCP server, if one is configured; a broken one must not take the bot down.
 
         Workspace tools are added eagerly here so they are available from the first turn.
-        MCP tools are also registered in the deferred registry.
         """
         self._add_workspace_tools()
         if not self.mcp_command or self._session is not None:
@@ -348,12 +329,10 @@ class Tools:
             await self.close()
             return
         for published in listed.tools:
-            tool = Tool(
+            self.tools[published.name] = Tool(
                 published.name, published.description or "", published.input_schema or {"type": "object"},
                 self._caller(published.name, self._session),
                 writes=published.name not in self.read_only)
-            self.tools[published.name] = tool
-            self._registry.register(tool)
 
     @staticmethod
     def _caller(name: str, session):
@@ -368,57 +347,12 @@ class Tools:
     def add(self, tool: Tool) -> None:
         """A tool that needs this session's store, such as pinning a fact."""
         self.tools[tool.name] = tool
-        self._registry.register(tool)
-
-    def _build_registry(self) -> None:
-        """Populate the deferred registry with all known tool schemas."""
-        for tool in builtins():
-            self._registry.register(tool)
-
-    def _search_tools_tool(self) -> Tool:
-        """A tool the model calls to get full schemas for deferred tools."""
-        def run(arguments: dict) -> str:
-            names = arguments.get("names", [])
-            specs = self._registry.get_many(names)
-            if not specs:
-                return "No tools found with those names."
-            return "\n\n".join(f"```json\n{spec.get('function', {}).get('name', '')}\n{spec}\n```" for spec in specs)
-        return Tool("search_tools",
-                    "Call when you need the full schema (parameters) of a tool that is not in the initial list. "
-                    "Pass a list of tool names to get their full definitions back.",
-                    {"type": "object", "properties": {"names": {"type": "array", "items": {"type": "string"}}},
-                     "required": ["names"]},
-                    run)
 
     def find(self, name: str) -> Tool | None:
         return None if name in self.hidden else self.tools.get(name)
 
     def specs(self) -> list[dict]:
-        """Return tool schemas for the model request.
-
-        Deferred tools are sent as stubs (name + short description only) to save
-        tokens. The model calls search_tools to get full schemas when needed.
-        """
-        specs = []
-        for tool in self.tools.values():
-            if tool.name in self.hidden:
-                continue
-            if tool.name == "search_tools":
-                specs.append(tool.spec())
-                continue
-            if tool.name in self.DEFERRED:
-                # Stub: name and description only, no parameters.
-                specs.append({
-                    "type": "function",
-                    "function": {
-                        "name": tool.name,
-                        "description": f"{tool.description[:80]}… (call search_tools for parameters)",
-                        "parameters": {},
-                    },
-                })
-            else:
-                specs.append(tool.spec())
-        return specs
+        return [tool.spec() for tool in self.tools.values() if tool.name not in self.hidden]
 
     def hide(self, patterns: list[str]) -> None:
         """Hide the tools that match these names or globs; an empty list shows everything again."""
