@@ -317,15 +317,21 @@ def build(store, bot: str, model_window: int = 0, model=None, workspace: str | N
     if reminder:
         _push("system", reminder)
 
-    # ── Per-turn tail: newest tool results ─────────────────────────
+    # ── Per-turn tail: newest tool results (deduplicated) ────────────
     try:
         results = store.tool_results(result_keep)
     except Exception:
         results = []  # a store without the table must not break the turn
     if isinstance(results, list) and results:
+        from harness.agent import dedup
+        results = dedup.deduplicate_results(results)
         pool = int(max(budget - used, 0) * RESULT_SHARE)
         lines: list[str] = []
         for item in reversed(results):  # newest first: they get the room
+            ref = item.get("ref")
+            if ref is not None:
+                lines.append(f"[{item['name']}] ({ref})")
+                continue
             shown = item["shown"]
             if len(shown) <= pool:
                 pool -= len(shown)
