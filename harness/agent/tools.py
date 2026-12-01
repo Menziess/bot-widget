@@ -358,6 +358,28 @@ class Tools:
         """Hide the tools that match these names or globs; an empty list shows everything again."""
         self.hidden = {name for name in self.tools if any(fnmatch.fnmatchcase(name, pattern) for pattern in patterns)}
 
+    def search_catalog(self, query: str) -> list[dict]:
+        """Return tools whose name or description matches *query* (case-insensitive).
+
+        Each result is ``{"name": ..., "description": ...}``.
+        """
+        q = query.lower()
+        return [
+            {"name": t.name, "description": t.description}
+            for t in self.tools.values()
+            if q in t.name.lower() or q in t.description.lower()
+        ]
+
+    def inject(self, query: str, n: int = 3) -> None:
+        """Hide every tool except the search tool itself and the *n* best matches for *query*.
+
+        The model has already called ``tool_search`` and seen the result; this injects the
+        full definitions so the next request can call them.
+        """
+        matches = self.search_catalog(query)[:n]
+        allowed = {"tool_search"} | {m["name"] for m in matches}
+        self.hidden = {name for name in self.tools if name not in allowed}
+
     async def close(self) -> None:
         await self._stack.aclose()
         self._session = None
