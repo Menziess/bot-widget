@@ -482,6 +482,10 @@ class LeanAgent:
                 await asyncio.to_thread(self.model.ready)
                 self._checked = True
             messages = context.build(store, self.bot, model=self.model, workspace=self._workspace)
+            # H8: clear the reminder at the end of the turn, not in the prefix.
+            # It was read by build() above and placed in the tail; remove it so it
+            # does not survive into the next turn.
+            store.set("reminder", "")
             await self._usage(session_id, store)
             for _step in range(max_steps):
                 steps += 1
