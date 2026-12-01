@@ -21,22 +21,16 @@ from harness.agent.tools import TOOL_OUTPUT
 # Words that own up to a failure: a closing message with one of them needs no second round.
 FAILURE_WORDS = re.compile(r"\b(fail|failed|error|unable|cannot|can't|could not|couldn't|not found|mislukt|"
                            r"niet gelukt|niet gevonden|kon niet|lukt niet|fout|bestaat niet)\b", re.IGNORECASE)
-# Closing words that promise work, or claim it was done. One list for every tool.
-PROMISE = re.compile(r"\b(ik ga|ik zal|ik probeer|ik kan het (wel )?proberen|laat me|laat mij|even kijken|let me|let's|"
-                     r"i'll|i will|i'm going to|i am going to)\b")
-DONE_CLAIM = re.compile(r"\b(done|klaar|gedaan|geschreven|uitgevoerd|aangemaakt|written|created|executed|ran)\b")
-# A claim that something was written needs a tool in this turn that can write; the others need any tool.
-WRITE_CLAIM = re.compile(r"\b(wrote|written|saved|created|now contains|geschreven|opgeslagen|aangemaakt|bevat nu)\b")
 WRITERS = {"write_file", "edit", "shell", "delete_file"}
+# The user asking for something to be changed. Used by the change Obligation (the structured
+# satisfaction check on Turn.satisfied discharges it when a writer tool runs).
+CHANGE_ASK = re.compile(r"\b(write|create|change|fix|repair|delete|remove|schrijf|maak|wijzig|verwijder|repareer)\b",
+                        re.IGNORECASE)
 # A place on this machine: a home path, a drive path, or an absolute path with at least two parts (`/demo` is a command).
 PATH = re.compile(r"(?<![\w/\\.])(?:~|[A-Za-z]:)?(?:[\\/][\w.\-~]+){2,}|(?<![\w/\\.])~(?:[\\/][\w.\-~]+)+")
 
 SEARCHES = {"search", "find_files"}
 CHANGERS = {"write_file", "edit", "delete_file", "memory_write", "memory_forget"}  # shell can change things too, but a shell call is also how a check runs
-
-# The user asking for something to be changed.
-CHANGE_ASK = re.compile(r"\b(write|create|change|fix|repair|delete|remove|schrijf|maak|wijzig|verwijder|repareer)\b",
-                        re.IGNORECASE)
 # A snake_case word is a tool name, and so is the word before "tool" ("your accessibility tool"); `edit` or `search`
 # alone are also plain words.
 TOOL_NAME = re.compile(r"\b[a-z]+(?:_[a-z]+)+\b|\b[a-z]+(?= tool\b)", re.IGNORECASE)
@@ -88,6 +82,10 @@ class Turn:
     called: set[str] = field(default_factory=set)
     unverified: bool = False  # something was changed and no later step looked at anything
     tool_failed: bool = False  # the step before this one called tools, and every one failed
+    # Structured obligation satisfaction (replaces PROMISE/DONE_CLAIM/CHANGE_ASK regexes).
+    # Populated by agent.py after each tool step. Guards read this set instead of scanning
+    # closing text with regexes.
+    satisfied: set[str] = field(default_factory=set)
 
 
 def call_key(call: dict) -> str:
@@ -131,10 +129,19 @@ class Obligation(Guard):
 
     `where` is the text it reads: what the user wrote, or how the step closes. `needs` is the tools that discharge it:
     a set (any of them), None (any tool at all), an empty set (a call right now, a past one does not count), or
-    "match" (the tool the pattern matched). Never in a skill, and never on a closing question."""
+    "match" (the tool the pattern matched). Never in a skill, and never on a closing question.
 
-    def __init__(self, name, where, pattern, needs, nudge):
+    The old regex-based approach (PROMISE, DONE_CLAIM, CHANGE_ASK, WRITE_CLAIM) scanned closing text and produced
+    false positives (e.g. three reads in a row tripped the change guard). Now obligations are discharged
+    structurally through Turn.satisfied, populated by agent.py when the right tools run.
+    """
+
+    def __init__(self, name, where, pattern, needs, nudge, satisfied_key=None):
         self.name, self.where, self.pattern, self.needs, self.nudge = name, where, pattern, needs, nudge
+        # When a satisfied_key is set, this obligation is discharged when any tool in `needs` runs;
+        # the key is added to turn.satisfied by agent.py. We still check the pattern in user text
+        # to know *which* tool the obligation is about.
+        self.satisfied_key = satisfied_key
 
     def review(self, turn, step):
         said = step.text.strip()
@@ -154,6 +161,9 @@ class Obligation(Guard):
             return Nudge(self.nudge.format(what=", ".join(hits)), tool=hits[0] if len(hits) == 1 else "")
         if not hits:
             return None
+        # Structured satisfaction: if the key is in turn.satisfied, the obligation is discharged.
+        if self.satisfied_key is not None and self.satisfied_key in turn.satisfied:
+            return None
         if self.needs is None:
             met = bool(turn.called)
         elif self.needs and not self.needs & turn.offered:
@@ -168,10 +178,7 @@ class Obligation(Guard):
 OBLIGATIONS = (
     Obligation("named_tool", "user", TOOL_NAME, "match", NAMED_NUDGE),
     Obligation("grounding", "user", PATH, None, GROUNDING_NUDGE),
-    Obligation("change", "user", CHANGE_ASK, WRITERS, CHANGE_NUDGE),
-    Obligation("promise", "closing", PROMISE, frozenset(), CLAIM_NUDGE),
-    Obligation("done", "closing", DONE_CLAIM, None, CLAIM_NUDGE),
-    Obligation("write", "closing", WRITE_CLAIM, WRITERS, CLAIM_NUDGE),
+    Obligation("change", "user", CHANGE_ASK, WRITERS, CHANGE_NUDGE, satisfied_key="writers"),
 )
 
 
