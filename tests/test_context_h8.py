@@ -17,7 +17,6 @@ sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 from harness.agent.context import (
     BUDGET_CHARS,
     CONTEXT_TOKENS,
-    RESULT_STUB,
     _token_window,
     build,
 )
@@ -200,8 +199,10 @@ class TestModuleConstants(unittest.TestCase):
     def test_context_tokens_default(self):
         self.assertEqual(CONTEXT_TOKENS, 32000)
 
-    def test_stub_unchanged(self):
-        self.assertEqual(RESULT_STUB, 160)
+    def test_stub_removed(self):
+        """RESULT_STUB was removed — truncation now happens at execution time."""
+        from harness.agent import context
+        self.assertFalse(hasattr(context, "RESULT_STUB"))
 
 
 if __name__ == "__main__":
