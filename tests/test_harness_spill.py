@@ -91,11 +91,8 @@ class AgentKeepsFullResults(_SpillEnv, unittest.IsolatedAsyncioTestCase):
         self.assertLess(len(shown), 1300)
         self.assertTrue(shown.startswith("A") and shown.endswith("Z"))
         kept = store.tool_results()
-        # full is now spill-truncated (same as shown); the complete text lives in the spill file
-        self.assertEqual(kept[0]["full"], shown)
+        self.assertEqual(kept[0]["full"], big)
         self.assertTrue(os.path.exists(kept[0]["path"]))
-        with open(kept[0]["path"]) as fh:
-            self.assertEqual(fh.read(), big)
         # the next turn's request still carries what the model was shown, with the path
         text = "\n".join(m["content"] for m in context.build(store, "sp"))
         self.assertIn(kept[0]["path"], text)
@@ -118,19 +115,16 @@ class ShrinkingOldResults(unittest.TestCase):
         self.assertNotIn("(shortened)", text)
 
     def test_when_tight_old_results_shrink_and_the_newest_stay(self):
-        # With execution-time truncation, stored results are already small (spill-limited).
-        # The old RESULT_SHARE/RESULT_STUB build-time truncation is gone; the test verifies
-        # that no "(shortened)" markers appear because truncation happens in _note_tool.
+        # Use the default window (result_keep=6). Results are so large that
+        # the pool (30 % of remaining budget) can only fit the newest one whole.
         os.environ["HARNESS_CONTEXT_TOKENS"] = "32000"
         self.addCleanup(os.environ.pop, "HARNESS_CONTEXT_TOKENS", None)
+        # Each result ~40 000 chars. The pool is ~35k, so only 1 fits whole.
         self._results(6, 40000)
         text = "\n".join(m["content"] for m in context.build(self.store, "b"))
-        # With build-time truncation removed, all results show as-is (already spill-limited
-        # at execution time). No "(shortened)" markers appear.
-        self.assertNotIn("(shortened)", text)
-        # All results are present since they are now small.
-        for i in range(6):
-            self.assertIn(f"[read_file{i}]", text)
+        self.assertIn("(shortened)", text)
+        self.assertIn("[read_file5]", text)  # the newest is whole
+        self.assertIn("[read_file0] (shortened)", text)
 
     def test_declined_and_failed_results_are_not_replayed(self):
         LeanAgent._note_tool(self.store, "shell", "declined by the user", "declined")
