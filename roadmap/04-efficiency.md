@@ -397,3 +397,4 @@ Loop log (one line per cycle):
 - 2026-12-01 12:41 Cache-warm ping on idle (efficiency): stuck; cause: run ended without commit (rc=0) and not green: tests: Ran 1614 tests in 152.423s FAILED (failures=1, skipped=2) | ruff: Found 1 error. [a8e7642]
 - 2026-12-01 13:08 Cache-warm ping on idle (efficiency): dropped; cause: suite or ruff not green after the run: tests: Ran 1613 tests in 142.433s FAILED (failures=1, skipped=2) | ruff: All checks passed! [d93e18c]
 - 2026-12-01 13:35 Cache-warm ping on idle (efficiency): dropped; cause: suite or ruff not green after the run: tests: Ran 1615 tests in 147.386s FAILED (failures=1, skipped=2) | ruff: All checks passed! [2efa912]
+- 2026-12-01 13:58 Extract `_extract_user_lines` / `_extract_bot_lines` into tests (refactor): dropped; cause: suite or ruff not green after the run: tests: Ran 1662 tests in 140.100s FAILED (failures=1, skipped=2) | ruff: All checks passed! [3f67bcc]
