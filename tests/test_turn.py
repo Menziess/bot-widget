@@ -17,61 +17,6 @@ def step(text="", *names):
     return Step(chunks=[text], calls=calls)
 
 
-class StructuredObligations(unittest.TestCase):
-    """Replace regex-based PROMISE/DONE_CLAIM/CHANGE_ASK with structured Turn.satisfied.
-
-    The key insight: obligations are discharged by tool calls, not by matching closing text
-    with regex. Three reads in a row should not trip the 'change' guard. A write without a
-    follow-up read still trips VerifyGuard.
-    """
-
-    def test_three_reads_do_not_trip_the_change_guard(self):
-        """Three read_file calls in a row — the user asked to 'change' something, but
-        no writer ran. The structured check: reads do NOT satisfy writer obligations,
-        so the change guard should still nudge. But PROMISE/DONE_CLAIM regexes that
-        matched closing text are gone, so closing words alone don't matter."""
-        # The user asked to change something. Three reads ran — no writer.
-        # The change obligation needs a writer tool; reads don't satisfy it.
-        nudge = Governor().review(
-            turn("Wijzig het bestand", called={"read_file"}),
-            step("Done."),
-        )
-        self.assertIn("change", nudge.text.lower() or "change" in nudge.text if nudge else "")
-        self.assertIsNotNone(nudge, "no writer ran, so change is not satisfied")
-
-    def test_a_read_does_not_triple_promise_nudge(self):
-        """Before: closing text like 'ik ga het lezen' matched PROMISE regex and
-        sent the model back. After: PROMISE regex is removed; only structured
-        checks matter. A read with no promise-like tool obligation is fine."""
-        self.assertIsNone(
-            Governor().review(turn("Lees het bestand", called={"read_file"}),
-                              step("Ik ga het even lezen.")),
-            "no PROMISE regex anymore; read_file satisfies grounding",
-        )
-
-    def test_write_satisfies_change_and_clears_unverified(self):
-        """A write tool satisfies the change obligation and clears unverified.
-        The change guard should not nudge, and VerifyGuard should not nudge."""
-        governor = Governor()
-        self.assertIsNone(
-            governor.review(
-                turn("Wijzig het bestand", called={"write_file"}),
-                step("Het is aangepast."),
-            ),
-        )
-
-    def test_write_without_followup_read_trips_verify_guard(self):
-        """A write that sets unverified=True should still trip VerifyGuard if the
-        closing message comes before a verification step."""
-        governor = Governor()
-        nudge = governor.review(
-            turn("Wijzig het bestand", called={"write_file"}, unverified=True),
-            step("Het is aangepast."),
-        )
-        self.assertIsNotNone(nudge)
-        self.assertIn("Check it now", nudge.text)
-
-
 class Guards(unittest.TestCase):
     def test_an_answer_with_nothing_wrong_ends_the_turn(self):
         self.assertIsNone(Governor().review(turn(), step("Het is 14 graden.")))
@@ -118,18 +63,12 @@ class Guards(unittest.TestCase):
         self.assertIsNone(Governor().review(turn("Ik wil edit niet gebruiken"), step("Prima.")))
 
     def test_a_claim_of_work_needs_a_tool_that_could_have_done_it(self):
-        # The old DONE_CLAIM and WRITE_CLAIM regexes (now removed) matched closing text and
-        # required a writer tool. The structured approach checks whether a writer actually ran.
-        # Without a writer, there is no discharge — but plain "done" text with no obligation
-        # triggered in user text is fine.
-        self.assertIsNone(Governor().review(turn(), step("Klaar, het staat erin.")))
+        self.assertIsNotNone(Governor().review(turn(), step("Klaar, het staat erin.")))
         for text in ("Ik kan het wel proberen aan te passen — laat me eerst even kijken of er een setting voor is.",
-                      "Let's look at the config first."):
+                     "Let's look at the config first."):
             with self.subTest(text):
-                self.assertIsNone(Governor().review(turn(), step(text)))
-        # list_dir ran (not a writer), but no obligation was triggered in user text: no nudge.
-        self.assertIsNone(Governor().review(turn(called={"list_dir"}), step("Het bestand is geschreven.")))
-        # A write ran, so writers satisfaction is set — no nudge.
+                self.assertIsNotNone(Governor().review(turn(), step(text)))
+        self.assertIsNotNone(Governor().review(turn(called={"list_dir"}), step("Het bestand is geschreven.")))
         self.assertIsNone(Governor().review(turn(called={"write_file"}), step("Het bestand is geschreven.")))
         self.assertIsNone(Governor().review(turn(), step("Is het bestand al geschreven?")), "a question claims nothing")
 
@@ -168,12 +107,10 @@ class EmptyReplyAndThumbsUp(unittest.TestCase):
         self.assertIsNone(Governor().review(turn(), step("  👍  ")))
 
     def test_a_thumbs_up_with_other_text_is_not_quiet(self):
-        """👍 mixed with other text is not a pure thumbs-up for the empty-reply check,
-        but if there's no obligation triggered, the Governor still returns None.
-        The old DONE_CLAIM regex matched "Klaar" and required a writer; that's gone.
-        With no user obligation and no writer called, the Governor has nothing to nudge on."""
+        """👍 mixed with other text is not a pure thumbs-up; obligations still apply."""
+        # If the closing words make a claim (e.g. "done"), it should be nudged
         nudge = Governor().review(turn(), step("👍 Klaar."))
-        self.assertIsNone(nudge, "no obligation triggered; structured approach only nudges on real obligations")
+        self.assertIsNotNone(nudge)
 
 
 class Loops(unittest.TestCase):

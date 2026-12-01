@@ -43,7 +43,7 @@ from harness.agent import context
 from harness.agent.models import ModelError
 from harness.agent.store import SessionStore, agent_dir
 from harness.agent.tools import TOOL_OUTPUT, Tool, ToolError, Tools
-from harness.agent.turn import CHANGERS, WRITERS, Governor, LoopDetector, Step, Turn, call_key
+from harness.agent.turn import CHANGERS, Governor, LoopDetector, Step, Turn, call_key
 from harness.agent.workspace import (
     _diff_text,
     _real_path,
@@ -523,10 +523,6 @@ class LeanAgent:
                     messages.append({"role": "tool", "tool_call_id": call["id"],
                                      "content": TOOL_OUTPUT + "\n" + result})
                 turn.tool_failed = bool(results) and all(str(result).startswith("The tool failed") for result in results)
-                # Structured obligation satisfaction: writer tools discharge the "change" obligation.
-                # This replaces the old PROMISE/DONE_CLAIM/CHANGE_ASK regex scanning of closing text.
-                if step.tool_names & WRITERS:
-                    turn.satisfied.add("writers")
                 if step.tool_names & CHANGERS:
                     turn.unverified = True
                 elif step.tool_names:
