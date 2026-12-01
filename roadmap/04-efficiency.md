@@ -388,3 +388,4 @@ Loop log (one line per cycle):
 - 2026-11-30 20:06 Tools.hide per turn (efficiency): dropped; cause: suite or ruff not green after the run: tests: Ran 1616 tests in 137.698s FAILED (failures=1, skipped=2) | ruff: All checks passed! [5bab14b]
 - 2026-11-30 20:58 Tools.hide per turn (efficiency): dropped; cause: suite or ruff not green after the run: tests: Ran 1616 tests in 136.386s FAILED (failures=1, skipped=2) | ruff: All checks passed! [71991d5]
 - 2026-12-01 01:48 LoopDetector: same command repeated failures + search-step budget (feature): dropped; cause: suite or ruff not green after the run: tests: Ran 1615 tests in 153.173s FAILED (failures=1, skipped=2) | ruff: All checks passed! [73519b8]
+- 2026-12-01 08:31 Tail-anchored reminders instead of prefix edits (efficiency): dropped; cause: suite or ruff not green after the run: tests: Ran 1613 tests in 149.738s FAILED (failures=1, skipped=2) | ruff: All checks passed! [b6d99c5]
