@@ -361,30 +361,6 @@ class LeanAgent:
                  writes=True),
         ]
 
-    def _tool_search(self) -> Tool:
-        """A tool the bot calls to find tools by name or description.
-
-        Returns a list of matching tools; the next request will carry the full
-        definitions of the matches so the bot can call them.
-        """
-        def tool_search(arguments: dict) -> str:
-            query = str(arguments.get("query") or "")
-            matches = self.tools.search_catalog(query)
-            if not matches:
-                return "No tools match that query."
-            lines = [f"- {m['name']}: {m['description']}" for m in matches]
-            self.tools.inject(query, n=3)
-            return "Matching tools:\n" + "\n".join(lines)
-
-        return Tool("tool_search",
-                    "Search the available tools by name or description. Call it when you "
-                    "need a tool but are not sure what it is called, or when the user "
-                    "mentions a capability without naming the tool. Returns matching "
-                    "tool names and descriptions; the full definitions are injected for "
-                    "the next request so you can call them.",
-                    {"type": "object", "properties": {"query": {"type": "string"}}, "required": ["query"]},
-                    tool_search)
-
     async def cancel(self, session_id: str, **kwargs) -> None:
         """Stop the turn now. A cancel with no turn running is dropped: it used to arrive before the
         turn it was meant for, and cancel that one.
@@ -444,7 +420,6 @@ class LeanAgent:
         self.tools.add(self._pin(store))
         for t in (*self._memory_tools(), *self._self_tools()):
             self.tools.add(t)
-        self.tools.add(self._tool_search())
         skill_on = bool(store.get("skill"))
         self.tools.hide([pattern for pattern in store.get("skill_deny").split(",") if pattern])
         self._skill_ended = ""
