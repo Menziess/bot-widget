@@ -7,6 +7,7 @@ answer text of a tool is data: the agent wraps it before it enters the prompt, s
 
 import fnmatch
 import os
+import re
 import shutil
 import time
 from contextlib import AsyncExitStack
@@ -264,6 +265,45 @@ def builtins() -> list[Tool]:
              {"type": "object", "properties": {"title": {"type": "string"}}},
              lambda arguments: browser_read(str(arguments.get("title") or ""))),
     ]
+
+
+# H8 item 11: tool groups for turn_needed(). Each group maps to patterns that tools.hide()
+# accepts (fnmatch). The patterns match tool names.
+_READ_ONLY = frozenset({"read_file", "list_dir"})
+_READ_WITH_QUERY = frozenset({"vault_list", "accessibility", "browser_tabs", "browser_read"})
+_CODING = frozenset({"write_file", "edit", "delete_file", "shell"})
+_BROWSER = frozenset({"browser_tabs", "browser_read"})
+_COMPUTER = frozenset({"computer_click", "computer_scroll", "computer_type", "computer_key", "computer_drag", "computer_window"})
+_SYSTEM = _READ_ONLY  # always needed for file reads
+
+# Globs that tools.hide() accepts: match tool names to hide per turn.
+_CODING_GLOBS = ["write_file", "edit", "delete_file", "shell"]
+_BROWSER_GLOBS = ["browser_*"]
+_COMPUTER_GLOBS = ["computer_*"]
+
+
+def turn_needed(user_text: str) -> list[str]:
+    """Return tool name patterns to hide for a read-only, non-coding turn.
+
+    When the user text is a pure read request (no coding keywords), hide write tools,
+    browser tools and computer-control tools. When the text mentions coding, keep them.
+    An empty pattern list shows every tool.
+    """
+    hide: list[str] = []
+    lower = user_text.lower()
+    # Is this a turn that does not need coding tools?
+    coding_keywords = ("schrijf|maak|wijzig|verwijder|create|write|delete|change|edit|build|install|"
+                       "package|setup|deploy|run|install|npm|pip|uv|make|cmake|compile")
+    if not re.search(coding_keywords, lower):
+        hide.extend(_CODING_GLOBS)
+    # Is this a turn that does not need browser tools?
+    browser_keywords = ("browser|tab|chrome|website|url|web|page|link|site|browseren|blad|linkje|website")
+    if not re.search(browser_keywords, lower):
+        hide.extend(_BROWSER_GLOBS)
+    # Is this a turn that does not need computer control?
+    if not re.search(r"\b(click|type|scroll|key|drag|window|screen|cursor|display|pictogram|screenshot)\b", lower):
+        hide.extend(_COMPUTER_GLOBS)
+    return hide
 
 
 class Tools:

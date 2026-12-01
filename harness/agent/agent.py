@@ -42,7 +42,7 @@ from harness import RESUME_PROMPT, approvals
 from harness.agent import context
 from harness.agent.models import ModelError
 from harness.agent.store import SessionStore, agent_dir
-from harness.agent.tools import TOOL_OUTPUT, Tool, ToolError, Tools
+from harness.agent.tools import TOOL_OUTPUT, Tool, ToolError, Tools, turn_needed
 from harness.agent.turn import CHANGERS, Governor, LoopDetector, Step, Turn, call_key
 from harness.agent.workspace import (
     _diff_text,
@@ -410,7 +410,7 @@ class LeanAgent:
                 self._turns.discard(session_id)
                 self._cancelled.discard(session_id)
 
-    async def _offer_tools(self, session_id: str, store: SessionStore) -> bool:
+    async def _offer_tools(self, session_id: str, store: SessionStore, user_text: str = "") -> bool:
         """The tools this turn may use. True when a skill runs: it also gets the ways to end itself."""
         self._tool_session = session_id
         self._aio = asyncio.get_running_loop()
@@ -422,6 +422,8 @@ class LeanAgent:
             self.tools.add(t)
         skill_on = bool(store.get("skill"))
         self.tools.hide([pattern for pattern in store.get("skill_deny").split(",") if pattern])
+        # H8 item 11: hide tools the current turn cannot need.
+        self.tools.hide(self.tools.hidden | set(turn_needed(user_text)))
         self._skill_ended = ""
         for name, what in SKILL_ENDINGS.items():
             if skill_on:
@@ -431,7 +433,7 @@ class LeanAgent:
         return skill_on
 
     async def _answer(self, session_id: str, store: SessionStore) -> PromptResponse:
-        skill_on = await self._offer_tools(session_id, store)
+        skill_on = await self._offer_tools(session_id, store, user_text=next((m["text"] for m in reversed(store.messages()) if m["role"] == "user"), ""))
         offered = {name for name in self.tools.tools if self.tools.find(name) is not None}
         turn = Turn(user_text=next((m["text"] for m in reversed(store.messages()) if m["role"] == "user"), ""),
                     offered=offered, skill_on=skill_on)
