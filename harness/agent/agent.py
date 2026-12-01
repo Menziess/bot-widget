@@ -292,19 +292,28 @@ class LeanAgent:
     async def ext_method(self, method: str, params: dict) -> dict:
         """What the widget may ask of this agent: the output of a tool that only reads. The agent already holds the
         connections those tools use (Chrome asks the user to Allow for every new one), so the widget asks it
-        instead of opening its own."""
-        if method != "tool":
-            return {"error": f"unknown question {method}"}
-        tool = self.tools.find(str(params.get("name") or ""))
-        if tool is None or tool.writes:
-            return {"error": "that tool is not one to ask for"}
-        try:
-            result = tool.run(params.get("arguments") or {})
-            if inspect.isawaitable(result):
-                result = await result
-        except ToolError as error:
-            return {"error": str(error)}
-        return {"text": str(result)}
+        instead of opening its own.
+
+        `tool_schema(name)` returns the full schema for a tool, so deferred tools can be looked up on demand.
+        """
+        if method == "tool":
+            tool = self.tools.find(str(params.get("name") or ""))
+            if tool is None or tool.writes:
+                return {"error": "that tool is not one to ask for"}
+            try:
+                result = tool.run(params.get("arguments") or {})
+                if inspect.isawaitable(result):
+                    result = await result
+            except ToolError as error:
+                return {"error": str(error)}
+            return {"text": str(result)}
+        if method == "tool_schema":
+            name = str(params.get("name") or "")
+            tool = self.tools.tools.get(name)
+            if tool is None:
+                return {"error": f"no tool called {name}"}
+            return tool.spec(full=True)
+        return {"error": f"unknown question {method}"}
 
     async def _widget(self, method: str, **params) -> str:
         if self.conn is None:

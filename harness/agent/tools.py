@@ -23,18 +23,34 @@ class Tool:
     """One callable the model can ask for, in the shape Chat Completions expects.
 
     run takes the arguments dictionary as the model sent it, and may be sync or async.
+
+    `deferred` marks a tool whose full schema is not sent in specs() — only name
+    and description go out.  The model fetches the full schema through the
+    `tool_schema` ext_method when it needs to call it.
     """
 
-    def __init__(self, name: str, description: str, parameters: dict, run, writes: bool = False):
+    def __init__(self, name: str, description: str, parameters: dict, run, writes: bool = False,
+                 deferred: bool = False):
         self.name = name
         self.description = description
         self.parameters = parameters
         self.run = run
         self.writes = writes
+        self.deferred = deferred
 
-    def spec(self) -> dict:
-        return {"type": "function", "function": {"name": self.name, "description": self.description,
-                                                 "parameters": self.parameters}}
+    def spec(self, full: bool | None = None) -> dict:
+        """Return the tool spec.
+
+        *full* controls whether parameters are included.  When *full* is
+        ``None`` (the default), deferred tools omit parameters while
+        ordinary tools include them.
+        """
+        if full is None:
+            full = not self.deferred
+        if full:
+            return {"type": "function", "function": {"name": self.name, "description": self.description,
+                                                      "parameters": self.parameters}}
+        return {"type": "function", "function": {"name": self.name, "description": self.description}}
 
 
 def _path(raw) -> str:
@@ -352,7 +368,21 @@ class Tools:
         return None if name in self.hidden else self.tools.get(name)
 
     def specs(self) -> list[dict]:
-        return [tool.spec() for tool in self.tools.values() if tool.name not in self.hidden]
+        """Return tool specs for the model request.
+
+        Non-deferred tools get their full spec.  Deferred tools get only
+        name and description (no parameters) so the request carries fewer
+        tokens.
+        """
+        result = []
+        for tool in self.tools.values():
+            if tool.name in self.hidden:
+                continue
+            if tool.deferred:
+                result.append(tool.spec(full=False))
+            else:
+                result.append(tool.spec(full=True))
+        return result
 
     def hide(self, patterns: list[str]) -> None:
         """Hide the tools that match these names or globs; an empty list shows everything again."""
