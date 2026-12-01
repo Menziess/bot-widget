@@ -7,6 +7,8 @@ B  tool_read            – scripted tool call reads a file containing a known t
 C  topic_switch_recall  – two user facts in one store, then ask for one back.
 D  compact_without_summary – long thread without a summary: the unique fact is in context.
 E  compact_with_summary  – same seed but a summary preserves the unique fact.
+F  deferred_tools_no_parameters – deferred tools in specs() have no parameters.
+G  deferred_tool_schema_lookup  – tool_schema ext_method returns full schema for a tool.
 
 Run
 ---
@@ -31,7 +33,7 @@ import time
 from harness.agent.agent import LeanAgent
 from harness.agent.context import build, estimate
 from harness.agent.store import SessionStore
-from harness.agent.tools import Tools
+from harness.agent.tools import Tool, Tools
 
 # ── Scripted model ─────────────────────────────────────────────────────
 
@@ -292,6 +294,43 @@ def task_compact_with_summary():
         shutil.rmtree(folder, True)
 
 
+# ── H9: deferred tool tasks ────────────────────────────────────────────
+
+def task_deferred_tools_no_parameters():
+    """F: deferred tools appear in specs() without parameters."""
+    tools = Tools()
+    tools.tools["deferred_test"] = Tool(
+        "deferred_test", "A deferred tool",
+        {"type": "object", "properties": {"x": {"type": "integer"}}, "required": ["x"]},
+        lambda a: "", deferred=True)
+    specs = tools.specs()
+    defer_spec = next((s for s in specs if s["function"]["name"] == "deferred_test"), None)
+    ok = defer_spec is not None and "parameters" not in defer_spec["function"]
+    return {"ok": ok, "answer": "", "path_steps": 0,
+            "reason": "" if ok else "deferred tool carried parameters in specs"}
+
+
+async def task_deferred_tool_schema_lookup():
+    """G: tool_schema ext_method returns the full schema for a known tool."""
+    folder = tempfile.mkdtemp()
+    try:
+        model = ScriptModel([
+            [("text", "The schema is available via tool_schema."),
+             ("usage", {"prompt_tokens": 15, "completion_tokens": 6,
+                        "prompt_tokens_details": {"cached_tokens": 3}})]
+        ])
+        agent = LeanAgent("Bench", model, folder=folder, tools=Tools("", workspace=folder))
+        await agent.new_session(".")
+
+        result = await agent.ext_method("tool_schema", {"name": "read_file"})
+        ok = "function" in result and result["function"]["name"] == "read_file" \
+            and "parameters" in result["function"]
+        return {"ok": ok, "answer": "", "path_steps": 0,
+                "reason": "" if ok else "tool_schema did not return full schema for read_file"}
+    finally:
+        shutil.rmtree(folder, True)
+
+
 # ── Summary computation ────────────────────────────────────────────────
 
 def _median(values):
@@ -328,6 +367,8 @@ TASKS = [
     ("topic_switch_recall", task_topic_switch_recall, True),
     ("compact_without_summary", task_compact_without_summary, False),
     ("compact_with_summary", task_compact_with_summary, False),
+    ("deferred_tools_no_parameters", task_deferred_tools_no_parameters, False),
+    ("deferred_tool_schema_lookup", task_deferred_tool_schema_lookup, True),
 ]
 
 
