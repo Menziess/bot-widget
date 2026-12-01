@@ -51,6 +51,32 @@ class Defaults(unittest.TestCase):
                 model.ready(timeout=2.0)
                 self.assertEqual(model.context_size, size)
 
+    def test_cache_reuse_passes_cache_flag_to_requests(self):
+        """When cache_reuse > 0, the request body carries cache: true, so llama.cpp can reuse KV cache chunks."""
+        from harness.agent.models import ChatCompletions
+        server = FakeModel(context_size=131072)
+        self.addCleanup(server.close)
+        model = ChatCompletions(server.base_url, "fake-model", cache_reuse=256)
+        model.ready(timeout=2.0)
+        # Fire a request through the adapter and inspect what the fake server recorded
+        # stream() is a generator — consume it so the HTTP request actually goes through
+        for _ in model.stream([{"role": "user", "content": "hello"}]):
+            pass
+        self.assertEqual(server.requests[-1].get("cache"), True,
+                         "cache_reuse > 0 adds cache: true to the request body")
+
+    def test_no_cache_flag_when_cache_reuse_is_zero(self):
+        """When cache_reuse is 0 (default), no cache field is sent — llama.cpp falls back to normal."""
+        from harness.agent.models import ChatCompletions
+        server = FakeModel(context_size=131072)
+        self.addCleanup(server.close)
+        model = ChatCompletions(server.base_url, "fake-model")
+        model.ready(timeout=2.0)
+        for _ in model.stream([{"role": "user", "content": "hello"}]):
+            pass
+        self.assertNotIn("cache", server.requests[-1],
+                         "cache_reuse=0 (default) must not add a cache field")
+
     def test_props_sends_the_bearer_key(self):
         from harness.agent.models import ChatCompletions
         server = FakeModel(context_size=131072)
@@ -146,6 +172,16 @@ class Defaults(unittest.TestCase):
         model = from_environment({})
         self.assertEqual(model.base_url, "http://127.0.0.1:8081/v1")
         self.assertEqual(model.model, "local")
+
+    def test_from_environment_reads_cache_reuse_env_var(self):
+        from harness.agent.models import from_environment
+        model = from_environment({"HARNESS_MODEL_CACHE_REUSE": "256"})
+        self.assertEqual(model.cache_reuse, 256)
+
+    def test_from_environment_defaults_cache_reuse_to_zero(self):
+        from harness.agent.models import from_environment
+        model = from_environment({})
+        self.assertEqual(model.cache_reuse, 0)
 
 
 class Store(unittest.TestCase):
