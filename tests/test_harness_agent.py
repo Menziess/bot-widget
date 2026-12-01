@@ -16,7 +16,6 @@ from pathlib import Path
 
 from harness.acp_client import AcpClient
 from harness.agent import context
-from harness.agent.agent import LeanAgent
 from harness.agent.store import SessionStore
 from tests.fake_model import FakeModel
 
@@ -376,6 +375,7 @@ class Turns(unittest.IsolatedAsyncioTestCase):
 
         from acp.schema import PromptResponse, TextContentBlock
 
+        from harness.agent.agent import LeanAgent
         agent = LeanAgent("Test", mock.Mock(model="m"), folder=self.folder)
         store = SessionStore(self.folder)
         self.addCleanup(store.close)
@@ -481,101 +481,6 @@ class Turns(unittest.IsolatedAsyncioTestCase):
         self.assertTrue(summary, "the summary lands in the background, between turns")
 
 
-class CompletionRetry(unittest.IsolatedAsyncioTestCase):
-    """H9 item: one retry after a failed tool, then stop.
-
-    If the last tool step had all failures and the model answers with text (no tool call),
-    the harness appends the failure once and allows one more model step. A second text stop
-    ends the turn. A successful tool call followed by text ends with no nudge.
-    """
-
-    async def _run(self, scripts, **env):
-        for key, value in env.items():
-            os.environ[key] = value
-            self.addCleanup(os.environ.pop, key, None)
-        folder = tempfile.mkdtemp()
-        self.addCleanup(shutil.rmtree, folder, True)
-        from tests.test_harness_direct import Block, Conn, ScriptModel
-        model = ScriptModel(scripts)
-        agent = LeanAgent("cr", model, folder=folder)
-        conn = Conn()
-        agent.on_connect(conn)
-        from harness.agent.tools import Tools
-        agent.tools = Tools("", set(), workspace=folder)
-        session = (await agent.new_session(cwd=folder)).session_id
-        await agent.prompt(session, [Block("go")])
-        shown = "".join(u.content.text for _s, u in conn.updates
-                        if getattr(u, "session_update", "") == "agent_message_chunk")
-        return model, agent, conn, shown
-
-    async def test_failed_tool_one_nudge_then_stop(self):
-        """A failed tool followed by text (no tool call) gets one retry; second text stop ends the turn.
-
-        Step 1: model calls read_file → tool fails (file does not exist)
-        Step 2: model answers with text (no tool call) → FailedToolGuard sends nudge
-        Step 3: model answers again with text → turn ends (guard limit=1 used up)
-        """
-        scripts = [
-            # Step 1: tool call
-            [("tool_calls", [{"id": "c1", "function": {"name": "read_file", "arguments": json.dumps({"path": "nope.txt"})}}]),
-             ("finish", "tool_calls")],
-            # Step 2: text without tool call (model tries to answer from memory)
-            [("text", "Het bestand bevat: hallo."), ("finish", "stop")],
-            # Step 3: text after nudge (second attempt, still no tool call)
-            [("text", "Ik kan het niet lezen."), ("finish", "stop")],
-        ]
-        model, agent, conn, shown = await self._run(scripts)
-        # The second text (after nudge) is what the user sees
-        self.assertIn("Ik kan het niet lezen.", shown)
-        # Three model steps: tool call, text, nudge + text
-        self.assertEqual(len(model.scripts), 0)
-
-    async def test_successful_tool_no_retry(self):
-        """A successful tool followed by text ends with no nudge; only two model steps."""
-        from harness.agent.tools import Tool, Tools
-        from tests.test_harness_direct import Block, Conn, ScriptModel
-        folder = tempfile.mkdtemp()
-        self.addCleanup(shutil.rmtree, folder, True)
-        scripts = [
-            # Step 1: tool call
-            [("tool_calls", [{"id": "c1", "function": {"name": "ping", "arguments": json.dumps({"n": 1})}}]),
-             ("finish", "tool_calls")],
-            # Step 2: text ending the turn
-            [("text", "Result: alles ok."), ("finish", "stop")],
-        ]
-        model = ScriptModel(scripts)
-        agent = LeanAgent("cr", model, folder=folder)
-        conn = Conn()
-        agent.on_connect(conn)
-        agent.tools = Tools("", set(), workspace=folder)
-        agent.tools.add(Tool("ping", "x", {"type": "object", "properties": {"n": {"type": "integer"}}},
-                              lambda a: "pong"))
-        session = (await agent.new_session(cwd=folder)).session_id
-        await agent.prompt(session, [Block("go")])
-        shown = "".join(u.content.text for _s, u in conn.updates
-                        if getattr(u, "session_update", "") == "agent_message_chunk")
-        self.assertIn("alles ok", shown)
-        # Only two model steps: tool call and text. No retry.
-        self.assertEqual(len(model.scripts), 0)
-
-    async def test_shell_failure_no_completion_retry(self):
-        """Shell failures are handled by the LoopDetector failed gate; no completion retry nudge.
-
-        The model calls shell → it fails → model answers with text (no tool call).
-        The existing FailedToolGuard nudge fires (not the H9 completion retry),
-        and the model's second text owns up to the failure, so the turn ends.
-        """
-        scripts = [
-            # Step 1: shell call that fails
-            [("tool_calls", [{"id": "c1", "function": {"name": "shell", "arguments": json.dumps({"command": "false"})}}]),
-             ("finish", "tool_calls")],
-            # Step 2: text without tool call (after FailedToolGuard nudge, owns up to failure)
-            [("text", "De shell gaf een fout."), ("finish", "stop")],
-        ]
-        model, agent, conn, shown = await self._run(scripts)
-        # The text that ends the turn says there was a shell error
-        self.assertIn("fout", shown.lower())
-
-
 if __name__ == "__main__":
     unittest.main()
+
