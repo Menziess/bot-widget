@@ -6,6 +6,7 @@ window the model reports.  Unknown window falls back to today's numbers.
 Tests are written first: they fail against the current code, pass after the change.
 """
 
+import json
 import os
 import shutil
 import sys
@@ -202,6 +203,84 @@ class TestModuleConstants(unittest.TestCase):
 
     def test_stub_unchanged(self):
         self.assertEqual(RESULT_STUB, 160)
+
+
+# ── Test: deferred tool loading (H8 item: tool search) ────────────────────
+
+class TestDeferredTools(unittest.TestCase):
+    """H8: tools return stub specs from specs(), and search_tools returns full schemas."""
+
+    def test_specs_returns_stubs(self):
+        """Tools.specs() returns a short stub for each tool, not the full definition."""
+        from harness.agent.tools import Tools, builtins
+
+        tools = Tools()
+        stubs = tools.specs()
+        names_in_stubs = {s["function"]["name"] for s in stubs}
+        # All builtins should appear in stubs
+        builtin_names = {t.name for t in builtins()}
+        self.assertTrue(builtin_names.issubset(names_in_stubs),
+                        f"missing from stubs: {builtin_names - names_in_stubs}")
+        # Each stub must be short (no full parameter descriptions)
+        for stub in stubs:
+            props = stub["function"].get("properties", {})
+            if props:
+                self.assertLessEqual(
+                    len(props),
+                    2,
+                    f"tool {stub['function']['name']} has too many properties in its stub",
+                )
+
+    def test_search_tools_returns_full_schemas(self):
+        """search_tools returns full schemas for the requested tool names."""
+        from harness.agent.tools import Tools
+
+        tools = Tools()
+        # Add the search_tools tool the way agent.py does
+        from harness.agent.agent import LeanAgent
+        search_tool = LeanAgent._search_tool(tools)
+        tools.add(search_tool)
+
+        result = search_tool.run({"tools": ["read_file"]})
+        result_obj = json.loads(result)
+        self.assertIn("read_file", result_obj)
+        schema = result_obj["read_file"]
+        self.assertIn("function", schema)
+        self.assertIn("name", schema["function"])
+        self.assertEqual(schema["function"]["name"], "read_file")
+        self.assertIn("parameters", schema["function"])
+
+    def test_search_tools_missing_returns_error(self):
+        """search_tools for a tool not in the registry returns an empty result (no key for missing tools)."""
+        from harness.agent.agent import LeanAgent
+        from harness.agent.tools import Tools
+
+        tools = Tools()
+        search_tool = LeanAgent._search_tool(tools)
+        tools.add(search_tool)
+
+        result = search_tool.run({"tools": ["nonexistent_tool"]})
+        result_obj = json.loads(result)
+        # Missing tools simply don't appear in the result dict
+        self.assertNotIn("nonexistent_tool", result_obj)
+
+    def test_stub_does_not_contain_full_descriptions(self):
+        """A stub spec is short: no long parameter objects, just name and short description."""
+        from harness.agent.tools import Tools, builtins
+
+        tools = Tools()
+        stubs = tools.specs()
+        stub_map = {s["function"]["name"]: s for s in stubs}
+        full_specs = {t.name: t.spec() for t in builtins()}
+
+        for name, stub in stub_map.items():
+            if name in full_specs:
+                full = full_specs[name]
+                stub_desc = stub["function"].get("description", "")
+                full_desc = full["function"].get("description", "")
+                # Stubs should not carry the full description verbatim
+                self.assertNotEqual(stub_desc, full_desc,
+                                    f"tool {name} stub is identical to the full spec")
 
 
 if __name__ == "__main__":
