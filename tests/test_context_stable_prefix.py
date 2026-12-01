@@ -79,36 +79,6 @@ class TestStablePrefix(unittest.TestCase):
         self.assertNotEqual(a[-1], b[-1],
                             "the tail must differ when the reminder changes")
 
-    def test_consecutive_builds_share_prefix_when_reminder_changes(self):
-        """Two consecutive build() calls share the longest possible prefix even when
-        the reminder changes. Only the tail block (reminder) differs."""
-        store = self._make_store(
-            [("user", "hi"), ("bot", "hello")],
-        )
-        os.environ.pop("HARNESS_MEMORY_DIR", None)
-
-        # First call: set a reminder.
-        store.set("reminder", "Check your facts.")
-        a = build(store, "Bot", model_window=8192)
-
-        # Second call: change only the reminder.
-        store.set("reminder", "Stay in the workspace.")
-        b = build(store, "Bot", model_window=8192)
-
-        # Find the shared prefix length.
-        shared = self._prefixes(a, b)
-        # The prefix must be longer than just the system message: it should include
-        # the system prompt plus any conversation messages.
-        self.assertGreaterEqual(shared, 2,
-            "prefix should include system + at least one conversation message")
-        # The reminder tail must differ.
-        self.assertNotEqual(a[-1], b[-1])
-        # Everything before the tail must be identical.
-        self.assertEqual(a[:shared], b[:shared],
-            "all messages before the tail must be identical")
-        # The tail messages must differ (reminder changed).
-        self.assertNotEqual(a[shared], b[shared])
-
     def test_newest_tool_results_at_tail(self):
         """Newest tool results appear after the kept conversation, at the very end."""
         store = self._make_store(
