@@ -402,3 +402,4 @@ Loop log (one line per cycle):
 - 2026-12-01 14:49 Extract `_extract_user_lines` / `_extract_bot_lines` into tests (refactor): dropped; cause: suite or ruff not green after the run: tests: Ran 1661 tests in 140.579s FAILED (failures=1, skipped=2) | ruff: All checks passed! [03cc346]
 - 2026-12-01 15:17 Deferred tool schema loading (feature): dropped; cause: suite or ruff not green after the run: tests: Ran 1623 tests in 141.061s FAILED (failures=3, skipped=2) | ruff: All checks passed! [4881056]
 - 2026-12-01 15:44 Deferred tool schema loading (feature): dropped; cause: suite or ruff not green after the run: tests: Ran 1626 tests in 141.270s FAILED (failures=1, skipped=2) | ruff: All checks passed! [07023a7]
+- 2026-12-01 16:14 Deferred tool schema loading (feature): dropped; cause: suite or ruff not green after the run: tests: Ran 1626 tests in 141.612s FAILED (failures=1, skipped=2) | ruff: All checks passed! [4277304]
