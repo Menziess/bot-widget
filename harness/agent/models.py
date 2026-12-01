@@ -62,13 +62,11 @@ def http_error(error: urllib.error.HTTPError, key: str = "") -> ModelError:
 
 
 class ChatCompletions:
-    def __init__(self, base_url: str, model: str, api_key: str = "", timeout: float = 300,
-                 cache_reuse: int = 0):
+    def __init__(self, base_url: str, model: str, api_key: str = "", timeout: float = 300):
         self.base_url = base_url.rstrip("/")
         self.model = model
         self.api_key = api_key
         self.timeout = timeout
-        self.cache_reuse = cache_reuse  # llama.cpp --cache-reuse: reuse KV cache chunks for unchanged prefix tokens
         self.context_size = 0
         self.vision = None  # whether the model reads pictures, when the server says; None when it does not
         self.reported_model = ""
@@ -82,8 +80,6 @@ class ChatCompletions:
                 payload["tool_choice"] = {"type": "function", "function": {"name": tool}}
         if stream:
             payload["stream_options"] = {"include_usage": True}
-        if self.cache_reuse:
-            payload["cache"] = True
         body = json.dumps(payload).encode()
         return urllib.request.Request(f"{self.base_url}/chat/completions", data=body,
                                       headers=self._headers({"Content-Type": "application/json"}))
@@ -415,5 +411,4 @@ def from_environment(env=None):
     # answers there, instead of a turn that hangs.
     base = env.get("HARNESS_MODEL_BASE_URL") or "http://127.0.0.1:8081/v1"
     return ChatCompletions(base, env.get("HARNESS_MODEL") or "local",
-                           env.get("HARNESS_MODEL_API_KEY") or "",
-                           cache_reuse=int(env.get("HARNESS_MODEL_CACHE_REUSE") or 0))
+                           env.get("HARNESS_MODEL_API_KEY") or "")

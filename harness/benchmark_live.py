@@ -343,37 +343,6 @@ LIVE_TASKS = [
 ]
 
 
-async def _live_cache_reuse(model) -> dict:
-    """Run two consecutive turns on the same stable prefix. The second turn should hit the KV cache
-    when cache_reuse > 0 on the server, showing lower first_ms and fewer input tokens than turn one.
-    """
-    folder = tempfile.mkdtemp()
-    try:
-        agent = LeanAgent("Bench", model, folder=folder, tools=Tools("", workspace=folder))
-        session = (await agent.new_session(".")).session_id
-        # Turn 1: establish the prefix
-        answer1, steps1 = await _run_turn(agent, session,
-            "Reply with exactly the single word PONG and nothing else.")
-        usage1 = _usage_of(folder)
-        # Turn 2: same stable prefix, cache reuse should help
-        answer2, steps2 = await _run_turn(agent, session,
-            "Reply with exactly the single word PONG and nothing else.")
-        usage2 = _usage_of(folder)
-        ok = "PONG" in (answer2 or "").upper()
-        return {
-            **_metrics(folder, ok, answer2, steps2),
-            "cache_reuse": {
-                "turn1_first_ms": int(usage1.get("first_ms") or 0),
-                "turn1_input_tokens": int(usage1.get("input_tokens") or 0),
-                "turn2_first_ms": int(usage2.get("first_ms") or 0),
-                "turn2_input_tokens": int(usage2.get("input_tokens") or 0),
-            },
-            "reason": "" if ok else "expected the word PONG in the second turn",
-        }
-    finally:
-        _cleanup(folder, locals().get("agent"))
-
-
 async def run_all_live(model=None):
     """Run the ten H2 tasks against *model* (or the env-configured one)."""
     from harness.benchmark import _run_async_task, _summary
