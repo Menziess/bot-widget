@@ -1153,13 +1153,15 @@ class LeanAgent:
     @staticmethod
     def _note_tool(store: SessionStore, name: str, outcome: str, answer: str) -> str:
         """One short line per call in the session, so a restart still knows what a tool did — or that
-        the user said no. The complete answer is kept too; the model is shown the answer itself, or its
-        head and tail with the path of a file that holds the rest when it is large."""
+        the user said no. The full answer is no longer stored in the session; the spilled (head+tail)
+        version goes into the store as both shown and full, and the complete text lives only in the
+        spill file (readable via read_file when the path is set). Truncation at execution time keeps
+        the store small from the start."""
         from harness.agent.spill import spill
         shown, path = spill(answer, name) if isinstance(answer, str) else (answer, "")
         store.add("tool", f"{name}: {' '.join(outcome.split())[:200]}")
         if outcome == "ok" and isinstance(answer, str) and answer:
-            store.add_tool_result(name, shown, answer, path)
+            store.add_tool_result(name, shown, shown, path)
         return shown
 
     def _approve_texts(self, name: str, arguments: dict) -> list[str]:
