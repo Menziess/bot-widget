@@ -49,32 +49,6 @@ def _prune(folder: str) -> None:
         pass
 
 
-def dedup_results(results: list[dict]) -> list[dict]:
-    """Collapse repeated tool outputs.
-
-    When two results share the same ``full`` content hash, the older one
-    is replaced with a one-line reference so the model does not get
-    duplicate context.
-
-    ``results`` is the list from ``store.tool_results()`` (oldest first).
-    Returns a new list of dicts with the same shape.
-    """
-    seen: dict[str, tuple[int, str]] = {}  # hash -> (index, name)
-    out: list[dict] = []
-    for i, item in enumerate(results):
-        h = hashlib.sha256(item["full"].encode(errors="replace")).hexdigest()
-        if h in seen:
-            prev_idx, prev_name = seen[h]
-            shown = (
-                f"[{item['name']}] (same as turn {prev_idx}: {prev_name})"
-            )
-            out.append({**item, "shown": shown, "full": shown, "path": ""})
-        else:
-            seen[h] = (i, item["name"])
-            out.append({**item})
-    return out
-
-
 def spill(text: str, name: str = "tool") -> tuple[str, str]:
     """Return ``(shown, path)``. *shown* is *text* itself when it is small (path is ''), else the head,
     a note with the path and the tail. When the file cannot be written, the head and tail are still shown."""
