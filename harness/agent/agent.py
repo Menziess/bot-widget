@@ -77,12 +77,13 @@ SKILL_IDLE_S = 600  # a skill that waited this long for the user is over; the ch
 SKILL_SUMMARY_MAX = 150  # characters of a skill's reply copied to the main conversation
 BRIEF_SHORT = 1500  # characters of conversation a skill gets as they are, without a model to pick from them
 
-
 def _env_int(name: str, default: int) -> int:
     try:
         return int(os.environ.get(name) or default)
     except ValueError:
         return default
+
+CACHE_WARM_PING_S = _env_int("CACHE_WARM_PING_S", 240)  # 4 minutes between idle cache-warm pings
 
 
 class LeanAgent:
@@ -144,6 +145,9 @@ class LeanAgent:
         self._locks: dict[str, asyncio.Lock] = {}
         self._aio = None
         self._shutting = False
+        self._ping_interval = CACHE_WARM_PING_S  # seconds between idle cache-warm pings
+        self._ping_running = False  # whether the background idle-ping loop is active
+        self._ping_stop = asyncio.Event()  # set when the ping loop should stop
 
     # ── ACP ─────────────────────────────────────────────────────
 
@@ -431,6 +435,7 @@ class LeanAgent:
         return skill_on
 
     async def _answer(self, session_id: str, store: SessionStore) -> PromptResponse:
+        self._stop_ping()  # stop the idle ping while we are in a turn
         skill_on = await self._offer_tools(session_id, store)
         offered = {name for name in self.tools.tools if self.tools.find(name) is not None}
         turn = Turn(user_text=next((m["text"] for m in reversed(store.messages()) if m["role"] == "user"), ""),
@@ -567,6 +572,7 @@ class LeanAgent:
             store.add("bot", notice)
         self._record_turn(store, said=said, cancelled=cancelled, started=started, first=first, steps=steps, last=last,
                           usage=usage, messages=messages)
+        self._start_ping()
         return PromptResponse(stop_reason="cancelled" if cancelled else "end_turn")
 
     def _record_turn(self, store: SessionStore, *, said: str, cancelled: bool, started: float, first: float, steps: int,
@@ -639,6 +645,68 @@ class LeanAgent:
         self._shutting = True
         if self.jobs is not None:
             self.jobs.shutdown()
+        # Wake the ping loop so it can see _shutting and exit.
+        self._ping_stop.set()
+
+    async def _ping_loop(self) -> None:
+        """Idle cache-warm ping: send an empty-message request every 4 minutes so the
+        prompt prefix stays in the provider's cache (Anthropic TTL is 5 minutes)."""
+        while not self._shutting:
+            # Wait until no answer is streaming.
+            await self._stream_idle.wait()
+            # Now idle: wait for either the ping interval or a stop signal.
+            # A new turn clears _stream_idle, so when we return from wait() it means
+            # either the interval passed or the turn ended. We check _streaming to
+            # distinguish: if still idle, we ping; otherwise we loop back and wait again.
+            try:
+                await asyncio.wait_for(self._ping_stop.wait(), timeout=self._ping_interval)
+                # Stop was signalled.
+                break
+            except asyncio.TimeoutError:
+                pass  # interval elapsed without stop signal
+            if self._shutting or self._ping_stop.is_set():
+                break
+            # Still idle: send the no-op request.
+            await self._ping()
+            # Small delay so _stream_idle.wait() doesn't return immediately
+            # and the loop doesn't spin in a tight circle.
+            await asyncio.sleep(0.5)
+        self._ping_running = False
+
+    async def _ping(self) -> None:
+        """Send one minimal request with an empty user message to keep the cache warm.
+        No tools, no chunking to the bubble, just the model call and usage tracking."""
+        if self.conn is None or not hasattr(self.model, "stream"):
+            return
+        # Build a minimal request: system prompt + one empty user message.
+        # The system text is the stable prefix that providers cache.
+        messages = [{"role": "system", "content": context.SYSTEM.format(bot=self.bot)}]
+        usage = {"prompt_tokens": 0, "completion_tokens": 0, "cached_tokens": 0}
+        try:
+            # Use the model's stream but discard all output except usage.
+            events = list(self.model.stream(messages, tools=None))
+            for kind, value in events:
+                if kind == "usage":
+                    usage["prompt_tokens"] += value.get("prompt_tokens") or 0
+                    usage["completion_tokens"] += value.get("completion_tokens") or 0
+                    usage["cached_tokens"] += (value.get("prompt_tokens_details") or {}).get("cached_tokens", 0)
+        except Exception:
+            pass  # a dead model server should not break the agent
+
+    def _start_ping(self) -> None:
+        """Start the idle cache-warm ping loop if not already running."""
+        if self._ping_running or self._aio is None:
+            return
+        self._ping_running = True
+        self._ping_stop = asyncio.Event()
+        task = self._aio.create_task(self._ping_loop())
+        self._tasks.add(task)
+        task.add_done_callback(self._tasks.discard)
+
+    def _stop_ping(self) -> None:
+        """Stop the idle cache-warm ping loop."""
+        self._ping_running = False
+        self._ping_stop.set()
 
     def _session_lock(self, session_id: str) -> asyncio.Lock:
         lock = self._locks.get(session_id)

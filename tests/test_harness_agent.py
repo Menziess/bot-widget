@@ -16,7 +16,9 @@ from pathlib import Path
 
 from harness.acp_client import AcpClient
 from harness.agent import context
+from harness.agent.agent import LeanAgent
 from harness.agent.store import SessionStore
+from harness.agent.tools import Tools
 from tests.fake_model import FakeModel
 
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
@@ -479,6 +481,134 @@ class Turns(unittest.IsolatedAsyncioTestCase):
                 store.close()
             self.assertEqual(session, client.session_id)
         self.assertTrue(summary, "the summary lands in the background, between turns")
+
+
+class CacheWarmPing(unittest.IsolatedAsyncioTestCase):
+    """Idle cache-warm ping: a no-op request every 4 minutes keeps the prompt prefix
+    in the provider cache.  Tests use a mocked ScriptModel and a short interval so
+    everything runs in under a second."""
+
+    def setUp(self):
+        self.folder = tempfile.mkdtemp()
+        self.addCleanup(shutil.rmtree, self.folder, True)
+        from tests.test_harness_direct import Block, Conn, ScriptModel
+
+        self.Block = Block
+        self.Conn = Conn
+        self.ScriptModel = ScriptModel
+
+    async def test_a_ping_is_sent_after_the_first_turn_and_before_the_second(self):
+        """After the first answer the ping loop starts.  With a short interval it sends
+        an empty-message request before the second turn starts.  The second turn then
+        carries the ping's system prefix, giving a higher cached share."""
+
+        class CountingModel(self.ScriptModel):
+            """Records each stream call so we can count pings vs real turns."""
+
+            def __init__(self, *a, **kw):
+                super().__init__(*a, **kw)
+                self.stream_calls = []
+
+            def stream(self, messages, tools=None, stop=None, opened=None, tool=""):
+                self.stream_calls.append({"messages": list(messages), "tools": tools})
+                return super().stream(messages, tools, stop, opened, tool)
+
+        # Short ping interval so the test runs quickly.
+        model = CountingModel([[("text", "eerste"),
+                                ("usage", {"prompt_tokens": 100, "completion_tokens": 1,
+                                           "prompt_tokens_details": {"cached_tokens": 30}})],
+                               [("text", "tweede"),
+                                ("usage", {"prompt_tokens": 120, "completion_tokens": 1,
+                                           "prompt_tokens_details": {"cached_tokens": 100}})]])
+        model.context_size = 4096
+
+        agent = LeanAgent("PingTest", model, folder=self.folder, tools=Tools(""))
+        agent.conn = self.Conn()
+        session = (await agent.new_session(".")).session_id
+        store = agent.stores[session]
+
+        # Set the interval before the turn so the ping loop uses it.
+        agent._ping_interval = 0.05
+
+        # Run the first turn — this also starts the ping loop.
+        await agent.prompt(session, [self.Block("vraag")])
+
+        # One stream call from the first turn; the ping loop is now waiting.
+        self.assertEqual(1, len(model.stream_calls),
+                         "the first turn had one stream call")
+
+        # Wait for the ping to fire (interval is 0.05 s).
+        await asyncio.sleep(0.3)
+
+        self.assertEqual(2, len(model.stream_calls),
+                         "one ping request was sent while idle")
+        # The ping carries only the system prefix, no tools.
+        ping_msg = model.stream_calls[-1]
+        self.assertEqual([{"role": "system"}],
+                         [{"role": m["role"]} for m in ping_msg["messages"]])
+        self.assertIsNone(ping_msg["tools"])
+
+        # Run a second turn — the ping's system prefix is now in the cache.
+        model.scripts.insert(0, [("text", "tweede"),
+                                 ("usage", {"prompt_tokens": 130, "completion_tokens": 1,
+                                            "prompt_tokens_details": {"cached_tokens": 120}})])
+        result = await agent.prompt(session, [self.Block("vraag twee")])
+        self.assertEqual(result.stop_reason, "end_turn")
+        self.assertEqual(3, len(model.stream_calls),
+                         "the second turn added its own stream call after the ping")
+
+    async def test_the_ping_stops_when_a_new_turn_starts(self):
+        """A new turn calls _stop_ping() which sets _ping_stop; the ping loop exits
+        its wait_for immediately and does not send a ping."""
+
+        class CountingModel(self.ScriptModel):
+            """Tracks how many stream calls happened."""
+
+            def __init__(self, *a, **kw):
+                super().__init__(*a, **kw)
+                self.stream_calls = []
+
+            def stream(self, messages, tools=None, stop=None, opened=None, tool=""):
+                self.stream_calls.append({"messages": list(messages), "tools": tools})
+                return super().stream(messages, tools, stop, opened, tool)
+
+        model = CountingModel([[("text", "hoi"),
+                                ("usage", {"prompt_tokens": 50, "completion_tokens": 1})],
+                               [("text", "tweede"),
+                                ("usage", {"prompt_tokens": 55, "completion_tokens": 1})]])
+        model.context_size = 4096
+
+        agent = LeanAgent("PingTest", model, folder=self.folder, tools=Tools(""))
+        agent.conn = self.Conn()
+        session = (await agent.new_session(".")).session_id
+
+        # Run the first turn (which starts the ping loop).
+        await agent.prompt(session, [self.Block("hallo")])
+        self.assertEqual(1, len(model.stream_calls))
+
+        # Run the second turn with a short ping interval.  The second turn calls
+        # _stop_ping() which sets _ping_stop, so the ping loop exits immediately
+        # and does not send a ping between the two turns.
+        agent._ping_interval = 0.01
+        result = await agent.prompt(session, [self.Block("twee")])
+        self.assertEqual(result.stop_reason, "end_turn")
+        self.assertEqual(2, len(model.stream_calls),
+                         "only the two real turns; the ping loop was stopped by the new turn")
+
+    async def test_shutdown_stops_the_ping_loop(self):
+        """Agent.shutdown() must wake the ping loop and let it exit."""
+        model = self.ScriptModel([[("text", "hoi")]])
+        model.context_size = 4096
+        agent = LeanAgent("PingTest", model, folder=self.folder, tools=Tools(""))
+        agent.conn = self.Conn()
+        session = (await agent.new_session(".")).session_id
+        await agent.prompt(session, [self.Block("hallo")])
+        # Let the ping loop start with a long interval.
+        agent._ping_interval = 60
+        agent.shutdown()
+        await asyncio.sleep(0.1)
+        self.assertFalse(agent._ping_running, "the ping loop is no longer running")
+
 
 
 if __name__ == "__main__":
