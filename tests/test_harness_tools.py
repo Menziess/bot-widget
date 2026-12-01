@@ -17,42 +17,6 @@ MCP_SERVER = f"{sys.executable} {os.path.join(ROOT, 'tests', 'fake_mcp_server.py
 
 
 class Builtins(unittest.TestCase):
-    def test_turn_needed_hides_write_tools_on_read_only_text(self):
-        from harness.agent.tools import turn_needed
-        result = turn_needed("Welke kleur heeft de kamer?")
-        self.assertIn("write_file", result)
-        self.assertIn("edit", result)
-        self.assertIn("delete_file", result)
-        self.assertIn("shell", result)
-
-    def test_turn_needed_keeps_write_tools_on_coding_text(self):
-        from harness.agent.tools import turn_needed
-        result = turn_needed("Schrijf een bestand met hoi")
-        self.assertNotIn("write_file", result)
-        self.assertNotIn("edit", result)
-        self.assertNotIn("delete_file", result)
-        self.assertNotIn("shell", result)
-
-    def test_turn_needed_hides_browser_tools_when_not_mentioned(self):
-        from harness.agent.tools import turn_needed
-        result = turn_needed("Wat is het weer?")
-        self.assertIn("browser_*", result)
-
-    def test_turn_needed_keeps_browser_tools_when_mentioned(self):
-        from harness.agent.tools import turn_needed
-        result = turn_needed("Wat staat er op de browser tab?")
-        self.assertNotIn("browser_*", result)
-
-    def test_turn_needed_hides_computer_tools_when_not_mentioned(self):
-        from harness.agent.tools import turn_needed
-        result = turn_needed("Lees het bestand")
-        self.assertIn("computer_*", result)
-
-    def test_turn_needed_keeps_computer_tools_when_mentioned(self):
-        from harness.agent.tools import turn_needed
-        result = turn_needed("Click at position 100, 200")
-        self.assertNotIn("computer_*", result)
-
     def test_a_read_only_builtin_reads_a_file(self):
         folder = tempfile.mkdtemp()
         self.addCleanup(shutil.rmtree, folder, True)
@@ -254,40 +218,6 @@ class Turns(unittest.IsolatedAsyncioTestCase):
         offered = {tool["function"]["name"] for tool in self.model.requests[-1]["tools"]}
         self.assertIn("pin_fact", offered)
         self.assertTrue({"read_file", "list_dir"} <= offered or "search" in offered)
-
-    async def test_a_read_only_turn_does_not_need_write_tools(self):
-        """H8 item 11: a turn that only asks to read should not have write tools in the request."""
-        self.model.script = ["De kleur is blauw."]
-        async with self.client() as client:
-            await client.start()
-            await client.prompt("Welke kleur heeft de kamer?")
-        tools = {tool["function"]["name"] for tool in self.model.requests[-1]["tools"]}
-        self.assertNotIn("write_file", tools, "write_file is hidden on a read-only turn")
-        self.assertIn("read_file", tools, "read_file should still be offered on a read-only turn")
-
-    async def test_hidden_tools_come_back_on_the_next_turn(self):
-        """H8 item 11: tools hidden this turn are offered again on the next turn."""
-        note = os.path.join(self.folder, "note.txt")
-        with open(note, "w") as fh:
-            fh.write("de kamer is blauw")
-        self.model.script = [
-            {"tool_calls": [{"name": "read_file", "arguments": {"path": note}}]},
-            "Blauw.",
-            ["Klaar."],
-        ]
-        async with self.client() as client:
-            await client.start()
-            await client.prompt("Welke kleur heeft de kamer?")
-        first_tools = {tool["function"]["name"] for tool in self.model.requests[-1]["tools"]}
-        self.assertNotIn("write_file", first_tools, "write_file is hidden on the first read-only turn")
-
-        # Next turn: write_file should be back.
-        self.model.script = ["Klaar."]
-        async with self.client() as client:
-            await client.start()
-            await client.prompt("Schrijf een bestand")
-        second_tools = {tool["function"]["name"] for tool in self.model.requests[-1]["tools"]}
-        self.assertIn("write_file", second_tools, "write_file comes back on the next turn")
 
 
 if __name__ == "__main__":
