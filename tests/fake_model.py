@@ -15,7 +15,7 @@ class FakeModel:
 
     def __init__(self, reply: str = "Hello from the fake model.", slow_complete: float = 0.0,
                  first_delay: float = 0.0, script: list | None = None, status: int = 200,
-                 context_size: int = 0):
+                 context_size: int = 0, cache_share: float = 0.0):
         self.reply = reply
         self.slow_complete = slow_complete  # a summary call, when it must not block a turn
         self.first_delay = first_delay  # a model that thinks before its first token
@@ -24,10 +24,12 @@ class FakeModel:
         self.model = "fake-model"
         self.status = status  # a server that answers, but not with an answer: a 401, say
         self.context_size = context_size  # what /props reports, like llama.cpp does
+        self.cache_share = cache_share  # 0-1: fraction of prompt tokens reported as cached when prefix matches
         self.requests: list[dict] = []
         self.headers: list[dict] = []
         self.get_headers: list[dict] = []
         self.require_auth = False
+        self._last_messages_hash: str | None = None
         self._lock = threading.Lock()
         model = self
 
@@ -81,7 +83,7 @@ class FakeModel:
                                       "choices": [{"index": 0, "message": {"role": "assistant",
                                                                           "content": model.reply},
                                                    "finish_reason": "stop"}],
-                                      "usage": model.usage(body)}).encode()
+                                      "usage": model._usage(body)}).encode()
                 self.send_response(200)
                 self.send_header("Content-Type", "application/json")
                 self.send_header("Content-Length", str(len(payload)))
@@ -117,7 +119,7 @@ class FakeModel:
                                 "function": {"name": call["name"], "arguments": json.dumps(call["arguments"])}}
                         if not self._send(f"data: {json.dumps({'choices': [{'index': 0, 'delta': {'tool_calls': [part]}}]})}\n\n".encode()):
                             return
-                    done = {"choices": [], "usage": model.usage(body)}
+                    done = {"choices": [], "usage": model._usage(body)}
                     if not self._send(f"data: {json.dumps(done)}\n\n".encode()):
                         return
                     if not self._send(b"data: [DONE]\n\n"):
@@ -131,7 +133,7 @@ class FakeModel:
                     if not self._send():
                         return
                     time.sleep(0.01)
-                done = {"choices": [], "usage": model.usage(body)}
+                done = {"choices": [], "usage": model._usage(body)}
                 if not self._send(f"data: {json.dumps(done)}\n\n".encode()):
                     return
                 if not self._send(b"data: [DONE]\n\n"):
@@ -145,8 +147,27 @@ class FakeModel:
     @staticmethod
     def usage(body) -> dict:
         size = sum(len(message["content"]) for message in body.get("messages", []))
-        return {"prompt_tokens": max(1, size // 4), "completion_tokens": 5,
-                "total_tokens": max(1, size // 4) + 5}
+        prompt = max(1, size // 4)
+        return {"prompt_tokens": prompt, "completion_tokens": 5,
+                "total_tokens": prompt + 5}
+
+    def _usage(self, body) -> dict:
+        """Simulate a provider cache: if the messages prefix matches the last request,
+        report a fraction of prompt tokens as cached."""
+        base = self.usage(body)
+        if self.cache_share <= 0:
+            return base
+        import hashlib
+        # Cache is on the prefix: compare all but the last message (the new user input differs).
+        msgs = body.get("messages", [])
+        prefix_key = json.dumps(msgs[:-2] if len(msgs) >= 2 else msgs, sort_keys=True)
+        current_hash = hashlib.sha256(prefix_key.encode()).hexdigest()
+        with self._lock:
+            if self._last_messages_hash is not None and self._last_messages_hash == current_hash:
+                prompt = base["prompt_tokens"]
+                base["prompt_tokens_details"] = {"cached_tokens": int(prompt * self.cache_share)}
+            self._last_messages_hash = current_hash
+        return base
 
     @property
     def base_url(self) -> str:
