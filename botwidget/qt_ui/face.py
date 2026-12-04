@@ -649,6 +649,7 @@ class FaceWindow(QWidget):
     def _stop_turn(self):
         """The stop square in the field, and Escape: stop the turn that is answering."""
         if self._working and self.link:
+            self.bubble.mark_stop_sent()
             self.link.cancel()
 
     def mousePressEvent(self, event):

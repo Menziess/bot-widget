@@ -3,10 +3,14 @@
 Shell commands and background jobs both need this: stopping only the shell left what it started running.
 """
 
+import contextvars
 import os
 import signal
 import subprocess
 import time
+
+# Set while a tool runs for a turn the user may stop: a tool that waits (a shell command, a retry) watches it.
+CANCEL: "contextvars.ContextVar" = contextvars.ContextVar("tool_cancel", default=None)
 
 
 def group_kwargs() -> dict:

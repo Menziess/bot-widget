@@ -236,6 +236,8 @@ class SlashButton(PointerWatch, QWidget):
     def __init__(self, parent=None):
         super().__init__(parent)
         self.stopping = False
+        self.stop_sent = False
+        self.pressed = False
         self.hot = False
         self.setObjectName("slashButton")
         self.setCursor(Qt.PointingHandCursor)
@@ -249,27 +251,51 @@ class SlashButton(PointerWatch, QWidget):
             self.hot = hot
             self.update()
 
+    def mousePressEvent(self, event):
+        if event.button() == Qt.LeftButton and not self.stop_sent:
+            self.pressed = True
+            self.update()
+        super().mousePressEvent(event)
+
     def mouseReleaseEvent(self, event):
-        if event.button() == Qt.LeftButton and self.rect().contains(event.position().toPoint()):
+        was_pressed, self.pressed = self.pressed, False
+        if event.button() == Qt.LeftButton and was_pressed and self.rect().contains(event.position().toPoint()):
+            if self.stopping:
+                self.stop_sent = True
             self.clicked.emit()
+        self.update()
         super().mouseReleaseEvent(event)
 
     def set_stopping(self, stopping: bool):
         if stopping != self.stopping:
             self.stopping = stopping
+            self.stop_sent = self.stop_sent and stopping
+            self.update()
+
+    def mark_stop_sent(self):
+        """The stop was asked for (here or with Escape): the square dims and ignores clicks until the turn has ended."""
+        if self.stopping and not self.stop_sent:
+            self.stop_sent = True
             self.update()
 
     def paintEvent(self, _event):
         painter = QPainter(self)
         painter.setRenderHint(QPainter.Antialiasing)
-        if self.hot:  # the same soft blue as the other buttons light up with
+        if self.stop_sent:
+            painter.setOpacity(0.35)
+        elif self.pressed:
+            painter.setPen(Qt.NoPen)
+            painter.setBrush(QColor(11, 109, 211, 64))
+            painter.drawEllipse(self.rect())
+        elif self.hot:  # the same soft blue as the other buttons light up with
             painter.setPen(Qt.NoPen)
             painter.setBrush(QColor(11, 109, 211, 26))
             painter.drawEllipse(self.rect())
         painter.setPen(color(SAND_ACCENT))
         if self.stopping:
             painter.setBrush(color(SAND_ACCENT))
-            painter.drawRoundedRect(self.rect().adjusted(7, 7, -7, -7), 2, 2)
+            inset = 8 if self.pressed else 7
+            painter.drawRoundedRect(self.rect().adjusted(inset, inset, -inset, -inset), 2, 2)
             return
         font = QFont(SAND_SANS)
         font.setPixelSize(BUBBLE_FONT)

@@ -470,6 +470,24 @@ class DirectAgent(unittest.IsolatedAsyncioTestCase):
         agent.store = store
         return agent
 
+    async def test_a_cancel_stops_a_running_shell_command_and_the_turn_at_once(self):
+        """Should not wait for the command to end, and should not ask the model again."""
+        marker = os.path.join(self.folder, "after")
+        model = ScriptModel([[("tool_calls", [call("shell", {"command": f"sleep 20; touch {marker}"})])]])
+        agent = LeanAgent("Ada", model, folder=self.folder, tools=Tools("", workspace=self.folder))
+        agent.conn = Conn(allow=True)
+        session = (await agent.new_session(".")).session_id
+        turn = asyncio.create_task(agent.prompt(session, [Block("ga")]))
+        await asyncio.sleep(1)
+        started = time.monotonic()
+        await agent.cancel(session)
+        result = await asyncio.wait_for(turn, timeout=5)
+        self.assertEqual(result.stop_reason, "cancelled")
+        self.assertLess(time.monotonic() - started, 2.0)
+        self.assertEqual(model.scripts, [], "one request only: no new one after the stop")
+        await asyncio.sleep(0.5)
+        self.assertFalse(os.path.exists(marker), "the command was stopped")
+
     async def test_tools_a_cancel_and_a_refusal(self):
         """Should run a tool step, stop a live stream, and report a model error."""
         target = os.path.join(self.folder, "note.txt")

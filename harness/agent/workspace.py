@@ -58,7 +58,7 @@ import subprocess
 import time
 from difflib import unified_diff
 
-from harness.agent.procs import group_kwargs, stop
+from harness.agent.procs import CANCEL, group_kwargs, stop
 from harness.agent.tools import Tool, ToolError, trash_file, wrote
 
 # ── Defaults ──────────────────────────────────────────────────────────
@@ -523,13 +523,22 @@ def shell_run(workspace: str, command: str, timeout: int = 30, env: dict | None 
                                 text=True, **group_kwargs())
     except FileNotFoundError as error:
         raise ToolError("shell not found") from error
-    try:
-        stdout, stderr = proc.communicate(timeout=timeout)
-    except subprocess.TimeoutExpired as error:
-        stop(proc)
-        proc.communicate()
-        raise ToolError(f"shell timed out after {timeout} seconds and was stopped. A command that takes longer "
-                        "belongs in shell_background.") from error
+    cancel = CANCEL.get()
+    deadline = time.monotonic() + timeout
+    while True:
+        try:
+            stdout, stderr = proc.communicate(timeout=0.2)
+            break
+        except subprocess.TimeoutExpired as error:
+            if cancel is not None and cancel.is_set():
+                stop(proc)
+                proc.communicate()
+                raise ToolError("shell stopped: the user stopped the turn.") from error
+            if time.monotonic() >= deadline:
+                stop(proc)
+                proc.communicate()
+                raise ToolError(f"shell timed out after {timeout} seconds and was stopped. A command that takes "
+                                "longer belongs in shell_background.") from error
     if proc.returncode != 0:
         msg = stderr.strip() or stdout.strip()
         raise ToolError(f"shell failed ({proc.returncode}): {msg[:300]}")
@@ -545,7 +554,11 @@ def shell_retry(workspace: str, command: str, wait_s: int, env: dict | None = No
         except ToolError:
             if time.monotonic() + 2 > deadline:
                 raise
-            time.sleep(2)
+            cancel = CANCEL.get()
+            if cancel is not None and cancel.wait(2):
+                raise
+            if cancel is None:
+                time.sleep(2)
 
 
 # ── Read-only shell commands and saved prefixes ───────────────────────

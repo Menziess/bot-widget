@@ -9,7 +9,9 @@ import json
 import os
 import re
 import sqlite3
+import threading
 import time
+from functools import wraps
 
 SCHEMA = """
 create table if not exists messages (
@@ -53,11 +55,21 @@ def is_persisted_error(text: str) -> bool:
     return bool(_ERROR_HEAD.match(text)) or _TEMPLATE_FAULT in text
 
 
+def _locked(method):
+    """One connection is shared by the loop and the tool thread; a statement and its fetch must not interleave."""
+    @wraps(method)
+    def run(self, *args, **kwargs):
+        with self.lock:
+            return method(self, *args, **kwargs)
+    return run
+
+
 class SessionStore:
     """One bot's file. Writes are small and immediate, so a crash loses at most the last line."""
 
     def __init__(self, folder: str):
         self.folder = folder
+        self.lock = threading.RLock()
         os.makedirs(folder, exist_ok=True)
         self.path = os.path.join(folder, "session.sqlite")
         self.db = sqlite3.connect(self.path, check_same_thread=False)
@@ -65,24 +77,28 @@ class SessionStore:
         self.db.commit()
         self.sanitize()
 
+    @_locked
     def add(self, role: str, text: str) -> None:
         if role == "system" or is_persisted_error(text):
             return  # system belongs in meta; a 500 must not become the next turn's history
         self.db.execute("insert into messages (role, text, ts) values (?, ?, ?)", (role, text, time.time()))
         self.db.commit()
 
+    @_locked
     def add_tool_result(self, name: str, shown: str, full: str, path: str = "") -> None:
         """One tool's complete answer, next to what the model was shown of it (head and tail when it spilled)."""
         self.db.execute("insert into tool_results (name, shown, full, path, ts) values (?, ?, ?, ?, ?)",
                         (name, shown, full[:MAX_STORED_RESULT], path, time.time()))
         self.db.commit()
 
+    @_locked
     def tool_results(self, limit: int = 8) -> list[dict]:
         """The newest tool results, oldest first. `full` is the complete answer."""
         rows = self.db.execute("select name, shown, full, path from tool_results order by id desc limit ?",
                                (limit,)).fetchall()[::-1]
         return [{"name": n, "shown": sh, "full": fl, "path": pa} for n, sh, fl, pa in rows]
 
+    @_locked
     def messages(self, limit: int | None = None) -> list[dict]:
         """The newest `limit` messages in order, straight from sqlite; every turn asks twice."""
         if limit:
@@ -92,12 +108,14 @@ class SessionStore:
             rows = self.db.execute("select role, text from messages order by id").fetchall()
         return [{"role": role, "text": text} for role, text in rows]
 
+    @_locked
     def reset(self) -> None:
         """Start over: a skill's session is made new for every run."""
         for table in ("messages", "tool_results", "meta"):
             self.db.execute(f"delete from {table}")
         self.db.commit()
 
+    @_locked
     def sanitize(self) -> None:
         """On open: drop mid-history system rows and persisted HTTP errors, so a broken chat
         works after a pull with no manual steps."""
@@ -108,13 +126,16 @@ class SessionStore:
         self.db.executemany("delete from messages where id = ?", [(row_id,) for row_id in drop])
         self.db.commit()
 
+    @_locked
     def count(self) -> int:
         return self.db.execute("select count(*) from messages").fetchone()[0]
 
+    @_locked
     def get(self, key: str, default: str = "") -> str:
         row = self.db.execute("select value from meta where key = ?", (key,)).fetchone()
         return row[0] if row else default
 
+    @_locked
     def set(self, key: str, value: str) -> None:
         self.db.execute("insert into meta (key, value) values (?, ?) "
                         "on conflict(key) do update set value = excluded.value", (key, value))
@@ -132,5 +153,6 @@ class SessionStore:
         with open(os.path.join(self.folder, "usage.jsonl"), "a") as fh:
             fh.write(json.dumps(line) + "\n")
 
+    @_locked
     def close(self) -> None:
         self.db.close()

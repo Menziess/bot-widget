@@ -18,6 +18,7 @@ import sqlite3
 import threading
 import time
 import uuid
+from concurrent.futures import ThreadPoolExecutor
 
 from acp import PROTOCOL_VERSION
 from acp.schema import (
@@ -41,6 +42,7 @@ from acp.schema import (
 from harness import RESUME_PROMPT, approvals
 from harness.agent import context
 from harness.agent.models import ModelError
+from harness.agent.procs import CANCEL
 from harness.agent.store import SessionStore, agent_dir
 from harness.agent.tools import TOOL_OUTPUT, Tool, ToolError, Tools
 from harness.agent.turn import CHANGERS, Governor, LoopDetector, Step, Turn, call_key
@@ -134,6 +136,8 @@ class LeanAgent:
         self._stops: dict[str, threading.Event] = {}
         self._replies: dict[str, object] = {}
         self._queues: dict[str, asyncio.Queue] = {}
+        self._tool_stops: dict[str, tuple] = {}  # session -> (event for the tool's thread, event for the loop)
+        self._tool_pool = ThreadPoolExecutor(max_workers=1, thread_name_prefix="harness-tool")
         self._skill = None  # the store of the skill that is running, made when the first one starts
         self._skill_ended = ""  # done or wait_for_user, once the model has said so in the turn that just ran
         self.jobs = None  # background shell jobs; created once a workspace exists
@@ -373,6 +377,9 @@ class LeanAgent:
         if session_id not in self._turns:
             return
         self._cancelled.add(session_id)
+        if tool := self._tool_stops.get(session_id):
+            tool[0].set()
+            tool[1].set()
         if stop := self._stops.get(session_id):
             stop.set()
         if reply := self._replies.get(session_id):
@@ -520,6 +527,9 @@ class LeanAgent:
                 messages.append({"role": "assistant", "content": "", "tool_calls": step.calls})
                 # H6: execute tool calls with parallel reads, cheap-first, dedup, and guard-rails.
                 results = await self._execute_calls(session_id, store, step.calls)
+                if session_id in self._cancelled:
+                    cancelled = True  # the user stopped it while a tool ran: no further request to the model
+                    break
                 for call, result in zip(step.calls, results, strict=False):
                     messages.append({"role": "tool", "tool_call_id": call["id"],
                                      "content": TOOL_OUTPUT + "\n" + result})
@@ -789,11 +799,10 @@ class LeanAgent:
 
     def _ping_soon(self, followup: bool | None = None) -> None:
         session = self._tool_session
-        try:
-            loop = asyncio.get_running_loop()
-        except RuntimeError:
+        loop = self._aio
+        if loop is None or loop.is_closed():
             return
-        loop.create_task(self._jobs_ping(session, followup))
+        asyncio.run_coroutine_threadsafe(self._jobs_ping(session, followup), loop)
 
     async def _jobs_ping(self, session_id: str, followup: bool | None = None) -> None:
         """A small note for the bubble: how many jobs are running, and whether a result is being read."""
@@ -914,9 +923,7 @@ class LeanAgent:
                                        f"The tool failed: the keychain is not available ({type(error).__name__})")
             arguments["_env"] = values
         try:
-            result = tool.run(arguments)
-            if inspect.isawaitable(result):
-                result = await result
+            result = await self._run_tool(session_id, tool, arguments)
         except ToolError as error:
             await self._tool_call(session_id, call["id"], title, "completed", "failed")
             error = self._redact(str(error), values)
@@ -924,6 +931,38 @@ class LeanAgent:
         result = self._redact(result, values)
         await self._tool_call(session_id, call["id"], title, "completed", "completed")
         return self._note_tool(store, name, "ok", result)
+
+    async def _run_tool(self, session_id: str, tool: Tool, arguments: dict):
+        """The tool runs in a thread of its own so the loop can hear a cancel while it works. A cancel gives up the
+        wait at once and tells the tool's thread to stop (a shell command watches for it)."""
+        stop, woken = threading.Event(), asyncio.Event()
+        if session_id in self._cancelled:
+            stop.set()
+            woken.set()
+        self._tool_stops[session_id] = (stop, woken)
+
+        def work():
+            token = CANCEL.set(stop)
+            try:
+                return tool.run(arguments)
+            finally:
+                CANCEL.reset(token)
+
+        async def finish():
+            result = await asyncio.get_running_loop().run_in_executor(self._tool_pool, work)
+            return await result if inspect.isawaitable(result) else result
+
+        task, waiter = asyncio.ensure_future(finish()), asyncio.ensure_future(woken.wait())
+        try:
+            await asyncio.wait({task, waiter}, return_when=asyncio.FIRST_COMPLETED)
+        finally:
+            waiter.cancel()
+            self._tool_stops.pop(session_id, None)
+        if task.done():
+            return task.result()
+        task.cancel()
+        task.add_done_callback(lambda finished: finished.cancelled() or finished.exception())
+        raise ToolError("the user stopped the turn.")
 
     @staticmethod
     def _vault_refs(command: str) -> list[str]:

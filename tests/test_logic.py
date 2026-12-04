@@ -2657,6 +2657,19 @@ class BubbleHover(unittest.TestCase):
         self.window.acp.cancel.assert_called_once()
         self.window.acp.interrupt.assert_not_called()
 
+    def test_the_stop_square_dims_once_asked_and_returns_with_the_next_turn(self):
+        bubble = self.window.bubble
+        button = bubble._entry.slash_button
+        bubble.set_queueing(True)
+        bubble.mark_stop_sent()
+        self.assertTrue(button.stop_sent)
+        bubble.set_queueing(True)
+        self.assertTrue(button.stop_sent, "polling again while the turn runs keeps it dimmed")
+        bubble.set_queueing(False)
+        self.assertFalse(button.stop_sent)
+        bubble.set_queueing(True)
+        self.assertFalse(button.stop_sent)
+
     def test_the_slash_button_is_a_stop_square_only_while_the_bot_works(self):
         bubble = self.window.bubble
         stopped, asked = [], []

@@ -1590,6 +1590,9 @@ class BubbleWindow(QWidget):
         cursor.setPosition(len(text))
         self._entry.setTextCursor(cursor)
 
+    def mark_stop_sent(self):
+        self._entry.slash_button.mark_stop_sent()
+
     def set_queueing(self, queueing: bool, waiting: int = 0, answering: bool = False):
         """While the bot works, what is typed waits in line instead of going out at once; with a question
         open, it is the answer. The / button is a stop square while the bot works."""
