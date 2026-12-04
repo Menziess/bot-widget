@@ -1433,6 +1433,14 @@ class BubbleHover(unittest.TestCase):
         editor.setPlainText('{"a": 1}')
         self.assertTrue(bubble.holding(), "the widget.json editor too")
 
+    def test_a_field_with_a_submit_button_emits_on_the_button_and_on_enter(self):
+        from botwidget.qt_ui.controls import TextField
+        field, seen = TextField("Path", "", self.window.bubble, submit=True), []
+        field.submitted.connect(lambda: seen.append(1))
+        field.enter.click()
+        field.edit.returnPressed.emit()
+        self.assertEqual(len(seen), 2)
+
     def test_a_bubble_nobody_pointed_at_closes_after_the_time_to_read_it(self):
         import time
 
@@ -7672,10 +7680,9 @@ class Channel(unittest.TestCase):
         channel.remember_local()
         self.assertEqual(config.widget_config()["local_command"], startup.launch_command())
 
-    def test_the_stable_widget_only_offers_local_once_one_is_known(self):
-        self.assertIsNone(channel.switch_label())
-        config.save_widget_config(local_command=["/x/python", "-m", "botwidget", "--dev"])
+    def test_the_stable_widget_always_offers_local_but_has_no_command_until_one_is_known(self):
         self.assertEqual(channel.switch_label(), "Switch to local version")
+        self.assertIsNone(channel.other_command())
 
     def test_a_local_widget_offers_the_installed_stable_one(self):
         self.patch(startup, "from_checkout", lambda: True)
@@ -7716,6 +7723,19 @@ class Channel(unittest.TestCase):
         self.patch(channel.subprocess, "Popen", broken)
         self.assertFalse(channel.switch())
         self.assertTrue(self.login)
+
+    def test_the_stable_widget_can_be_pointed_at_a_checkout(self):
+        repo = os.path.join(self.folder.name, "repo")
+        python = os.path.join(repo, ".venv", "Scripts" if os.name == "nt" else "bin", "python.exe" if os.name == "nt" else "python")
+        self.assertIn("not a git checkout", channel.set_local_repo(repo))
+        os.makedirs(os.path.join(repo, ".git"))
+        self.assertIn("No .venv", channel.set_local_repo(repo))
+        self.assertIsNone(channel.other_command())
+        os.makedirs(os.path.dirname(python))
+        open(python, "w").close()
+        self.assertEqual(channel.set_local_repo(repo + "/ "), "")
+        self.assertEqual(channel.other_command(), [python, "-m", "botwidget", "--dev"])
+        self.assertEqual(config.widget_config()["local_repo"], repo)
 
     def test_garbage_in_the_settings_file_is_not_a_command(self):
         config.save_widget_config(local_command="not a list")

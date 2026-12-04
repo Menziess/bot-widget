@@ -592,6 +592,9 @@ class Faces(QObject):
             "_vault_new_id": getattr(self, "_vault_new_id", ""),
             "_vault_new_value": getattr(self, "_vault_new_value", ""),
             "vault_error": getattr(self, "_vault_error", ""),
+            "_local_repo": getattr(self, "_local_repo", None) or config.get("local_repo") or "",
+            "local_repo_error": getattr(self, "_local_repo_error", ""),
+            "local_repo_open": getattr(self, "_local_repo_open", False) and channel.running() == "stable",
         }
 
     TOGGLES = {
@@ -680,6 +683,8 @@ class Faces(QObject):
                 self._memory_scope = fields.get("field/memory_scope", "user")
             if "field/memory_topic" in fields:
                 self._memory_topic = fields.get("field/memory_topic", "")
+        elif page == "settings":
+            self._local_repo = fields.get("field/local_repo", "")
         elif page == "vault" or (isinstance(page, str) and page.startswith("vault/")):
             if "field/vault_new_id" in fields:
                 self._vault_new_id = fields.get("field/vault_new_id", "")
@@ -834,7 +839,8 @@ class Faces(QObject):
         if kind != "reset":
             self._reset_done = ""
         if command in ("action/save-bot", "action/save-json", "action/save-approvals", "action/save-connection",
-                       "action/memory-save", "action/models", "action/save-secret") or kind == "cycle":
+                       "action/memory-save", "action/models", "action/save-secret",
+                       "action/save-local-repo") or kind == "cycle":
             self._take(fields, page)
         if kind == "page" and (name == "bot" or name.startswith("bot/")):
             self._open_bot_form(name.split("/", 1)[1] if name.startswith("bot/") else "")
@@ -897,6 +903,11 @@ class Faces(QObject):
         if kind == "action" and name == "save-bot":
             self._bot_error = self._commit_bot()
             return page if self._bot_error else None
+        if kind == "action" and name == "save-local-repo":
+            self._local_repo_error = channel.set_local_repo(getattr(self, "_local_repo", ""))
+            if not self._local_repo_error:
+                self.switch_channel()
+            return page
         if kind == "action" and name == "save-json":
             self._json_error = self._commit_json()
             return page if self._json_error else None
@@ -953,6 +964,12 @@ class Faces(QObject):
         elif kind == "action" and name == "update":
             self.install_update()
         elif kind == "action" and name == "switch":
+            if channel.running() == "stable" and not getattr(self, "_local_repo_open", False):
+                self._local_repo_open = True
+                return page
+            if channel.running() == "stable" and channel.other_command() is None:
+                self._local_repo_error = "Fill in a valid checkout first"
+                return page
             self.switch_channel()
         elif kind == "action" and name == "quit":
             QApplication.quit()

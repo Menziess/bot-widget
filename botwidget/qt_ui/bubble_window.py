@@ -1916,8 +1916,10 @@ class BubbleWindow(QWidget):
             label.setPixmap(svg_pixmap(avatar_svg(seed=seed or "new", avatar=avatar)))
             return label
         if line["control"] == "field":
-            widget = TextField(line["label"], str(line.get("value") or ""), self._text)
+            widget = TextField(line["label"], str(line.get("value") or ""), self._text, bool(line.get("submit")))
             widget.command = line["command"]
+            if line.get("submit"):
+                widget.submitted.connect(lambda command=line["submit"]: self.command.emit(command))
             return widget
         if line["control"] == "editor":
             widget = TextEditor(str(line.get("value") or ""), self._text)

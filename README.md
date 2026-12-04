@@ -359,7 +359,7 @@ Without a virtual environment, `uv venv && uv pip install -e .` and `.venv/bin/b
 Keep the installed app next to your checkout and hop between them from the /settings page.
 
 - /settings, Switch to local version starts the checkout, and Switch to stable version starts the installed app
-- The stable app learns how to start your checkout the first time you run it with `botwidget --dev`
+- The stable app learns how to start your checkout the first time you run it with `botwidget --dev`, or you press Switch to local version on /settings: a Local checkout field appears, and Enter or the ↵ button next to it saves that folder and switches (it needs a `.git` folder and a `.venv` with the package installed)
 - Start at login follows whichever version you switch to, so only one of them starts at login
 - The installed app is found in Applications on macOS, in the local share folder on Linux and in the Start menu folder on Windows
 

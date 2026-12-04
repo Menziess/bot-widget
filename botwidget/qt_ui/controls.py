@@ -459,9 +459,13 @@ FIELD_STYLE = (f"QLineEdit, QPlainTextEdit {{ background: rgba(28, 28, 28, 14); 
 
 
 class TextField(QWidget):
-    """A labelled line. The page reads it when you save, so a click on Save still sees the last letter."""
+    """A labelled line. The page reads it when you save, so a click on Save still sees the last letter.
 
-    def __init__(self, label: str, value: str, parent=None):
+    With a submit button (↵), that button or Enter emits submitted."""
+
+    submitted = Signal()
+
+    def __init__(self, label: str, value: str, parent=None, submit: bool = False):
         super().__init__(parent)
         self._label = label
         self.command = ""
@@ -469,6 +473,12 @@ class TextField(QWidget):
         self.edit.setStyleSheet(FIELD_STYLE)
         self.edit.setFocusPolicy(Qt.StrongFocus)
         self._initial = value
+        self.enter = None
+        if submit:
+            self.enter = ActionButton("↵", self)
+            self.enter.setStyleSheet(ActionButton.STYLE + " QPushButton { padding: 0px 8px; }")
+            self.enter.clicked.connect(self.submitted)
+            self.edit.returnPressed.connect(self.submitted)
 
     def text_value(self) -> str:
         return self.edit.text()
@@ -481,7 +491,10 @@ class TextField(QWidget):
         font = QFont(SAND_SANS)
         font.setPixelSize(BUBBLE_FONT)
         label_w = QFontMetrics(font).horizontalAdvance(self._label)
-        self.edit.setGeometry(label_w + 14, 4, max(40, self.width() - label_w - 14), max(16, self.height() - 8))
+        button_w = self.enter.sizeHint().width() + 6 if self.enter else 0
+        self.edit.setGeometry(label_w + 14, 4, max(40, self.width() - label_w - 14 - button_w), max(16, self.height() - 8))
+        if self.enter:
+            self.enter.setGeometry(self.width() - button_w + 6, 4, button_w - 6, max(16, self.height() - 8))
 
     def paintEvent(self, _event):
         painter = QPainter(self)

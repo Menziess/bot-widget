@@ -24,7 +24,19 @@ def running() -> str:
 def remember_local():
     """A local widget remembers how it starts, so the stable one can start it."""
     if startup.from_checkout():
-        save_widget_config(local_command=startup.launch_command())
+        save_widget_config(local_command=startup.launch_command(), local_repo=startup.PACKAGE_ROOT)
+
+
+def set_local_repo(path: str) -> str:
+    """Point the stable widget at a checkout the user names; an error text, or empty when saved."""
+    repo = os.path.abspath(os.path.expanduser(path.strip()))
+    python = os.path.join(repo, ".venv", "Scripts" if os.name == "nt" else "bin", "python" + (".exe" if os.name == "nt" else ""))
+    if not os.path.isdir(os.path.join(repo, ".git")):
+        return "That folder is not a git checkout"
+    if not os.path.isfile(python):
+        return "No .venv in that folder: run uv venv && uv pip install -e . there"
+    save_widget_config(local_command=[python, "-m", "botwidget", "--dev"], local_repo=repo)
+    return ""
 
 
 def other_command() -> list | None:
@@ -38,9 +50,9 @@ def other_command() -> list | None:
 
 
 def switch_label() -> str | None:
-    if other_command() is None:
-        return None
-    return "Switch to stable version" if running() == "local" else "Switch to local version"
+    if running() == "stable":
+        return "Switch to local version"
+    return "Switch to stable version" if other_command() else None
 
 
 def switch() -> bool:

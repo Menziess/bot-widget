@@ -107,8 +107,9 @@ def _item(label: str, command: str, on: bool | None, actions: list) -> dict:
             "actions": [{"label": text, "command": action} for text, action in actions]}
 
 
-def _field(label: str, command: str, value: str) -> dict:
-    return {**control_block("field", label, command), "value": value}
+def _field(label: str, command: str, value: str, submit: str = "") -> dict:
+    """submit: the command that Enter, or the ↵ button next to the field, runs."""
+    return {**control_block("field", label, command), "value": value, "submit": submit}
 
 
 def _back(where: str = "page/commands") -> list:
@@ -127,6 +128,10 @@ def settings(state: dict) -> list:
         blocks.append(_row((f"Open the chat from any app with {state['hotkey']}", "dim")))
     if state.get("switch_label"):
         blocks.append(_button(state["switch_label"], "action/switch"))
+    if state.get("local_repo_open"):
+        blocks.append(_field("Local checkout", "field/local_repo", state.get("_local_repo", ""), "action/save-local-repo"))
+        if state.get("local_repo_error"):
+            blocks.append(_row((state["local_repo_error"], "b")))
     blocks += [
         plain_block("gap"),
         _toggle("Sound on a new answer", "toggle/sound", state["sound"]),
