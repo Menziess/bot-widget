@@ -69,8 +69,10 @@ class AskConn:
     def __init__(self, allow=True):
         self.allow = allow
         self.asks = []
+        self.updates = []
 
     async def session_update(self, session_id, update):
+        self.updates.append(update)
         return None
 
     async def request_permission(self, **kwargs):
@@ -485,6 +487,19 @@ class AgentJobs(unittest.IsolatedAsyncioTestCase):
                 break
             await asyncio.sleep(0.1)
         self.assertTrue(any("booked" in seen for seen in model.seen), "the model got the job's result")
+
+    @unittest.skipIf(os.name == "nt", "process groups and sh are POSIX")
+    async def test_loading_the_session_tells_the_bubble_a_job_is_still_running(self):
+        """Should send the job count on load, or the bubble shows nothing for a job that kept running."""
+        self._env()
+        before = JobRunner(self.folder, lambda *_: None, state_dir=os.path.join(self.state, "jobs"))
+        self.addCleanup(before.kill_all)
+        before.start("s1", py("import time; time.sleep(30)"))
+        before.shutdown()
+        agent = self.agent(RecordingModel([]))
+        await agent.load_session(self.folder, "s1")
+        counts = [u.field_meta["jobs"] for u in agent.conn.updates if (u.field_meta or {}).get("jobs_only")]
+        self.assertEqual(counts, [1])
 
     async def test_a_denied_ask_does_not_start_the_job(self):
         """Should refuse a background command when shell permission is denied."""

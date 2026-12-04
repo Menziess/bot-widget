@@ -184,6 +184,7 @@ class LeanAgent:
             await self._chunk(session_id, "user" if message["role"] == "user" else "agent", message["text"],
                               f"{session_id}:{index}")
         # A turn that was open when the process went away: say so, so the widget can ask it to pick up again.
+        await self._jobs_ping(session_id)  # the count under the chat: a job adopted above is still running
         return LoadSessionResponse(field_meta={"interrupted": True}) if store.get("open_turn") else None
 
     def _advertise_skills(self, session_id: str) -> None:
