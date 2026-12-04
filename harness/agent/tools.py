@@ -25,15 +25,17 @@ class Tool:
     run takes the arguments dictionary as the model sent it, and may be sync or async.
     """
 
-    def __init__(self, name: str, description: str, parameters: dict, run, writes: bool = False):
+    def __init__(self, name: str, description: str, parameters: dict, run, writes: bool = False,
+                 short_description: str = ""):
         self.name = name
         self.description = description
         self.parameters = parameters
         self.run = run
         self.writes = writes
+        self.short_description = short_description or description
 
     def spec(self) -> dict:
-        return {"type": "function", "function": {"name": self.name, "description": self.description,
+        return {"type": "function", "function": {"name": self.name, "description": self.short_description,
                                                  "parameters": self.parameters}}
 
 
@@ -195,21 +197,26 @@ def _computer_tools() -> list[Tool]:
     return [
         Tool("computer_click", "Click at a screen position. Needs Accept. One click only.",
              {"type": "object", "properties": {**point, "button": {"type": "string"}}, "required": ["x", "y"]},
-             _computer("click"), writes=True),
+             _computer("click"), writes=True,
+             short_description="Click at a screen position. Needs Accept."),
         Tool("computer_scroll", "Scroll by a number of steps. Needs Accept.",
              {"type": "object", "properties": {"dx": {"type": "integer"}, "dy": {"type": "integer"}},
               "required": ["dx", "dy"]},
-             _computer("scroll"), writes=True),
+             _computer("scroll"), writes=True,
+             short_description="Scroll by dx, dy steps. Needs Accept."),
         Tool("computer_type", "Type text at the focus. Needs Accept. Does not press Enter.",
              {"type": "object", "properties": {"text": {"type": "string"}}, "required": ["text"]},
-             _computer("type_text"), writes=True),
+             _computer("type_text"), writes=True,
+             short_description="Type text at the current focus. Needs Accept."),
         Tool("computer_key", "Press a key combination such as ctrl+a. Needs Accept.",
              {"type": "object", "properties": {"combo": {"type": "string"}}, "required": ["combo"]},
-             _computer("key"), writes=True),
+             _computer("key"), writes=True,
+             short_description="Press a key combination like ctrl+a. Needs Accept."),
         Tool("computer_drag", "Drag from one point to another. Needs Accept.",
              {"type": "object", "properties": {**point, "to_x": {"type": "integer"}, "to_y": {"type": "integer"}},
               "required": ["x", "y", "to_x", "to_y"]},
-             _computer("drag"), writes=True),
+             _computer("drag"), writes=True,
+             short_description="Drag from (x,y) to (to_x,to_y). Needs Accept."),
         Tool("computer_window", "Change the window of an app (name as accessibility lists it): state move puts it at "
              "x, y and gives it a size when width and height are set; minimize, restore (un-minimize) and maximize. "
              "Moving it off screen is not minimizing. Needs Accept.",
@@ -219,7 +226,8 @@ def _computer_tools() -> list[Tool]:
                                                          "enum": ["move", "minimize", "restore", "maximize"]}},
               "required": ["app", "state"]},
              lambda arguments: _computer("move_app_window" if arguments.get("state") == "move" else "window_state")(
-                 arguments), writes=True),
+                 arguments), writes=True,
+             short_description="Move, minimize, restore, or maximize an app window. Needs Accept."),
     ]
 
 
@@ -227,42 +235,50 @@ def builtins() -> list[Tool]:
     return [
         Tool("read_file", "Read a text file. Read-only.", {
             "type": "object", "properties": {"path": {"type": "string"}}, "required": ["path"]},
-            lambda arguments: read_file(arguments["path"])),
+            lambda arguments: read_file(arguments["path"]),
+            short_description="Read a text file. Read-only."),
         Tool("list_dir", "List the names in a directory. Read-only.", {
             "type": "object", "properties": {"path": {"type": "string"}}},
-            lambda arguments: list_dir(arguments.get("path", "."))),
+            lambda arguments: list_dir(arguments.get("path", ".")),
+            short_description="List directory names. Read-only."),
         Tool("write_file", "Write a text file exactly as given: end content with a newline if the file should end with one. "
         "Needs the user's permission.", {
             "type": "object", "properties": {"path": {"type": "string"}, "content": {"type": "string"}},
             "required": ["path", "content"]},
-            lambda arguments: write_file(arguments["path"], arguments["content"]), writes=True),
+            lambda arguments: write_file(arguments["path"], arguments["content"]), writes=True,
+            short_description="Write a text file anywhere. Needs permission."),
         Tool("delete_file", "Delete one file. It moves to a trash folder, so it can be restored. Needs the user's "
              "permission.", {
             "type": "object", "properties": {"path": {"type": "string"}}, "required": ["path"]},
-            lambda arguments: trash_file(_path(arguments["path"])), writes=True),
+            lambda arguments: trash_file(_path(arguments["path"])), writes=True,
+            short_description="Delete a file to trash. Needs permission."),
         Tool("vault_list",
              "List the secrets the user stored, as id and the variable that stands for it. Read-only, no values. Use a "
              "variable in a shell command, for example curl -H \"Authorization: Bearer " + variable("VAULT_GITHUB_TOKEN") + "\" ...; "
              "the user is asked each time, and you never see the value.",
              {"type": "object", "properties": {}},
-             lambda _arguments: vault_text()),
+             lambda _arguments: vault_text(),
+             short_description="List stored secret IDs and variable names. Read-only."),
         Tool("accessibility",
              "Call this when the user asks which applications are open, or says to use the accessibility tool. "
              "Read-only. Lists application names from AT-SPI (Linux), UI Automation (Windows) or AX (macOS). "
              "query is an optional substring. Windows and macOS are not implemented yet. Never invent names.",
              {"type": "object", "properties": {"query": {"type": "string"}}},
-             lambda arguments: accessibility_text(str(arguments.get("query") or ""))),
+             lambda arguments: accessibility_text(str(arguments.get("query") or "")),
+             short_description="List open application names via accessibility bus. Read-only."),
         *_computer_tools(),
         Tool("browser_tabs",
              "List the tabs in the user's already open Chrome. Read-only. Clicking and forms need the browser-use MCP "
              "server (README, The browser); with its browser_exec, reuse an open tab (list_tabs, switch_tab, goto_url).",
              {"type": "object", "properties": {}},
-             lambda _arguments: browser_tabs()),
+             lambda _arguments: browser_tabs(),
+             short_description="List open Chrome tab titles and URLs. Read-only."),
         Tool("browser_read",
              "Read the visible text of one open Chrome tab. Read-only. Pass part of the tab title, or omit it for "
              "the first tab.",
              {"type": "object", "properties": {"title": {"type": "string"}}},
-             lambda arguments: browser_read(str(arguments.get("title") or ""))),
+             lambda arguments: browser_read(str(arguments.get("title") or "")),
+             short_description="Read visible text of an open Chrome tab. Read-only."),
     ]
 
 

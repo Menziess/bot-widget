@@ -617,7 +617,8 @@ class LeanAgent:
             return "Remembered." if fact else "Nothing to remember."
 
         return Tool("pin_fact", "Keep one fact in every later request, even after older turns are summarised.",
-                    {"type": "object", "properties": {"fact": {"type": "string"}}, "required": ["fact"]}, pin)
+                    {"type": "object", "properties": {"fact": {"type": "string"}}, "required": ["fact"]}, pin,
+                    short_description="Save a fact that survives compaction.")
 
     def _memory_tools(self) -> list:
         """Three memory tools for durable, topic-scoped storage."""

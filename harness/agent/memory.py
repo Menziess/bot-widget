@@ -428,7 +428,7 @@ def memory_write_tool(workspace: str | None = None):
         },
         run,
         writes=False,
-    )
+        short_description="Save a durable memory that survives compaction and restarts.")
 
 
 def memory_read_tool():
@@ -458,7 +458,7 @@ def memory_read_tool():
             },
         },
         run,
-    )
+        short_description="Read memories, optionally filtered by a query.")
 
 
 def memory_forget_tool():
@@ -485,7 +485,7 @@ def memory_forget_tool():
         },
         run,
         writes=True,
-    )
+        short_description="Forget (delete) a stored memory.")
 
 
 def memory_tools_for(workspace: str | None = None) -> list:
