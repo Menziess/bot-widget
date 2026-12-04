@@ -1208,14 +1208,15 @@ class FaceWindow(QWidget):
             return False
 
     def _motion_mood(self) -> str:
-        """What the face shows while it lasts: a question waits, the bot thinks, there is no route."""
+        """What the face shows while it lasts: a question waits, the bot thinks, there is no route. Offline is a
+        fault only: a note such as the context meter or a background job count leaves the face as it was."""
         if self.has_pending:
             return "ask"
         if self.acp and self.acp.tool_running():
             return "working"
         if self._working or self._waiting:
             return "thinking"
-        if self._send_status or self._send_status_or_note():
+        if self._send_status or (self.link.trouble() if self.link else getattr(self, "_failed_note", "")):
             return "offline"
         return "idle"
 

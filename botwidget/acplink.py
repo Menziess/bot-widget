@@ -353,6 +353,11 @@ class AcpLink:
             self.stopped = False
             self._note = ""
 
+    def trouble(self) -> str:
+        """Why the link cannot answer, or "". A cancel, the context meter and a job count are notes, not trouble."""
+        with self._lock:
+            return self.failed
+
     def note(self) -> str:
         """A grey line under the conversation: why it stopped, that a send is unsure, or how full the
         context is. A running background job adds a short count, and nothing else."""

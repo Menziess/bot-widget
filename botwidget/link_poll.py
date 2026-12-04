@@ -80,6 +80,10 @@ class PolledLink:
             self._wait_over(self.now())
             return self.status or self.unsure
 
+    def trouble(self) -> str:
+        """Why the link cannot answer, or "": everything this link says under the conversation is about that."""
+        return self.note()
+
     def chat(self) -> dict:
         """The conversation so far, and what is still coming."""
         with self._lock:
