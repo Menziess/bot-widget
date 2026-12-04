@@ -323,14 +323,10 @@ def build(store, bot: str, model_window: int = 0, model=None, workspace: str | N
     except Exception:
         results = []  # a store without the table must not break the turn
     if isinstance(results, list) and results:
-        # Compress each result to the lines relevant to the current task (the newest user
-        # message), so a long tool output costs the model only the part it needs.
-        from harness.agent.spill import compress
-        query = next((m["text"] for m in reversed(store.messages(limit=20)) if m["role"] == "user"), "")
         pool = int(max(budget - used, 0) * RESULT_SHARE)
         lines: list[str] = []
         for item in reversed(results):  # newest first: they get the room
-            shown = compress(item["shown"], query)
+            shown = item["shown"]
             if len(shown) <= pool:
                 pool -= len(shown)
                 lines.append(f"[{item['name']}]\n{shown}")

@@ -11,7 +11,6 @@ when a new one is written, default 7).
 
 import hashlib
 import os
-import re
 import tempfile
 import time
 
@@ -76,46 +75,3 @@ def spill(text: str, name: str = "tool") -> tuple[str, str]:
              f"read_file (offset and limit are line numbers) or search it with rg."
              if path else "The rest could not be saved.")
     return f"{head}\n[... {omitted} characters omitted. {where} ...]\n{tail}", path
-
-
-# Query words too common to be a relevance signal on their own.
-_STOPWORDS = frozenset("""the a an and or but is are was were be been being to of in on at for with from by
-as that this these those it its not no yes do does did done have has had having i you he she we they
-them his her our your my me us if then than so such can could will would should may might must shall
-about into over under between during before after above below out off up down again further once here
-there when where why how all any both each few more most other some nor only own same too very just
-now also""".split())
-
-
-def compress(text: str, query: str = "") -> str:
-    """Keep only the lines of *text* that are relevant to *query*, by a keyword heuristic.
-
-    Returns *text* unchanged when it is short (5 lines or fewer), when *query* holds no distinctive
-    word, or when nothing would be dropped. Otherwise keeps the lines that match a query word, always
-    keeps the first and last line (so head and tail survive) and any line that points at the full-output
-    file, and adds a note with the number of dropped lines.
-
-    shortcut: substring match, not semantic; upgrade to embedding similarity if relevance is too crude.
-    """
-    if not isinstance(text, str) or not query:
-        return text
-    lines = text.split("\n")
-    if len(lines) <= 5:
-        return text
-    words = {w for w in re.split(r"\W+", query.lower()) if len(w) >= 4 and w not in _STOPWORDS}
-    if not words:
-        return text
-    last = len(lines) - 1
-    matched = [line for line in lines if any(w in line.lower() for w in words)]
-    if not matched:
-        return text  # nothing relevant: show everything rather than a filtered version
-    kept = []
-    for index, line in enumerate(lines):
-        lower = line.lower()
-        if index == 0 or index == last or "full output" in lower or any(w in lower for w in words):
-            kept.append(line)
-    if len(kept) == len(lines):
-        return text
-    omitted = len(lines) - len(kept)
-    note = f"[... {omitted} line{'s' if omitted != 1 else ''} omitted as not relevant. Full output: read_file or rg ...]"
-    return "\n".join(kept + [note])
