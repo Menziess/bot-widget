@@ -175,7 +175,7 @@ class Store(unittest.TestCase):
         store.add("tool", "write_file: declined by the user; nothing was done")
         built = context.build(store, "Test")
         self.assertEqual([message["role"] for message in built],
-                         ["system", "user", "assistant", "user"],
+                         ["system", "system", "system", "user", "assistant", "user"],
                          "a tool outcome rides on a user turn, never as a system line mid-chat")
         self.assertIn("write_file: declined", built[-1]["content"])
 
@@ -224,8 +224,8 @@ class Context(unittest.TestCase):
         store.set_summary("They like short answers.")
         store.set("facts", "The bot is called Test.")
         built = context.build(store, "T")
-        self.assertIn("They like short answers.", built[0]["content"])
-        self.assertIn("The bot is called Test.", built[0]["content"])
+        self.assertIn("They like short answers.", built[1]["content"])
+        self.assertIn("The bot is called Test.", built[2]["content"])
         self.assertEqual(built[-1]["content"], "line 3")
 
     def test_only_the_older_half_is_summarised_and_the_newest_turns_are_left_alone(self):
