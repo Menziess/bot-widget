@@ -383,7 +383,11 @@ the normal KEEP/DROP gate:
   (https://x.com/julius_brussee/status/2127249965244391780).
 - **Raw transcript next to condensation** (feature): keep the full raw turn log on disk and give the agent a
   search/recall tool over it, so the condensation-on-API-refusal summary (5dfe270) does not lose facts
-  (https://x.com/jjpcodes/status/2128187715921613170).
+  (https://x.com/jjpcodes/status/2128187715921613170). Indexing (Stefan, 4 Dec 2026 17:55): each turn is a row in
+  SQLite with an FTS5 (BM25) index over its text, plus structured columns for tool name, file paths touched,
+  error/exit code and step number. One tool, `search_log(query, filters)`, returns the top snippets with turn ids;
+  a second call, `read_turn(id)`, returns the raw turn. A small embedding index for semantic search is a separate
+  follow-up, only if FTS recall falls short in the eval.
 - **Stable cache prefix** (efficiency): keep the system prompt and tool definitions byte-identical at the front of
   every request to maximise prompt-cache hits; merge with the cache-tagging item where they overlap
   (https://x.com/_avichawla/status/2126972446658163129).
