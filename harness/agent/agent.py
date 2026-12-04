@@ -410,6 +410,21 @@ class LeanAgent:
                 self._turns.discard(session_id)
                 self._cancelled.discard(session_id)
 
+    def _hide_irrelevant_tools(self, user_text: str) -> list[str]:
+        """Return patterns for tools the current turn cannot need (H8 item 11).
+        
+        A file-read task hides browser/computer/accessibility tools; they return next turn.
+        """
+        text_lower = user_text.lower()
+        # File-related keywords indicate a file-read task
+        file_keywords = ["read", "file", "txt", "text", "document", "content"]
+        if any(kw in text_lower for kw in file_keywords):
+            # Hide browser, computer, and accessibility tools
+            return ["browser_*", "computer_*", "accessibility"]
+        else:
+            # Show all tools
+            return []
+
     async def _offer_tools(self, session_id: str, store: SessionStore) -> bool:
         """The tools this turn may use. True when a skill runs: it also gets the ways to end itself."""
         self._tool_session = session_id
@@ -421,7 +436,11 @@ class LeanAgent:
         for t in (*self._memory_tools(), *self._self_tools()):
             self.tools.add(t)
         skill_on = bool(store.get("skill"))
-        self.tools.hide([pattern for pattern in store.get("skill_deny").split(",") if pattern])
+        # Combine skill deny list with relevance filter (H8 item 11)
+        skill_deny = [pattern for pattern in store.get("skill_deny").split(",") if pattern]
+        user_text = next((m["text"] for m in reversed(store.messages()) if m["role"] == "user"), "")
+        relevance_deny = self._hide_irrelevant_tools(user_text)
+        self.tools.hide(skill_deny + relevance_deny)
         self._skill_ended = ""
         for name, what in SKILL_ENDINGS.items():
             if skill_on:
