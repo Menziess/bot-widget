@@ -298,6 +298,7 @@ class Tools:
         self.workspace = workspace  # realpath or None
         self.permission = permission
         self.hidden: set[str] = set()  # tools the model is not offered right now, for the skill that runs
+        self._specs: list[dict] | None = None  # cached tool-spec list, invalidated by hide()
         self._edit = None  # EditStore for undo
         self._stack = AsyncExitStack()
         self._session = None
@@ -368,11 +369,15 @@ class Tools:
         return None if name in self.hidden else self.tools.get(name)
 
     def specs(self) -> list[dict]:
-        return [tool.spec() for tool in self.tools.values() if tool.name not in self.hidden]
+        if self._specs is not None:
+            return self._specs
+        self._specs = [tool.spec() for tool in self.tools.values() if tool.name not in self.hidden]
+        return self._specs
 
     def hide(self, patterns: list[str]) -> None:
         """Hide the tools that match these names or globs; an empty list shows everything again."""
         self.hidden = {name for name in self.tools if any(fnmatch.fnmatchcase(name, pattern) for pattern in patterns)}
+        self._specs = None  # invalidate cache
 
     async def close(self) -> None:
         await self._stack.aclose()

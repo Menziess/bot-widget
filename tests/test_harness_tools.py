@@ -48,6 +48,42 @@ class Builtins(unittest.TestCase):
                         "writes and shell must require permission")
 
 
+class SpecCache(unittest.TestCase):
+    """Specs should be cached and only recomputed when hide() changes the set."""
+
+    def test_two_consecutive_specs_calls_share_the_same_bytes(self):
+        """Consecutive steps on the same tool set must get the exact same tool-spec bytes."""
+        tools = Tools(workspace="/tmp")
+        first = tools.specs()
+        second = tools.specs()
+        self.assertIs(first, second, "two specs() calls on an unchanged Tools return the same object")
+
+    def test_hide_invalidates_the_cache(self):
+        """After hide(), specs() must return a new list reflecting the hidden tools."""
+        tools = Tools(workspace="/tmp")
+        first = tools.specs()
+        first_ids = {spec["function"]["name"] for spec in first}
+        tools.hide(["read_file", "list_dir"])
+        second = tools.specs()
+        self.assertIsNot(first, second, "hide() must invalidate the cache")
+        second_ids = {spec["function"]["name"] for spec in second}
+        self.assertNotIn("read_file", second_ids)
+        self.assertNotIn("list_dir", second_ids)
+
+    def test_hide_with_empty_list_restores_all_tools(self):
+        """hide([]) clears hidden and returns a fresh full list."""
+        tools = Tools(workspace="/tmp")
+        hidden = tools.specs()
+        tools.hide(["read_file"])
+        restored = tools.specs()
+        self.assertIsNot(hidden, restored)
+        self.assertNotIn("read_file", {s["function"]["name"] for s in restored})
+        tools.hide([])
+        back = tools.specs()
+        self.assertIsNot(restored, back, "hide([]) rebuilds too")
+        self.assertIn("read_file", {s["function"]["name"] for s in back})
+
+
 class ContextMeter(unittest.TestCase):
     def test_the_meter_reports_the_request_against_the_window(self):
         from harness.agent import context
