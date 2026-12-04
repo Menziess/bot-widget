@@ -71,6 +71,36 @@ def tool_title(name: str, arguments: dict) -> str:
     return f"{name}: " + ", ".join(f"{key}={value}" for key, value in arguments.items())
 
 
+# ── Per-turn tool relevance (H8 item 11) ─────────────────────────────
+# One shared domain→hide-pattern table. A user message that matches a domain cue gets the
+# matching tool families hidden for that request. The next turn starts with a fresh set.
+
+_DOMAIN_CUES: list[tuple[str, tuple[str, ...]]] = [
+    # (tool glob patterns to hide, cue words/phrases that trigger the hiding)
+    (  # file-read task → hide browser and desktop-interaction tools
+        ("browser_*", "computer_*", "accessibility"),
+        ("lees bestand", "lees het bestand", "read file", "read the file", "open bestand", "open het bestand",
+         "read a file", "read the file", "bestand lezen", "lees .txt", "lees .md", "lees .py", "lees .json",
+         "cat ", "wat staat er in het bestand", "what is in the file", "wat staat in het bestand"),
+    ),
+    (  # browser task → hide file and desktop tools
+        ("read_file", "list_dir", "write_file", "delete_file", "computer_*", "accessibility"),
+        ("browser", "open chrome", "tab ", "tabs", "navigeer naar", "navigate to", "ga naar", "go to",
+         "surf ", "browse ", "webpagina", "web page", "website"),
+    ),
+]
+
+
+def _relevance_patterns(user_text: str) -> list[str]:
+    """Glob patterns for tools the current turn cannot need, based on domain cues in the user message."""
+    lowered = user_text.lower()
+    patterns: list[str] = []
+    for hide_globs, cues in _DOMAIN_CUES:
+        if any(cue in lowered for cue in cues):
+            patterns.extend(hide_globs)
+    return patterns
+
+
 BRIEF_PROMPT = ("Write down what a helper needs from this conversation to carry out the user's last request: facts, "
                 "names, dates and decisions that matter. Leave out the rest. At most 120 words, plain text.")
 SKILL_IDLE_S = 600  # a skill that waited this long for the user is over; the chat answers
@@ -421,7 +451,9 @@ class LeanAgent:
         for t in (*self._memory_tools(), *self._self_tools()):
             self.tools.add(t)
         skill_on = bool(store.get("skill"))
-        self.tools.hide([pattern for pattern in store.get("skill_deny").split(",") if pattern])
+        skill_deny = [pattern for pattern in store.get("skill_deny").split(",") if pattern]
+        user_text = next((m["text"] for m in reversed(store.messages()) if m["role"] == "user"), "")
+        self.tools.hide(skill_deny + _relevance_patterns(user_text))
         self._skill_ended = ""
         for name, what in SKILL_ENDINGS.items():
             if skill_on:

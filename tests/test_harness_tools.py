@@ -256,5 +256,70 @@ class Turns(unittest.IsolatedAsyncioTestCase):
         self.assertTrue({"read_file", "list_dir"} <= offered or "search" in offered)
 
 
+class PerTurnToolFilter(unittest.IsolatedAsyncioTestCase):
+    """H8 item 11: tools the turn cannot need are hidden for that request and restored next turn."""
+
+    def setUp(self):
+        self.folder = tempfile.mkdtemp()
+        self.addCleanup(shutil.rmtree, self.folder, True)
+        self.model = FakeModel("Klaar.")
+        self.addCleanup(self.model.close)
+
+    def client(self, **env) -> AcpClient:
+        return AcpClient(*AGENT.split(), cwd=ROOT,
+                         env={"HARNESS_BOT": "Test", "HARNESS_MODEL_BASE_URL": self.model.base_url,
+                              "HARNESS_MODEL": "fake-model", "HARNESS_AGENT_DIR": self.folder,
+                              "HARNESS_WORKSPACE": self.folder, **env})
+
+    async def test_file_read_task_hides_browser_and_computer_tools(self):
+        """A user message that says "read a file" hides browser_*, computer_*, and accessibility."""
+        async with self.client() as client:
+            await client.start()
+            await client.prompt("Lees het bestand note.txt")
+        offered = {tool["function"]["name"] for tool in self.model.requests[-1]["tools"]}
+        for name in offered:
+            self.assertFalse(name.startswith("browser_"), f"{name} should be hidden for a file-read turn")
+            self.assertFalse(name.startswith("computer_"), f"{name} should be hidden for a file-read turn")
+            self.assertNotEqual(name, "accessibility", "accessibility should be hidden for a file-read turn")
+        self.assertIn("read_file", offered, "file-read tools must stay visible")
+
+    async def test_browser_task_hides_file_tools(self):
+        """A user message about browsing hides read_file, list_dir, write_file, etc."""
+        async with self.client() as client:
+            await client.start()
+            await client.prompt("Open de browser en ga naar google.nl")
+        offered = {tool["function"]["name"] for tool in self.model.requests[-1]["tools"]}
+        self.assertNotIn("read_file", offered, "read_file should be hidden for a browser turn")
+        self.assertNotIn("list_dir", offered, "list_dir should be hidden for a browser turn")
+        self.assertNotIn("write_file", offered, "write_file should be hidden for a browser turn")
+        self.assertTrue({"browser_tabs", "browser_read"} & offered,
+                        "browser tools must stay visible")
+
+    async def test_after_turn_hidden_tools_are_restored(self):
+        """After a turn that hid tools, the next turn offers the full set again."""
+        async with self.client() as client:
+            await client.start()
+            await client.prompt("Lees het bestand note.txt")
+        offered_first = {tool["function"]["name"] for tool in self.model.requests[-1]["tools"]}
+        self.assertNotIn("browser_tabs", offered_first)
+        # Second turn with a different topic: full set returns.
+        async with self.client() as client2:
+            await client2.start()
+            await client2.prompt("Welke tabs zijn open in Chrome?")
+        offered_second = {tool["function"]["name"] for tool in self.model.requests[-1]["tools"]}
+        self.assertIn("browser_tabs", offered_second, "browser tools restored on the next turn")
+
+    async def test_no_cue_hides_nothing(self):
+        """A message with no domain cue leaves all tools visible."""
+        async with self.client() as client:
+            await client.start()
+            await client.prompt("Hallo, hoe gaat het?")
+        offered = {tool["function"]["name"] for tool in self.model.requests[-1]["tools"]}
+        self.assertIn("read_file", offered)
+        self.assertIn("browser_tabs", offered)
+        self.assertIn("computer_click", offered)
+        self.assertIn("accessibility", offered)
+
+
 if __name__ == "__main__":
     unittest.main()
