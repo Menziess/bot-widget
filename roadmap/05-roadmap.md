@@ -270,6 +270,10 @@ Open:
 - A closing "is the goal reached?" nudge after tool turns passed `start_stack` in 2 of 6 runs, cost a model call on every tool turn and broke 19 scripted tests. Dropped; the patch is not kept. `PROMISE` is still a word list, and "Even geduld tot…" is not in it.
 - Runs on the local model differ a lot (the same task went from 4 of 6 to 1 of 6 with no relevant change). Judge a change on 10 runs per side, not 5.
 
+### Owner findings, 2026-12-04 (onboarding)
+
+Open: the first-run face is a fake bot that tells the user to install Grok Bot or OpenBot. Once a connection exists (for example llama.cpp), the user can already start, so from then on the face should open the /bots page instead of the install instructions.
+
 ## Where to start (historical)
 
 The spike in phase 0 costs the least and answers the largest unknown, which is how well existing agents behave through ACP. Everything after it depends on that answer.
