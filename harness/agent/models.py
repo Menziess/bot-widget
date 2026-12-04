@@ -4,7 +4,6 @@ local server speaks, from Ollama and LM Studio to DeepSeek and OpenAI.
 Only the standard library is used, so the agent starts with nothing but python and its own code.
 """
 
-import hashlib
 import json
 import socket
 import time
@@ -74,11 +73,7 @@ class ChatCompletions:
         self.model_owned_by = ""
 
     def _request(self, messages: list[dict], stream: bool, tools: list[dict] | None = None, tool: str = ""):
-        coalesced = coalesce_system_messages(messages)
-        payload: dict = {"model": self.model, "messages": coalesced, "stream": stream}
-        cache_key = self._cache_key(coalesced)
-        if cache_key:
-            payload["continuous_prompt_cache_key"] = cache_key
+        payload = {"model": self.model, "messages": coalesce_system_messages(messages), "stream": stream}
         if tools:
             payload["tools"] = tools
             if tool:
@@ -88,19 +83,6 @@ class ChatCompletions:
         body = json.dumps(payload).encode()
         return urllib.request.Request(f"{self.base_url}/chat/completions", data=body,
                                       headers=self._headers({"Content-Type": "application/json"}))
-
-    @staticmethod
-    def _cache_key(messages: list[dict]) -> str | None:
-        """A hash of the system block content, so providers cache the stable prefix.
-
-        Only the first role=system message is used — it is the bot identity, runtime
-        facts, and (when present) workspace rules, all of which stay byte-identical
-        between turns.  When there is no system message the cache key is omitted.
-        """
-        system = next((m["content"] for m in messages if m.get("role") == "system"), None)
-        if not system:
-            return None
-        return hashlib.sha256(system.encode()).hexdigest()
 
     def _headers(self, headers: dict | None = None) -> dict:
         """llama.cpp (--api-key) answers 401 on /models and /props without the Bearer key, and the
