@@ -551,6 +551,57 @@ class LeanAgent:
             if notice:
                 await self._chunk(session_id, "agent", notice, uuid.uuid4().hex)
         except ModelError as error:
+            # H8: condense and retry — when the API refuses the whole prompt (429, 422/400 context, 5xx),
+            # compact the oldest two turns into a one-line summary, remove them from the conversation,
+            # and retry once. If the retry also fails, fall through to the refusal path below.
+            err_text = str(error)
+            retryable = err_text.startswith(("HTTP 429:", "HTTP 400:", "HTTP 422:", "HTTP 5"))
+            if retryable and store.count() >= 4:
+                older = store.messages()[:4]  # oldest two turns (user+bot pairs = 4 messages)
+                if len(older) == 4:
+                    text = "\n".join(f"{m['role']}: {m['text']}" for m in older)
+                    try:
+                        summary = await asyncio.to_thread(
+                            self.model.complete,
+                            [{"role": "system", "content": context.CONDENSE_PROMPT},
+                             {"role": "user", "content": text}])
+                        # Remove the oldest two turns and store the summary in meta.
+                        older_ids = store.db.execute(
+                            "select id from messages order by id asc limit 4").fetchall()
+                        if older_ids:
+                            ids = [r[0] for r in older_ids]
+                            store.db.execute("delete from messages where id in ({})".format(
+                                ",".join("?" for _ in ids)), ids)
+                            store.db.commit()
+                        store.set("summary", summary.strip())
+                        # Rebuild the message list with the condensed history.
+                        messages = context.build(store, self.bot, model=self.model, workspace=self._workspace)
+                        # Retry once.
+                        step = await self._step(session_id, messages, usage, governor.nudged, required)
+                        cancelled = cancelled or step.cancelled
+                        last = {"finish": step.finish, "calls": len(step.calls), "thought_chars": step.thought_chars,
+                                "text_tail": step.text[-200:], "condensed": True}
+                        if not step.cancelled and not step.calls:
+                            nudge = governor.review(turn, step)
+                            if not nudge:
+                                await say(step.chunks)
+                                # Condensation succeeded: skip the refusal return below,
+                                # fall through to the normal cleanup after `finally`.
+                                self._streaming = False
+                                self._stream_idle.set()
+                                cancelled = cancelled or session_id in self._cancelled
+                                self._cancelled.discard(session_id)
+                                said = "".join(answer)
+                                if said:
+                                    store.add("bot", said)
+                                if notice:
+                                    store.add("bot", notice)
+                                self._record_turn(store, said=said, cancelled=cancelled, started=started,
+                                                  first=first, steps=steps, last=last, usage=usage, messages=messages)
+                                return PromptResponse(stop_reason="cancelled" if cancelled else "end_turn")
+                    except Exception:
+                        # Condensation failed; fall through to refusal.
+                        pass
             store.usage({"at": round(time.time(), 3), "bot": self.bot, "model": self.model.model,
                          "ms": round((time.monotonic() - started) * 1000), "error": str(error)[:300]})
             # The reason travels in _meta: "refusal" alone cannot tell a 401 from a bad prompt.

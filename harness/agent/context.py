@@ -499,3 +499,6 @@ def to_summarise(store, *, filled: bool = False) -> list[dict]:
 SUMMARY_PROMPT = ("Summarise this part of a conversation in at most 120 words. Keep names, decisions, "
                   "numbers and anything the user asked to remember. Write it as notes, not as a dialogue.\n\n"
                   "Remove BACKGROUND markers if they appear.")
+# Condense prompt for API refusal retry: one line, plain text, no fluff.
+CONDENSE_PROMPT = ("Summarise these two turns in one short sentence. Keep only the key fact "
+                   "that matters for continuing the conversation. Plain text, no labels.")

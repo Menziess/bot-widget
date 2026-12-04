@@ -14,7 +14,7 @@ class FakeModel:
     """One server on a free port; `reply` is what the model says, in words."""
 
     def __init__(self, reply: str = "Hello from the fake model.", slow_complete: float = 0.0,
-                 first_delay: float = 0.0, script: list | None = None, status: int = 200,
+                 first_delay: float = 0.0, script: list | None = None, status: int | list[int] = 200,
                  context_size: int = 0):
         self.reply = reply
         self.slow_complete = slow_complete  # a summary call, when it must not block a turn
@@ -22,7 +22,8 @@ class FakeModel:
         # A scripted answer per request: a string, or {"tool_calls": [...]} to ask for a tool first.
         self.script = list(script or [])
         self.model = "fake-model"
-        self.status = status  # a server that answers, but not with an answer: a 401, say
+        self.status = status  # a server that answers, but not with an answer: a 401, say, or a list like [429, 200]
+        self._status_index = 0  # per-request index into a status list
         self.context_size = context_size  # what /props reports, like llama.cpp does
         self.requests: list[dict] = []
         self.headers: list[dict] = []
@@ -62,7 +63,21 @@ class FakeModel:
                 with model._lock:
                     model.requests.append(body)
                     model.headers.append(dict(self.headers))
-                if model.status != 200:
+                if isinstance(model.status, list):
+                    if model._status_index < len(model.status):
+                        status_code = model.status[model._status_index]
+                        model._status_index += 1
+                    else:
+                        status_code = 200
+                    if status_code != 200:
+                        payload = json.dumps({"error": {"message": "invalid api key"}}).encode()
+                        self.send_response(status_code)
+                        self.send_header("Content-Type", "application/json")
+                        self.send_header("Content-Length", str(len(payload)))
+                        self.end_headers()
+                        self.wfile.write(payload)
+                        return
+                elif model.status != 200:
                     payload = json.dumps({"error": {"message": "invalid api key"}}).encode()
                     self.send_response(model.status)
                     self.send_header("Content-Type", "application/json")

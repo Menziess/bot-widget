@@ -453,6 +453,40 @@ class Turns(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(turn.stop_reason, "refusal")
         self.assertIn("401", turn.error, "a refusal alone cannot tell a 401 from a bad prompt")
 
+    async def test_a_429_condenses_oldest_turns_and_retries(self):
+        """When the API refuses with 429, the oldest two turns are summarized, removed, and the
+        request is retried once. If the retry succeeds, the answer flows through — not refusal."""
+        import time as clock
+
+        self.model.status = [200, 200, 429, 200]  # first two succeed, third fails, condensation+retry succeed
+        async with self.client() as client:
+            await client.start()
+            # Give the session some history so there are older turns to condense.
+            await client.prompt("eerste opdracht")
+            await client.prompt("tweede opdracht")
+            # Now send a prompt that hits 429 on the first try; condensation should kick in.
+            started = clock.monotonic()
+            turn = await client.prompt("derde opdracht")
+        self.assertEqual(turn.stop_reason, "end_turn",
+                         "429 should trigger condensation and retry, not refusal")
+        took = clock.monotonic() - started
+        self.assertLess(took, 5.0, "condensation and retry should be fast")
+        # The answer should contain words from the normal reply, proving the retry succeeded.
+        text = "".join(update.text for update in turn.updates if update.kind == "text")
+        self.assertIn("Antwoord in twee", text, "the retried request should have produced a real answer")
+        # The store should now have a summary of the oldest two turns.
+        store = SessionStore(self.folder)
+        self.addCleanup(store.close)
+        self.assertNotEqual(store.summary, "", "condensation should have stored a summary of the oldest turns")
+        # The oldest two turns should not appear verbatim in the conversation anymore.
+        messages = store.messages()
+        msg_texts = [m["text"] for m in messages]
+        self.assertNotIn("eerste opdracht", msg_texts, "oldest turn should have been removed by condensation")
+        self.assertNotIn("tweede opdracht", msg_texts, "second oldest turn should have been removed by condensation")
+        # The latest messages should still be there.
+        self.assertIn("derde opdracht", msg_texts[-2],
+                      "the newest user message is still in the store")
+
     async def test_a_summary_never_delays_the_turn_that_triggers_it(self):
         self.model.slow_complete = 3.0  # a summary that takes three seconds
         async with self.client() as client:
