@@ -237,8 +237,9 @@ class BotForm(unittest.TestCase):
         self.assertIn("http", acp_bots.commit({**blank, "name": "Ada", "base_url": "ftp://x"}, [])[1])
         self.assertIn("model", acp_bots.commit(
             {**blank, "name": "Ada", "base_url": "http://x", "model": ""}, [])[1])
-        self.assertIn("key", acp_bots.commit(
-            {**blank, "name": "Ada", "base_url": "http://x", "model": "m", "key_file": ""}, [])[1])
+        saved, error = acp_bots.commit(
+            {**blank, "name": "Ada", "base_url": "http://x", "model": "m", "key_file": ""}, [])
+        self.assertEqual((error, saved[0]["key_file"]), ("", ""), "a service without a key needs no key file")
         self.assertIn("face", acp_bots.commit({**blank, "name": "Ada", "face": "nope"}, [])[1])
         self.assertIn("colour", acp_bots.commit({**blank, "name": "Ada", "color": "nope"}, [])[1])
         self.assertIn("id", acp_bots._entry({**blank, "name": "Ada", "stored_id": "ada"}, None, {"ada"})[1])
@@ -261,8 +262,9 @@ class BotForm(unittest.TestCase):
         self.assertIn("http", acp_bots.commit_connection({**base, "name": "A", "base_url": "nope"}, [])[1])
         self.assertIn("model", acp_bots.commit_connection(
             {**base, "name": "A", "base_url": "http://x", "model": ""}, [])[1])
-        self.assertIn("key", acp_bots.commit_connection(
-            {**base, "name": "A", "base_url": "http://x", "model": "m", "key_file": ""}, [])[1])
+        saved, error = acp_bots.commit_connection(
+            {**base, "name": "A", "base_url": "http://x", "model": "m", "key_file": ""}, [])
+        self.assertEqual((error, saved[0]["key_file"]), ("", ""), "a service without a key needs no key file")
         made, error = acp_bots.commit_connection({**base, "name": "A"}, [])
         self.assertEqual(error, "")
         self.assertEqual(acp_bots.cycle_connection("nope", made), made[0]["id"])

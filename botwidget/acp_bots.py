@@ -58,7 +58,7 @@ def fields_of(bot: dict) -> dict:
             "connection": bot.get("connection") or "",
             "base_url": env.get("HARNESS_MODEL_BASE_URL") or DEFAULT_BASE,
             "model": env.get("HARNESS_MODEL") or DEFAULT_MODEL,
-            "key_file": bot.get("key_file") or DEFAULT_KEY,
+            "key_file": bot.get("key_file") or "",
             "command": bot.get("command") or "",
             "workspace": ws, "workspace_permissions": ws_perm}
 
@@ -116,8 +116,6 @@ def _entry(fields: dict, previous: dict | None, taken: set) -> tuple:
     if not model:
         return None, "A bot needs a model name."
     key_file = str(fields.get("key_file") or "").strip()
-    if not key_file:
-        return None, "A bot needs a key file. The file holds the key; this form only keeps the path."
     face, color = str(fields.get("face") or ""), str(fields.get("color") or "")
     # Empty keeps the seed's face. Filling in nuage here would repaint the bot on a plain save.
     if face and face not in FACES:
@@ -305,7 +303,7 @@ def first_connection(existing) -> str:
 def fields_of_connection(row: dict) -> dict:
     return {"id": row.get("id") or "", "stored_id": row.get("id") or "", "name": row.get("name") or "",
             "base_url": row.get("base_url") or DEFAULT_BASE, "model": row.get("model") or DEFAULT_MODEL,
-            "key_file": row.get("key_file") or DEFAULT_KEY}
+            "key_file": row.get("key_file") or ""}
 
 
 def cycle_connection(current: str, existing) -> str:
@@ -328,8 +326,6 @@ def commit_connection(fields: dict, existing) -> tuple:
     if not model:
         return None, "A connection needs a model name."
     key_file = str(fields.get("key_file") or "").strip()
-    if not key_file:
-        return None, "A connection needs a key file. The file holds the key; this form only keeps the path."
     rows = public_connections(existing)
     stored = str(fields.get("stored_id") or "").strip()
     taken = {row["id"] for row in rows if row["id"] != stored}
