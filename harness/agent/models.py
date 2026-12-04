@@ -4,7 +4,6 @@ local server speaks, from Ollama and LM Studio to DeepSeek and OpenAI.
 Only the standard library is used, so the agent starts with nothing but python and its own code.
 """
 
-import hashlib
 import json
 import socket
 import time
@@ -62,25 +61,6 @@ def http_error(error: urllib.error.HTTPError, key: str = "") -> ModelError:
     return ModelError(f"HTTP {error.code}: {detail}{hint}")
 
 
-def _cache_key(messages: list[dict]) -> str | None:
-    """A hash of the stable prefix: all system messages before the first user message.
-
-    Providers that support prompt_cache_key (OpenAI, Anthropic through compatibility layers) can hit
-    their cache when the key repeats. The stable prefix is everything before the first non-system
-    message, which context.py build() keeps byte-identical between turns when nothing changes.
-    """
-    prefix: list[str] = []
-    for message in messages:
-        if message.get("role") == "system":
-            prefix.append(message.get("content") or "")
-        else:
-            break  # first non-system message ends the stable prefix
-    if not prefix:
-        return None
-    text = "\n\n".join(prefix)
-    return hashlib.sha256(text.encode()).hexdigest()[:16]
-
-
 class ChatCompletions:
     def __init__(self, base_url: str, model: str, api_key: str = "", timeout: float = 300):
         self.base_url = base_url.rstrip("/")
@@ -93,17 +73,13 @@ class ChatCompletions:
         self.model_owned_by = ""
 
     def _request(self, messages: list[dict], stream: bool, tools: list[dict] | None = None, tool: str = ""):
-        coalesced = coalesce_system_messages(messages)
-        payload = {"model": self.model, "messages": coalesced, "stream": stream}
+        payload = {"model": self.model, "messages": coalesce_system_messages(messages), "stream": stream}
         if tools:
             payload["tools"] = tools
             if tool:
                 payload["tool_choice"] = {"type": "function", "function": {"name": tool}}
         if stream:
             payload["stream_options"] = {"include_usage": True}
-        cache_key = _cache_key(coalesced)
-        if cache_key:
-            payload["prompt_cache_key"] = cache_key
         body = json.dumps(payload).encode()
         return urllib.request.Request(f"{self.base_url}/chat/completions", data=body,
                                       headers=self._headers({"Content-Type": "application/json"}))
