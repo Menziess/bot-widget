@@ -375,6 +375,22 @@ names, descriptions and paths (`harness/agent/workspace.py:996-998`, added throu
 (`agent.py:369`), and only the skill's bot replies are copied back (`agent.py:231-233`). Item 6 could only shrink
 the skill's own session.
 
+Queued after **Cache-aware turn tagging for Anthropic** (Stefan, 4 Dec 2026, via General), in order, each through
+the normal KEEP/DROP gate:
+
+- **Compress tool output** (efficiency): before the model reads a tool result, keep only the lines relevant to the
+  current task, by a heuristic or a tiny local model. Idea from Caveman 5
+  (https://x.com/julius_brussee/status/2127249965244391780).
+- **Raw transcript next to condensation** (feature): keep the full raw turn log on disk and give the agent a
+  search/recall tool over it, so the condensation-on-API-refusal summary (5dfe270) does not lose facts
+  (https://x.com/jjpcodes/status/2128187715921613170).
+- **Stable cache prefix** (efficiency): keep the system prompt and tool definitions byte-identical at the front of
+  every request to maximise prompt-cache hits; merge with the cache-tagging item where they overlap
+  (https://x.com/_avichawla/status/2126972446658163129).
+- **Qwen4 harness adapter** (re-measure): when the Qwen4-35B-A3B OpenCode/Hermes adapter finetune is released,
+  benchmark it as the local model in the harness against plain Qwen4 D, the PC default from 4 Dec 2026
+  (https://x.com/yb2698/status/2128821591211679769). Waits for the release.
+
 Loop log (one line per cycle):
 - 2026-11-27 16:06 Block 7 re-measure (re-measure, feature gate): left out; cause: gate: ; per task (largest token rise first): short_answer steps 1.0->1.0 tokens 4139->4177; compact_without_summary steps 1.0->1.0 tokens 4901->4939; compact_with_summary steps 1.0->1.0 tokens 4356->4394; topic_switch_recall steps 1.8->2.4 tokens 4240->4271; tool_read steps 2.8->2.6 tokens 11811->11068 [4cb988a]
 - 2026-11-27 16:21 LoopDetector extension (feature): dropped; cause: suite or ruff not green after the run: tests: Ran 1568 tests in 136.464s FAILED (failures=4, skipped=2) | ruff: All checks passed! [9d62167]
