@@ -303,11 +303,8 @@ guard. Already present and not rebuilt: `spill.py`, `RESULT_STUB`,
    with the context window the model reports instead of fixed 12 / 6 / 32000.
    Test: a small, the default and a large window give monotonic limits, and an
    unknown window falls back to today's numbers.
-4. **Ack-first.** A request shows a fixed "bezig…" bubble at once, with no model
-   call, and the result arrives as one separate message. The SYSTEM text in
-   `context.py` (lines 16-31) that discourages a short first answer is rewritten
-   to match. Test: the ack appears before any model request and costs no
-   tokens; the result is one message, not appended to the ack.
+4. **Ack-first.** Dropped: a fixed text before the model answers was Dutch-only and ran into the first
+   thought ("bezig…Ik moet"). Sending a message already shows "Thinking" under the face.
 5. **Thumbs-up or silence is a valid outcome.** The `turn.py` `Governor` accepts
    an empty reply or a 👍 as done, and a 👍 clicked in the UI triggers no model
    call. Tests: Governor does not retry or nudge on an empty / 👍 reply; the UI

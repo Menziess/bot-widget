@@ -30,10 +30,10 @@ from harness.teacher import (
 
 class TeacherLoop(unittest.TestCase):
     def test_prompt_names_the_worktree_and_keeps_a_hint(self):
-        text = task_prompt("/tmp/t-teacher/student", "leave", "test_leave_open", hint="gebruik bubble.py")
+        text = task_prompt("/tmp/t-teacher/student", "leave", "test_leave_open", hint="use bubble.py")
         self.assertIn("/tmp/t-teacher/student", text)
         self.assertIn("test_leave_open", text)
-        self.assertIn("gebruik bubble.py", text)
+        self.assertIn("use bubble.py", text)
         self.assertIn(VENV_PYTHON, text)
         self.assertIn(GIT_COMMIT, text)
 

@@ -66,23 +66,23 @@ class Steps(unittest.IsolatedAsyncioTestCase):
         self.assertNotIn("I stopped", text)
 
     async def test_only_the_closing_step_is_the_answer_what_came_before_a_tool_call_is_progress(self):
-        scripts = [[("text", "All done, ik ben klaar."), ("tool_calls", [_call(0, n=1)]), ("finish", "tool_calls")],
-                   [("text", "Het is gelukt."), ("finish", "stop")]]
+        scripts = [[("text", "All done, I am finished."), ("tool_calls", [_call(0, n=1)]), ("finish", "tool_calls")],
+                   [("text", "It worked."), ("finish", "stop")]]
         _agent, _model, text = await self._run(scripts)
-        self.assertEqual(text, "Het is gelukt.")
-        self.assertEqual(_agent.stores[next(iter(_agent.stores))].messages()[-1]["text"], "Het is gelukt.")
+        self.assertEqual(text, "It worked.")
+        self.assertEqual(_agent.stores[next(iter(_agent.stores))].messages()[-1]["text"], "It worked.")
 
     async def test_a_turn_without_a_closing_message_still_shows_the_last_thing_said(self):
-        scripts = [[("text", "Ik zoek het uit."), ("tool_calls", [_call(0, n=1)]), ("finish", "tool_calls")]]
+        scripts = [[("text", "I will look into it."), ("tool_calls", [_call(0, n=1)]), ("finish", "tool_calls")]]
         _agent, _model, text = await self._run(scripts, HARNESS_MAX_STEPS="1")
-        self.assertIn("Ik zoek het uit.", text)
+        self.assertIn("I will look into it.", text)
         self.assertIn("I stopped after 1 steps", text)
 
     async def test_the_answer_and_a_notice_are_separate_messages(self):
-        scripts = [[("text", "Ik zoek het uit."), ("tool_calls", [_call(0, n=1)]), ("finish", "tool_calls")]]
+        scripts = [[("text", "I will look into it."), ("tool_calls", [_call(0, n=1)]), ("finish", "tool_calls")]]
         await self._run(scripts, HARNESS_MAX_STEPS="1")
         chunks = [(u.content.text, u.message_id) for _s, u in self.conn.updates if isinstance(u, AgentMessageChunk)]
-        self.assertEqual([text for text, _id in chunks][0], "Ik zoek het uit.")
+        self.assertEqual([text for text, _id in chunks][0], "I will look into it.")
         self.assertTrue(all(mid for _text, mid in chunks), "every piece says which message it belongs to")
         self.assertEqual(len({mid for _text, mid in chunks}), 2, "the answer and the notice are two messages")
 

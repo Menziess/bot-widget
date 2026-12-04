@@ -187,8 +187,8 @@ class Hermes(unittest.TestCase):
         self.assertEqual(first_line_note(done), "boom")
         self.assertEqual(first_line_note(subprocess.CompletedProcess(["h"], 0, "", "")), "")
         self.assertEqual(first_line_note(subprocess.CompletedProcess(["h"], 1, "", "")), "")
-        self.assertEqual(hermesbot.parse_message('{"content": "  hoi  "}'), "hoi")
-        self.assertEqual(hermesbot.parse_message('{"data": {"text": "diep"}}'), "diep")
+        self.assertEqual(hermesbot.parse_message('{"content": "  hi  "}'), "hi")
+        self.assertEqual(hermesbot.parse_message('{"data": {"text": "deep"}}'), "deep")
         self.assertEqual(hermesbot.parse_message("{nope"), "")
         self.assertEqual(hermesbot.parse_message("nope"), "")
 
@@ -217,36 +217,36 @@ class Hermes(unittest.TestCase):
             proc.kill.assert_called_once()
 
         with mock.patch.object(hermesbot.subprocess, "Popen", side_effect=OSError("missing")):
-            self.assertEqual(hermesbot.run("hoi", 1).rc, 127)
+            self.assertEqual(hermesbot.run("hi", 1).rc, 127)
         popped = mock.Mock()
         popped.args = ["hermes"]
         popped.returncode = 0
         popped.communicate.side_effect = subprocess.TimeoutExpired("h", 1)
         with mock.patch.object(hermesbot.subprocess, "Popen", return_value=popped), \
                 mock.patch.object(hermesbot, "_stop_group"):
-            self.assertIsNone(hermesbot.run("hoi", 1).rc)
+            self.assertIsNone(hermesbot.run("hi", 1).rc)
         popped.communicate.side_effect = None
-        popped.communicate.return_value = ('{"content": "antwoord"}', "")
+        popped.communicate.return_value = ('{"content": "answer"}', "")
         with mock.patch.object(hermesbot.subprocess, "Popen", return_value=popped):
-            result = hermesbot.run("hoi", 1)
+            result = hermesbot.run("hi", 1)
         self.assertEqual(result.data["content"] if False else hermesbot.parse_message(result.note or ""), "")
-        self.assertEqual(json_object(popped.communicate.return_value[0])["content"], "antwoord")
+        self.assertEqual(json_object(popped.communicate.return_value[0])["content"], "answer")
 
         clock = {"t": 0.0}
         link = hermesbot.HermesLink("Ada", now=lambda: clock["t"])
-        payload = {"stdout": '{"content": "antwoord"}', "message": ""}
+        payload = {"stdout": '{"content": "answer"}', "message": ""}
         with mock.patch.object(hermesbot, "run", return_value=hermesbot.Result(0, payload, "")):
-            ok, note = link.send("hoi")
+            ok, note = link.send("hi")
         self.assertTrue(ok)
-        self.assertEqual(link.chat()["messages"][-1]["text"], "antwoord")
+        self.assertEqual(link.chat()["messages"][-1]["text"], "answer")
         with mock.patch.object(hermesbot, "run", return_value=hermesbot.Result(None, None, "")):
-            self.assertTrue(link.send("nog")[0])
+            self.assertTrue(link.send("more")[0])
         self.assertIn("may or may not", link.note())
         with mock.patch.object(hermesbot, "run", return_value=hermesbot.Result(127, None, "")):
-            self.assertFalse(link.send("weg")[0])
+            self.assertFalse(link.send("gone")[0])
         link.resume()
-        with mock.patch.object(hermesbot, "run", return_value=hermesbot.Result(2, None, "nee")):
-            self.assertFalse(link.send("fout")[0])
+        with mock.patch.object(hermesbot, "run", return_value=hermesbot.Result(2, None, "no")):
+            self.assertFalse(link.send("wrong")[0])
         link.stopped = False
         link.request_fetch()
         self.assertTrue(link.due())
@@ -264,7 +264,7 @@ class Hermes(unittest.TestCase):
         # A duplicate answer is not added twice, and an empty body says so.
         link.polling = False
         link.stopped = False
-        link.seen.add(f"{len(link.messages)}@zelfde")
+        link.seen.add(f"{len(link.messages)}@same")
         # _apply keys on the text; feed a text that was just stored by forcing the key path via a fresh link.
         quiet = hermesbot.HermesLink("Ada", now=lambda: 0)
         with mock.patch.object(hermesbot, "run", return_value=hermesbot.Result(0, {"stdout": ""}, "")):
@@ -275,15 +275,15 @@ class Hermes(unittest.TestCase):
         with mock.patch.object(hermesbot, "run", return_value=hermesbot.Result(127, None, "")):
             self.assertFalse(quiet.poll())
             self.assertFalse(quiet.active() and not quiet.polling)
-        with mock.patch.object(hermesbot, "run", return_value=hermesbot.Result(2, None, "nee")):
+        with mock.patch.object(hermesbot, "run", return_value=hermesbot.Result(2, None, "no")):
             self.assertFalse(quiet.poll())
         quiet.stopped = False
         quiet.polling = True
         self.assertFalse(quiet.poll())
         quiet.polling = False
         dup = hermesbot.HermesLink("Ada", now=lambda: 0)
-        dup.seen.add("0@zelfde")
-        with mock.patch.object(hermesbot, "run", return_value=hermesbot.Result(0, {"message": "zelfde"}, "")):
+        dup.seen.add("0@same")
+        with mock.patch.object(hermesbot, "run", return_value=hermesbot.Result(0, {"message": "same"}, "")):
             self.assertFalse(dup.poll())
         dup.waiting_since = 0
         self.assertTrue(dup.waiting)
@@ -294,7 +294,7 @@ class Hermes(unittest.TestCase):
         del dup._last_poll
         self.assertIsNone(dup.last_poll)
         with mock.patch.object(hermesbot, "run", return_value=hermesbot.Result(0, {"response": "via key"}, "")):
-            self.assertEqual(link.send("sleutel")[0], True)
+            self.assertEqual(link.send("key")[0], True)
         self.assertIn("via key", link.chat()["messages"][-1]["text"])
         self.assertFalse(hermesbot.HermesLink("Ada", now=lambda: 0).due())
 
@@ -1191,7 +1191,7 @@ class OpenBotEdges(unittest.TestCase):
         self.assertEqual(openbot._chat_text("nope"), "")
         self.assertEqual(openbot._chat_text('{"source": "routine", "text": "x"}'), "")
         self.assertEqual(openbot._chat_text('{"text": 1}'), "")
-        self.assertEqual(openbot._chat_text('{"text": " hoi "}'), "hoi")
+        self.assertEqual(openbot._chat_text('{"text": " hi "}'), "hi")
         self.assertEqual(openbot.failure_note(""), "The last turn failed.")
         self.assertEqual(openbot.failure_note(None), "The last turn failed.")
         with mock.patch.object(openbot, "DB_FILE", os.path.join(tempfile.mkdtemp(), "missing-dir", "no.db")):
@@ -1288,7 +1288,7 @@ class GrokEdges(unittest.TestCase):
         self.assertEqual(first_line_note(subprocess.CompletedProcess(["g"], 1, "", "")), "")
         self.assertFalse(grokbot.accepted("x"))
         self.assertFalse(grokbot.accepted({"result": {}}))
-        self.assertEqual(grokbot._error({"error": {"message": "nee"}}, "", 1), "nee")
+        self.assertEqual(grokbot._error({"error": {"message": "no"}}, "", 1), "no")
         self.assertEqual(grokbot._error({}, "said so", 1), "said so")
         self.assertIn("unknown", grokbot._error({"delivery": "unknown"}, "", 1))
         self.assertIn("2", grokbot._error({}, "", 2))
@@ -1306,9 +1306,9 @@ class GrokEdges(unittest.TestCase):
             self.assertIsNone(grokbot.run(["bots"], 0.1).rc)
         ordered = grokbot._in_thread_order(
             [None, {"kind": "message", "role": "user", "content": 5}],
-            [{"id": "a", "role": "bot", "text": "hoi"}],
-            [{"role": "user", "text": "wacht"}])
-        self.assertEqual(ordered[0]["text"], "hoi")
+            [{"id": "a", "role": "bot", "text": "hi"}],
+            [{"role": "user", "text": "wait"}])
+        self.assertEqual(ordered[0]["text"], "hi")
         link = grokbot.GrokLink("Ada", now=lambda: 0)
         link.polling = True
         self.assertTrue(link.is_polling)

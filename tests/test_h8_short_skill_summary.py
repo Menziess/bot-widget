@@ -79,7 +79,7 @@ class ShortSkillSummary(unittest.IsolatedAsyncioTestCase):
             [("text", "X" * 200), self.end("wait_for_user")],
             [("text", "Y" * 200), self.end("done")]])
         await self.say(agent, session, "/parking")
-        await self.say(agent, session, "voldoende")
+        await self.say(agent, session, "enough")
         main = agent.stores[session]
         bot_messages = [m for m in main.messages() if m["role"] == "bot"]
         # Main should have at most one summary entry, not both long lines
@@ -92,11 +92,11 @@ class ShortSkillSummary(unittest.IsolatedAsyncioTestCase):
     async def test_short_skill_reply_still_copies(self):
         """A short skill reply still reaches main — the mechanism still works, just bounded."""
         agent, session = await self.agent([
-            [("text", "Klaar."), self.end("done")]])
+            [("text", "Ready."), self.end("done")]])
         await self.say(agent, session, "/parking")
         main = agent.stores[session]
         bot_messages = [m["text"] for m in main.messages() if m["role"] == "bot"]
-        self.assertTrue(any("Klaar" in m for m in bot_messages),
+        self.assertTrue(any("Ready" in m for m in bot_messages),
                         "Short skill reply should still reach main")
 
     async def test_cancelled_skill_does_not_add_to_main(self):

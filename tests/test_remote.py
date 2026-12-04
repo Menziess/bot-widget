@@ -37,8 +37,8 @@ class RemoteTest(unittest.TestCase):
             server = remote.serve(faces)
             try:
                 self.assertEqual(remote._call("")["bots"], ["acp:x"])
-                self.assertTrue(remote._call("send", {"bot": "acp:x", "text": "hoi"})["ok"])
-                self.assertEqual(remote._call("acp:x")["messages"][0]["text"], "hoi")
+                self.assertTrue(remote._call("send", {"bot": "acp:x", "text": "hi"})["ok"])
+                self.assertEqual(remote._call("acp:x")["messages"][0]["text"], "hi")
                 self.assertIn("error", remote._call("nope"))
                 self.assertTrue(remote._call("decide", {"bot": "acp:x", "id": "r1", "accept": True, "by": "claude"})["ok"])
                 self.assertEqual(link.decided, ("r1", True, "cli", "claude"))

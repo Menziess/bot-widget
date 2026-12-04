@@ -171,8 +171,8 @@ class Markdown(unittest.TestCase):
     def test_a_blank_turn_is_skipped(self):
         """Should leave out a turn that has no words."""
         blocks = markdown.conversation_blocks(
-            [{"role": "user", "text": "  "}, {"role": "bot", "text": "hoi"}], "Robo")
-        self.assertEqual(markdown.block_text(blocks), "hoi")
+            [{"role": "user", "text": "  "}, {"role": "bot", "text": "hi"}], "Robo")
+        self.assertEqual(markdown.block_text(blocks), "hi")
 
     def test_block_text_is_plain(self):
         self.assertEqual(markdown.block_text(markdown.md_blocks("**bold** and *italic*")), "bold and italic")
@@ -729,7 +729,7 @@ class BubbleLayout(unittest.TestCase):
 
     def test_a_longer_text_stays_longer_but_not_forever(self):
         from botwidget.theme import BUBBLE_LINGER, BUBBLE_LINGER_MAX
-        short, long_, huge = (bubble.reading_seconds(" ".join(["woord"] * n)) for n in (3, 60, 5000))
+        short, long_, huge = (bubble.reading_seconds(" ".join(["word"] * n)) for n in (3, 60, 5000))
         self.assertGreater(short, BUBBLE_LINGER)
         self.assertGreater(long_, short)
         self.assertEqual(huge, BUBBLE_LINGER_MAX)
@@ -751,7 +751,7 @@ class BubbleLayout(unittest.TestCase):
 
     def test_the_arrow_for_earlier_messages_sits_close_and_never_under_a_dark_panel(self):
         from botwidget.bubble import panel_rects
-        for role, text in (("bot", "Hoi"), ("user", "Hoi")):
+        for role, text in (("bot", "Hi"), ("user", "Hi")):
             blocks = [markdown.role_panel("more"), markdown.plain_block("more")] + \
                 markdown.conversation_blocks([{"role": role, "text": text}], "Bot")
             panels = bubble_layout.bubble_panels(self.measure, blocks)
@@ -763,24 +763,24 @@ class BubbleLayout(unittest.TestCase):
                 self.assertGreater(message_top, chevron_bottom, "the dark panel does not cover the arrow")
 
     def test_plain_text_drops_the_marks_and_keeps_the_shape(self):
-        raw = "Dit is **vet** en `code`.\n\n- punt een\n- punt twee\n\n```\nx = 1\n```\n\n[de site](https://x.nl)!"
+        raw = "This is **bold** and `code`.\n\n- point one\n- point two\n\n```\nx = 1\n```\n\n[the site](https://x.nl)!"
         self.assertEqual(markdown.plain_text(raw),
-                         "Dit is vet en code.\n\n• punt een\n• punt twee\n\nx = 1\n\nde site!")
+                         "This is bold and code.\n\n• point one\n• point two\n\nx = 1\n\nthe site!")
 
     def test_a_single_message_has_no_name_above_it(self):
-        text = markdown.block_text(markdown.conversation_blocks([{"role": "bot", "text": "Hoi daar"}], "Fritsie"))
-        self.assertEqual(text, "Hoi daar")
+        text = markdown.block_text(markdown.conversation_blocks([{"role": "bot", "text": "Hello there"}], "Fritsie"))
+        self.assertEqual(text, "Hello there")
 
     def test_several_messages_each_get_their_name(self):
-        messages = [{"role": "user", "text": "Hoi"}, {"role": "bot", "text": "Hoi daar"}]
+        messages = [{"role": "user", "text": "Hi"}, {"role": "bot", "text": "Hello there"}]
         text = markdown.block_text(markdown.conversation_blocks(messages, "Fritsie"))
-        self.assertEqual(text, "You\nHoi\nFritsie\nHoi daar")
+        self.assertEqual(text, "You\nHi\nFritsie\nHello there")
 
     def test_every_message_panel_knows_its_place_and_its_own_words(self):
         from botwidget.bubble import content_height, panel_rects
-        messages = [{"role": "user", "text": "Eerste"}, {"role": "bot", "text": "Tweede\n\nderde"}]
+        messages = [{"role": "user", "text": "First"}, {"role": "bot", "text": "Second\n\nthird"}]
         panels = bubble_layout.bubble_panels(self.measure, markdown.conversation_blocks(messages, "Bot"))
-        self.assertEqual([p["copy"] for p in panels], ["Eerste", "Tweede\n\nderde"])
+        self.assertEqual([p["copy"] for p in panels], ["First", "Second\n\nthird"])
         rects = panel_rects(panels)
         self.assertEqual(rects[0][0], 0)
         self.assertGreater(rects[1][0], rects[0][0] + rects[0][1], "a gap between the panels")
@@ -910,7 +910,7 @@ class RefusedMessages(unittest.TestCase):
         with mock.patch.object(openbot.urllib.request, "urlopen", side_effect=error), \
                 mock.patch.object(openbot, "api_url", return_value="http://x"), \
                 mock.patch.object(openbot, "read_auth_token", return_value="t"):
-            return openbot.api_post("/v1/agents/a/messages", {"text": "hoi"})
+            return openbot.api_post("/v1/agents/a/messages", {"text": "hi"})
 
     def test_a_bot_with_local_scripts_off_says_what_to_turn_on(self):
         result = self.refused(403, b'{"error":"This agent does not allow local scripts."}')
@@ -1229,7 +1229,7 @@ class BubbleScroll(unittest.TestCase):
         window = self.face.FaceWindow("t", "Test", spot=(300, 400))
         self.addCleanup(window.close_face)
         window._poll_timer.stop()
-        text = "Ja.\n\n" + "Een lange regel. " * 60 + "\n\nZal ik pushen?"
+        text = "Yes.\n\n" + "A long line. " * 60 + "\n\nShall I push?"
         window.bubble.show_blocks(conversation_blocks([{"role": "bot", "text": text}], "Test"), "say")
         import time
         deadline = time.monotonic() + 3
@@ -1275,21 +1275,21 @@ class BubbleWidth(unittest.TestCase):
 
     def test_a_short_answer_keeps_its_natural_width(self):
         from botwidget.theme import BUBBLE_MAX_W
-        self.assertLessEqual(self.width("Ja."), BUBBLE_MAX_W)
+        self.assertLessEqual(self.width("Yes."), BUBBLE_MAX_W)
 
     def test_a_long_answer_gets_a_wider_bubble(self):
         from botwidget.theme import BUBBLE_MAX_W
-        self.assertGreater(self.width("Een lange regel met woorden. " * 80), BUBBLE_MAX_W)
+        self.assertGreater(self.width("A long line with words. " * 80), BUBBLE_MAX_W)
 
     def test_the_bubble_never_takes_more_than_its_share_of_a_small_screen(self):
         from botwidget.theme import BUBBLE_MAX_W
-        self.assertLessEqual(self.width("Een lange regel met woorden. " * 80, screen=(0, 0, 600, 900)), BUBBLE_MAX_W + 40)
+        self.assertLessEqual(self.width("A long line with words. " * 80, screen=(0, 0, 600, 900)), BUBBLE_MAX_W + 40)
 
 
 class BubbleHover(unittest.TestCase):
     """Should show the bubble when pointed at and close it a while after the pointer left."""
 
-    MESSAGES = [{"role": "user", "text": "Klaar?"}, {"role": "bot", "text": "Ja.\n\nZal ik pushen?"}]
+    MESSAGES = [{"role": "user", "text": "Ready?"}, {"role": "bot", "text": "Yes.\n\nShall I push?"}]
 
     @classmethod
     def setUpClass(cls):
@@ -1344,7 +1344,7 @@ class BubbleHover(unittest.TestCase):
         self.assertFalse(self.window.bubble.isVisible())
         self.hover()
         self.assertTrue(self.window.bubble.isVisible())
-        self.assertIn("Zal ik pushen?", self.window.bubble.full_text)
+        self.assertIn("Shall I push?", self.window.bubble.full_text)
 
     def test_it_closes_at_once_when_the_pointer_leaves(self):
         self.hover()
@@ -1509,7 +1509,7 @@ class BubbleHover(unittest.TestCase):
         self.window._seeded = False
         self.window._asked = True
         self.window._last_bot = None
-        self.window._sync_bubble({"messages": [{"role": "user", "text": "Hoi"},
+        self.window._sync_bubble({"messages": [{"role": "user", "text": "Hi"},
                                                {"role": "bot", "text": "Yo"}], "activity": ""})
         self.assertEqual(self.window.bubble.kind, "say")
         self.assertIn("Yo", self.window.bubble.full_text)
@@ -1533,7 +1533,7 @@ class BubbleHover(unittest.TestCase):
         self.window._seeded = True
         self.window._asked = True
         self.window._last_bot = "Yo"
-        self.window._sync_bubble({"messages": [{"role": "user", "text": "Hoi"},
+        self.window._sync_bubble({"messages": [{"role": "user", "text": "Hi"},
                                                {"role": "bot", "text": "Yo"}],
                                   "activity": "thinking"})
         self.assertEqual(self.window.bubble.kind, "say")
@@ -1602,17 +1602,17 @@ class BubbleHover(unittest.TestCase):
 
     def test_a_click_copies_immediately(self):
         from PySide6.QtWidgets import QApplication
-        self.MESSAGES = [{"role": "bot", "text": "Een korte zin."}]
+        self.MESSAGES = [{"role": "bot", "text": "A short sentence."}]
         self.hover()
         bubble = self.window.bubble
-        QApplication.clipboard().setText("eerder")
+        QApplication.clipboard().setText("earlier")
         self.click(0, confirm=False)
-        self.assertEqual(self.clipboard(), "Een korte zin.", "copy is immediate, no confirmation needed")
+        self.assertEqual(self.clipboard(), "A short sentence.", "copy is immediate, no confirmation needed")
         self.assertTrue(bubble._notice.isVisible(), "a 'Copied' notice appears over the message")
         self.assertFalse(bubble._notice.asking, "no ask button when copying directly")
 
     def test_copy_notice_fades_after_animation(self):
-        self.MESSAGES = [{"role": "bot", "text": "Een korte zin."}]
+        self.MESSAGES = [{"role": "bot", "text": "A short sentence."}]
         self.hover()
         bubble = self.window.bubble
         self.click(0, confirm=False)
@@ -1631,7 +1631,7 @@ class BubbleHover(unittest.TestCase):
     def test_a_hand_shows_over_a_message_and_not_over_the_dots(self):
         from PySide6.QtCore import Qt
         self.window.pin()
-        self.window._outbox.add("Hallo", "c7")
+        self.window._outbox.add("Hello", "c7")
         self.window._pump_outbox = lambda: None
         self.window._sync_bubble({"messages": self.MESSAGES, "activity": ""})
         bubble = self.window.bubble
@@ -1646,17 +1646,17 @@ class BubbleHover(unittest.TestCase):
         self.assertEqual(bubble._doc.viewport().cursor().shape(), Qt.ArrowCursor)
 
     def test_a_click_copies_the_message_as_plain_text(self):
-        self.MESSAGES = [{"role": "bot", "text": "Dit is **vet** en `code`.\n\nTweede alinea."}]
+        self.MESSAGES = [{"role": "bot", "text": "This is **bold** and `code`.\n\nSecond paragraph."}]
         self.hover()
         self.click(0)
-        self.assertEqual(self.clipboard(), "Dit is vet en code.\n\nTweede alinea.")
+        self.assertEqual(self.clipboard(), "This is bold and code.\n\nSecond paragraph.")
         notice = self.window.bubble._notice
         self.assertTrue(notice.isVisibleTo(self.window.bubble))
         self.assertEqual(notice.text, "Copied")
 
     def test_shift_click_copies_the_markdown(self):
         from PySide6.QtCore import Qt
-        raw = "Dit is **vet** en `code`."
+        raw = "This is **bold** and `code`."
         self.MESSAGES = [{"role": "bot", "text": raw}]
         self.hover()
         self.click(0, Qt.ShiftModifier)
@@ -1665,7 +1665,7 @@ class BubbleHover(unittest.TestCase):
 
     def test_shift_click_only_copies_and_never_extends_a_selection(self):
         from PySide6.QtCore import Qt
-        raw = "Een lange regel met woorden die over meerdere regels loopt in de bubbel, " * 2
+        raw = "A long line with words that runs over several lines in the bubble, " * 2
         self.MESSAGES = [{"role": "bot", "text": raw}]
         self.hover()
         x, y = self.message_point(0)
@@ -1683,9 +1683,9 @@ class BubbleHover(unittest.TestCase):
         self.window.show_older()
         self.finish_growth()
         self.click(0)
-        self.assertEqual(self.clipboard(), "Klaar?")
+        self.assertEqual(self.clipboard(), "Ready?")
         self.click(1)
-        self.assertEqual(self.clipboard(), "Ja.\n\nZal ik pushen?")
+        self.assertEqual(self.clipboard(), "Yes.\n\nShall I push?")
 
     def load_older(self):
         self.window.bubble._load_older()
@@ -1704,7 +1704,7 @@ class BubbleHover(unittest.TestCase):
 
     def test_dragging_selects_with_the_text_cursor_and_does_not_copy(self):
         from PySide6.QtCore import Qt
-        self.MESSAGES = [{"role": "bot", "text": "Een lange regel met woorden die vanzelf over twee regels loopt in de bubbel."}]
+        self.MESSAGES = [{"role": "bot", "text": "A long line with words that wraps by itself over two lines in the bubble."}]
         self.hover()
         bubble = self.window.bubble
         x, y = self.message_point(0)
@@ -1723,29 +1723,29 @@ class BubbleHover(unittest.TestCase):
         from PySide6.QtGui import QKeyEvent
         self.hover()
         entry = self.window.bubble._entry
-        entry.history = lambda: ["een", "twee", "drie"]
+        entry.history = lambda: ["one", "two", "three"]
 
         def press(key):
             entry.keyPressEvent(QKeyEvent(QEvent.KeyPress, key, Qt.NoModifier))
 
         entry.setText("concept")
         press(Qt.Key_Up)
-        self.assertEqual(entry.text(), "drie")
+        self.assertEqual(entry.text(), "three")
         press(Qt.Key_Up)
-        self.assertEqual(entry.text(), "twee")
+        self.assertEqual(entry.text(), "two")
         press(Qt.Key_Down)
-        self.assertEqual(entry.text(), "drie")
+        self.assertEqual(entry.text(), "three")
         press(Qt.Key_Down)
         self.assertEqual(entry.text(), "concept", "past the newest prompt is the draft again")
         press(Qt.Key_Up)
         press(Qt.Key_Up)
         press(Qt.Key_Up)
         press(Qt.Key_Up)
-        self.assertEqual(entry.text(), "een", "the oldest stays")
+        self.assertEqual(entry.text(), "one", "the oldest stays")
 
     def test_the_notice_fades_the_words_behind_it_and_then_goes(self):
         import time
-        self.MESSAGES = [{"role": "bot", "text": "Een korte zin."}]
+        self.MESSAGES = [{"role": "bot", "text": "A short sentence."}]
         self.hover()
         self.click(0)
         notice = self.window.bubble._notice
@@ -1769,7 +1769,7 @@ class BubbleHover(unittest.TestCase):
         self.assertEqual((bubble._notice.y(), bubble._notice.height()), (top - bubble._scroll.verticalScrollBar().value(), height))
 
     def test_the_notice_of_a_message_taller_than_the_bubble_stays_inside_the_bubble(self):
-        self.MESSAGES = [{"role": "bot", "text": "Een lange regel. " * 200}]
+        self.MESSAGES = [{"role": "bot", "text": "A long line. " * 200}]
         self.hover()
         bubble = self.window.bubble
         view = bubble._scroll.viewport().height()
@@ -1779,7 +1779,7 @@ class BubbleHover(unittest.TestCase):
         self.assertLessEqual(bubble._notice.y() + bubble._notice.height(), view)
 
     def test_a_selection_over_wrapped_lines_copies_as_one_line(self):
-        text = "Een lange regel met woorden die vanzelf over meerdere regels loopt in de bubbel, " * 2
+        text = "A long line with words that wraps by itself over several lines in the bubble, " * 2
         self.MESSAGES = [{"role": "bot", "text": text}]
         self.hover()
         bubble = self.window.bubble
@@ -1803,7 +1803,7 @@ class BubbleHover(unittest.TestCase):
     def test_a_waiting_message_puts_a_warning_dot_on_the_face(self):
         self.assertFalse(self.window.unsent())
         self.assertFalse(self.corner_is_warning())
-        self.window._outbox.add("hallo", "c1")
+        self.window._outbox.add("hello", "c1")
         self.window._on_message_done("c1", False, True, "HTTP 503")
         self.assertTrue(self.window.unsent())
         self.assertTrue(self.corner_is_warning())
@@ -1812,7 +1812,7 @@ class BubbleHover(unittest.TestCase):
         self.assertFalse(self.window.unsent())
 
     def test_a_refused_message_keeps_the_dot_until_you_look(self):
-        self.window._outbox.add("hallo", "c2")
+        self.window._outbox.add("hello", "c2")
         self.window._on_message_done("c2", False, False, "HTTP 400")
         self.assertTrue(self.window.unsent())
         self.window.pin()
@@ -1820,7 +1820,7 @@ class BubbleHover(unittest.TestCase):
 
     def test_a_sent_message_closes_the_bubble_and_the_face_says_thinking_before_openbot_confirms(self):
         self.window.pin()
-        self.window.bubble._entry.setText("Hallo daar")
+        self.window.bubble._entry.setText("Hello there")
         old = self.window._pump_outbox
         self.window._pump_outbox = lambda: None
         self.addCleanup(setattr, self.window, "_pump_outbox", old)
@@ -1864,12 +1864,12 @@ class BubbleHover(unittest.TestCase):
         self.window.visible_to_user = lambda: False
         self.window._sync_bubble({"messages": self.MESSAGES, "activity": ""})
         with mock.patch.object(self.face, "play_sound") as sound:
-            step = self.MESSAGES + [{"role": "bot", "text": "Ik lees het bestand."}]
+            step = self.MESSAGES + [{"role": "bot", "text": "I am reading the file."}]
             self.window._sync_bubble({"messages": step, "activity": "reading"})
             self.assertEqual(sound.call_count, 0)
-            self.window._sync_bubble({"messages": step + [{"role": "bot", "text": "Klaar."}], "activity": ""})
+            self.window._sync_bubble({"messages": step + [{"role": "bot", "text": "Ready."}], "activity": ""})
             self.assertEqual(sound.call_count, 1)
-            self.window._sync_bubble({"messages": step + [{"role": "bot", "text": "Klaar."}], "activity": ""})
+            self.window._sync_bubble({"messages": step + [{"role": "bot", "text": "Ready."}], "activity": ""})
             self.assertEqual(sound.call_count, 1)
 
     def test_a_window_that_is_not_shown_is_not_in_view(self):
@@ -1886,7 +1886,7 @@ class BubbleHover(unittest.TestCase):
         from botwidget.bubble import reading_seconds
         self.window._pump_outbox = lambda: None
         self.window._seeded = True
-        self.window.on_user_message("Hallo")
+        self.window.on_user_message("Hello")
         bubble = self.window.bubble
         self.assertEqual(bubble.kind, "")
         # The send already finished and the bot is not thinking yet: still no cloud.
@@ -1895,10 +1895,10 @@ class BubbleHover(unittest.TestCase):
         self.window._asked = True
         self.window._sync_bubble({"messages": self.MESSAGES, "activity": ""})
         self.assertEqual(bubble.kind, "")
-        asked = self.MESSAGES + [{"role": "user", "text": "Hallo"}]
+        asked = self.MESSAGES + [{"role": "user", "text": "Hello"}]
         self.window._sync_bubble({"messages": asked, "activity": "reading"})
         self.assertEqual(bubble.kind, "")
-        self.window._sync_bubble({"messages": asked + [{"role": "bot", "text": "Klaar."}], "activity": ""})
+        self.window._sync_bubble({"messages": asked + [{"role": "bot", "text": "Ready."}], "activity": ""})
         self.assertNotEqual(bubble.kind, "think")
         bubble.changed = time.monotonic() - reading_seconds(bubble.full_text) - 1
         bubble._tick()
@@ -1920,7 +1920,7 @@ class BubbleHover(unittest.TestCase):
         self.hover()
         bubble = self.window.bubble
         bubble._tick()
-        self.window._outbox.add("Hallo", "w2")
+        self.window._outbox.add("Hello", "w2")
         self.where["at"] = (5000, 5000)
         bubble._tick()
         bubble._wait_since = time.monotonic() - BUBBLE_WAIT_MAX - 1
@@ -1939,18 +1939,18 @@ class BubbleHover(unittest.TestCase):
 
     def test_a_message_that_waits_for_openbot_shows_the_note_and_no_dots(self):
         self.window.pin()
-        self.window._outbox.add("Hallo daar", "c9")
+        self.window._outbox.add("Hello there", "c9")
         self.window._on_message_done("c9", False, True, "HTTP 503")
-        self.assertIn("Hallo daar", self.window.bubble.full_text)
+        self.assertIn("Hello there", self.window.bubble.full_text)
         self.assertFalse(self.window.bubble._dots_lines)
 
     def test_a_refused_message_stays_visible_next_to_the_reason(self):
         self.window.pin()
-        self.window._outbox.add("Hallo daar", "c8")
+        self.window._outbox.add("Hello there", "c8")
         self.window._on_message_done("c8", False, False, "HTTP 400")
         self.assertIn("I couldn't send that", self.window.bubble.full_text)
         self.window.show_older()
-        self.assertIn("Hallo daar", self.window.bubble.full_text, "what you typed is one scroll up")
+        self.assertIn("Hello there", self.window.bubble.full_text, "what you typed is one scroll up")
 
     def test_a_pointer_that_never_moved_still_opens_the_bubble(self):
         self.where["at"] = (self.window.x() + 34, self.window.y() + 34)
@@ -2044,7 +2044,7 @@ class BubbleHover(unittest.TestCase):
         self.window.open_input()  # what a click on the face does
         self.finish_growth()
         self.assertIsNone(self.window._menu_page)
-        self.assertIn("Ja.", bubble.full_text)
+        self.assertIn("Yes.", bubble.full_text)
         self.assertNotIn("Settings", bubble.full_text)
 
     def test_clicking_the_face_from_the_command_list_opens_the_chat_again(self):
@@ -2055,7 +2055,7 @@ class BubbleHover(unittest.TestCase):
         self.click_face()
         self.finish_growth()
         self.assertFalse(bubble.commands_held())
-        self.assertIn("Ja.", bubble.full_text)
+        self.assertIn("Yes.", bubble.full_text)
 
     def test_a_conversation_that_has_not_started_greets_you_with_the_field(self):
         self.MESSAGES = []
@@ -2166,7 +2166,7 @@ class BubbleHover(unittest.TestCase):
         bubble = self.window.bubble
         bubble._tick()
         bubble._entry.hasFocus = lambda: True
-        bubble._entry.setText("half een zin")
+        bubble._entry.setText("half a sentence")
         self.where["at"] = (5000, 5000)
         bubble._tick()
         self.assertTrue(bubble.kind)
@@ -2206,8 +2206,8 @@ class BubbleHover(unittest.TestCase):
     def test_only_the_latest_message_shows_at_first(self):
         self.hover()
         text = self.window.bubble.full_text
-        self.assertIn("Zal ik pushen?", text)
-        self.assertNotIn("Klaar?", text)
+        self.assertIn("Shall I push?", text)
+        self.assertNotIn("Ready?", text)
         self.assertTrue(self.window.bubble._has_older)
         self.assertNotEqual(self.window.bubble._geom[0][0]["role"], "more", "the arrow takes no room until asked for")
 
@@ -2215,8 +2215,8 @@ class BubbleHover(unittest.TestCase):
         self.hover()
         self.window.show_older()
         text = self.window.bubble.full_text
-        self.assertIn("Klaar?", text)
-        self.assertIn("Zal ik pushen?", text)
+        self.assertIn("Ready?", text)
+        self.assertIn("Shall I push?", text)
         self.assertNotEqual(self.window.bubble._geom[0][0]["role"], "more", "nothing more to scroll to")
         self.window.show_older()
         self.assertEqual(self.window._depth, 2, "nothing older to load")
@@ -2251,7 +2251,7 @@ class BubbleHover(unittest.TestCase):
         from botwidget.qt_ui import bubble_window
         self.addCleanup(setattr, bubble_window.screens, "rect_at", bubble_window.screens.rect_at)
         bubble_window.screens.rect_at = lambda x, y: (0, 0, 1600, 900)
-        self.MESSAGES = [{"role": "bot", "text": "Een lange regel met woorden. " * 25}]
+        self.MESSAGES = [{"role": "bot", "text": "A long line with words. " * 25}]
         self.window._animate()
         bubble = self.window.bubble
         sides = set()
@@ -2278,7 +2278,7 @@ class BubbleHover(unittest.TestCase):
         self.finish_growth()
         return self.window.bubble._goal()
 
-    LONG = "Een lange regel met woorden. " * 25
+    LONG = "A long line with words. " * 25
 
     def test_the_bubble_goes_above_the_face_when_there_is_room(self):
         _tx, _ty, (_pos, side) = self.side_for((700, 500), "Kort.", (0, 0, 1600, 900))
@@ -2330,7 +2330,7 @@ class BubbleHover(unittest.TestCase):
 
     def test_the_tail_is_right_after_the_bubble_shrinks_too(self):
         self.hover()
-        self.window._sync_bubble({"messages": self.MESSAGES + [{"role": "bot", "text": "Een lange regel. " * 40}], "activity": ""})
+        self.window._sync_bubble({"messages": self.MESSAGES + [{"role": "bot", "text": "A long line. " * 40}], "activity": ""})
         self.finish_growth()
         self.window._sync_bubble({"messages": self.MESSAGES + [{"role": "bot", "text": "Kort."}], "activity": ""})
         bubble = self.window.bubble
@@ -2360,7 +2360,7 @@ class BubbleHover(unittest.TestCase):
         self.hover()
         bubble = self.window.bubble
         before = (bubble.width(), bubble.height())
-        long_text = "Een lange regel met woorden. " * 30
+        long_text = "A long line with words. " * 30
         self.window._sync_bubble({"messages": self.MESSAGES + [{"role": "bot", "text": long_text}], "activity": ""})
         self.assertIsNotNone(bubble._growth, "growing")
         self.finish_growth()
@@ -2390,7 +2390,7 @@ class BubbleHover(unittest.TestCase):
             Qt.NoScrollPhase if phase is None else phase, False))
 
     def test_the_pulsing_dots_do_not_pull_the_text_back_to_the_top_while_you_scroll(self):
-        self.MESSAGES = [{"role": "user", "text": "Klaar?"}, {"role": "bot", "text": "Een lange regel. " * 200}]
+        self.MESSAGES = [{"role": "user", "text": "Ready?"}, {"role": "bot", "text": "A long line. " * 200}]
         from botwidget.markdown import conversation_blocks, plain_block, role_panel
         bubble = self.window.bubble
         blocks = conversation_blocks(self.MESSAGES, "Test") + [role_panel("bot"), plain_block("dots")]
@@ -2418,7 +2418,7 @@ class BubbleHover(unittest.TestCase):
         self.hover()
         self.click(0)
         self.assertTrue(self.window.bubble._notice.isVisible())
-        self.window._sync_bubble({"messages": self.MESSAGES + [{"role": "bot", "text": "Nog iets."}], "activity": ""})
+        self.window._sync_bubble({"messages": self.MESSAGES + [{"role": "bot", "text": "Something else."}], "activity": ""})
         self.assertFalse(self.window.bubble._notice.isVisible())
 
     @unittest.skipIf(sys.platform == "win32", "Cmd+Backspace is a Mac key; Windows Qt deletes a word on Ctrl+Backspace first")
@@ -2431,18 +2431,18 @@ class BubbleHover(unittest.TestCase):
         from botwidget.qt_ui import bubble_window
         self.hover()
         entry = self.window.bubble._entry
-        entry.setText("Eerste zin.\nTweede zin die weg moet")
+        entry.setText("First sentence.\nSecond sentence that has to go")
         cursor = entry.textCursor()
         cursor.movePosition(cursor.MoveOperation.End)
         entry.setTextCursor(cursor)
         with mock.patch.object(bubble_window.sys, "platform", "darwin"):
             QTest.keyClick(entry, Qt.Key_Backspace, Qt.ControlModifier)
-            self.assertEqual(entry.text(), "Eerste zin.\n")
+            self.assertEqual(entry.text(), "First sentence.\n")
             QTest.keyClick(entry, Qt.Key_Backspace, Qt.ControlModifier)
-            self.assertEqual(entry.text(), "Eerste zin.", "at the start of a line it takes the line break")
+            self.assertEqual(entry.text(), "First sentence.", "at the start of a line it takes the line break")
 
     def test_the_notice_moves_along_with_its_message_when_the_bubble_scrolls(self):
-        self.MESSAGES = [{"role": "bot", "text": "Ja.\n\n" + "Een lange regel. " * 200}]
+        self.MESSAGES = [{"role": "bot", "text": "Yes.\n\n" + "A long line. " * 200}]
         self.hover()
         bubble = self.window.bubble
         bar = bubble._scroll.verticalScrollBar()
@@ -2454,7 +2454,7 @@ class BubbleHover(unittest.TestCase):
         self.assertLessEqual(bubble._notice.y() + bubble._notice.height(), bubble._scroll.viewport().height())
 
     def test_an_over_full_bubble_scrolls_inside_itself_and_stays_on_the_screen(self):
-        self.MESSAGES = [{"role": "bot", "text": "\n\n".join(f"Regel {n}. " + "tekst " * 30 for n in range(60))}]
+        self.MESSAGES = [{"role": "bot", "text": "\n\n".join(f"Line {n}. " + "text " * 30 for n in range(60))}]
         self.hover()
         bubble = self.window.bubble
         self.app.processEvents()
@@ -2478,19 +2478,19 @@ class BubbleHover(unittest.TestCase):
         bubble = self.window.bubble
         sent = []
         self.window.on_user_message = lambda text, files=(): sent.append(text)
-        QTest.keyClicks(bubble._entry, "eerste")
+        QTest.keyClicks(bubble._entry, "first")
         QTest.keyClick(bubble._entry, Qt.Key_Return, Qt.ShiftModifier)
-        QTest.keyClicks(bubble._entry, "tweede")
-        self.assertEqual(bubble._entry.text(), "eerste\ntweede")
+        QTest.keyClicks(bubble._entry, "second")
+        self.assertEqual(bubble._entry.text(), "first\nsecond")
         self.assertEqual(sent, [])
         QTest.keyClick(bubble._entry, Qt.Key_Return)
-        self.assertEqual(sent, ["eerste\ntweede"])
+        self.assertEqual(sent, ["first\nsecond"])
 
     def test_the_field_and_the_bubble_grow_with_its_lines(self):
         self.hover()
         bubble = self.window.bubble
         height, field = bubble.height(), bubble._entry.height()
-        bubble._entry.setText("een\ntwee\ndrie")
+        bubble._entry.setText("one\ntwo\nthree")
         self.app.processEvents()
         self.assertGreater(bubble._entry.height(), field)
         self.assertEqual(bubble.height() - height, bubble._entry.height() - field, "the bubble makes room for it")
@@ -2505,7 +2505,7 @@ class BubbleHover(unittest.TestCase):
         entry.setText("x" * 70)
         self.app.processEvents()
         self.assertEqual(entry.verticalScrollBarPolicy(), Qt.ScrollBarAlwaysOff, "a wrapped long word grows the field")
-        entry.setText("\n".join(["regel"] * 8))
+        entry.setText("\n".join(["line"] * 8))
         self.app.processEvents()
         self.assertEqual(entry.verticalScrollBarPolicy(), Qt.ScrollBarAsNeeded)
         entry.clear()
@@ -2571,10 +2571,10 @@ class BubbleHover(unittest.TestCase):
         self.window.on_user_message(text)
 
     def test_a_message_typed_while_the_bot_works_waits_in_the_queue_and_shows_in_the_cloud(self):
-        self.type_while_working("Daarna dit")
-        self.assertEqual([item["text"] for item in self.window._queue], ["Daarna dit"])
+        self.type_while_working("Then this")
+        self.assertEqual([item["text"] for item in self.window._queue], ["Then this"])
         self.assertEqual(self.window._outbox.items, [], "not sent yet")
-        self.assertIn("Daarna dit", self.window.bubble.full_text)
+        self.assertIn("Then this", self.window.bubble.full_text)
         self.assertIn("Queued", self.window.bubble.full_text)
 
     def test_a_message_typed_while_a_choice_waits_stops_the_turn_and_goes_out_first(self):
@@ -2583,35 +2583,35 @@ class BubbleHover(unittest.TestCase):
         self.window.acp = unittest.mock.Mock()
         self.window._sync_bubble = lambda *args, **kwargs: None
         self.window._attention = {"approvals": [{"requestId": "r1"}]}
-        self.window.on_user_message("Nu")
+        self.window.on_user_message("Now")
         self.window.acp.interrupt.assert_called_once_with()
-        self.assertEqual([item["text"] for item in self.window._queue], ["Nu", "Later"])
+        self.assertEqual([item["text"] for item in self.window._queue], ["Now", "Later"])
         self.window.acp = None
         del self.window._sync_bubble
         self.window._attention = {}
 
     def test_the_queue_goes_out_one_message_per_finished_turn(self):
         self.start_working()
-        self.window.on_user_message("Eerste")
-        self.window.on_user_message("Tweede")
+        self.window.on_user_message("First")
+        self.window.on_user_message("Second")
         texts = lambda items: [i["text"] for i in items]
         self.window._sync_bubble(self.face.latest_chat("t"))
         self.assertEqual(self.window._outbox.items, [], "the turn is still running")
         self.state["activity"] = ""
         self.window._sync_bubble(self.face.latest_chat("t"))
-        self.assertEqual((texts(self.window._outbox.items), texts(self.window._queue)), (["Eerste"], ["Tweede"]))
+        self.assertEqual((texts(self.window._outbox.items), texts(self.window._queue)), (["First"], ["Second"]))
         self.window._outbox.items.clear()
         self.window._sync_bubble(self.face.latest_chat("t"))
-        self.assertEqual(texts(self.window._queue), ["Tweede"], "waits until the bot has started on the first")
+        self.assertEqual(texts(self.window._queue), ["Second"], "waits until the bot has started on the first")
         self.state["activity"] = "reading"
         self.window._sync_bubble(self.face.latest_chat("t"))
         self.state["activity"] = ""
         self.window._sync_bubble(self.face.latest_chat("t"))
         self.assertEqual(self.window._queue, [])
-        self.assertEqual(texts(self.window._outbox.items), ["Tweede"])
+        self.assertEqual(texts(self.window._outbox.items), ["Second"])
 
     def test_clicking_a_queued_message_puts_it_back_in_the_field_to_edit(self):
-        self.type_while_working("Pas mij aan")
+        self.type_while_working("Change me")
         bubble = self.window.bubble
         self.finish_growth()
         self.window.bubble.focus_entry = lambda: None
@@ -2621,11 +2621,11 @@ class BubbleHover(unittest.TestCase):
         queued = next(panel for panel in bubble._geom[0] if panel.get("queued"))
         bubble.edit_queued.emit(queued["queued"])
         self.assertEqual(self.window._queue, [])
-        self.assertEqual(bubble._entry.text(), "Pas mij aan")
+        self.assertEqual(bubble._entry.text(), "Change me")
         self.assertNotIn("Queued", bubble.full_text)
 
     def test_the_arrow_cursor_turns_into_a_hand_over_a_queued_message_in_the_cloud(self):
-        self.type_while_working("Pas mij aan")
+        self.type_while_working("Change me")
         self.finish_growth()
         bubble = self.window.bubble
         index = next(i for i, panel in enumerate(bubble._geom[0]) if panel.get("queued"))
@@ -2760,7 +2760,7 @@ class BubbleHover(unittest.TestCase):
         self.finish_growth()
         self.assertIsNone(self.window._menu_page)
         self.assertFalse(bubble.commands_held())
-        self.assertIn("Ja.", bubble.full_text)
+        self.assertIn("Yes.", bubble.full_text)
         self.assertNotIn("Sound on a new answer", bubble.full_text)
 
     def test_a_page_has_no_room_for_its_line_until_you_scroll_up_hover_or_touch_it(self):
@@ -3058,7 +3058,7 @@ class BubbleHover(unittest.TestCase):
         right, bottom = screen.right() - 72, screen.bottom() - 72
         spots = [(4, 4), (right, 4), (4, bottom), (right, bottom), (right // 2, 4), (4, bottom // 2),
                  (right, bottom // 2), (right // 2, bottom), (26, 62), (27, 139), (right // 2, bottom // 2)]
-        answers = ["Ja.", "Dit is een lang antwoord. " * 30, "Kort.\n\n- een\n- twee\n- drie"]
+        answers = ["Yes.", "This is a long answer. " * 30, "Short.\n\n- one\n- two\n- three"]
 
         def frames(count=6, held=None):
             for _ in range(count):
@@ -3547,7 +3547,7 @@ class BubbleHover(unittest.TestCase):
 
         from PySide6.QtCore import QPoint, Qt
         from PySide6.QtGui import QGuiApplication
-        long = "Dit is een lang antwoord over van alles en nog wat. " * 40
+        long = "This is a long answer about all sorts of things. " * 40
         self.face.latest_chat = lambda thread_id, limit=8: {"messages": [{"role": "bot", "text": long}], "activity": ""}
         window = self.window
         window.show()
@@ -3897,9 +3897,9 @@ class BubbleHover(unittest.TestCase):
     def test_a_pasted_file_is_copied_under_the_shared_folder_and_shows_as_a_chip(self):
         from PySide6.QtCore import QMimeData, QUrl
         folder = self.temporary_transfers()
-        original = os.path.join(folder, "notitie.txt")
+        original = os.path.join(folder, "note.txt")
         with open(original, "w") as handle:
-            handle.write("hoi")
+            handle.write("hi")
         self.hover()
         bubble = self.window.bubble
         data = QMimeData()
@@ -3907,11 +3907,11 @@ class BubbleHover(unittest.TestCase):
         height = bubble.height()
         bubble._entry.insertFromMimeData(data)
         self.assertEqual(bubble._entry.text(), "", "the path is not typed into the field")
-        self.assertEqual([p.name for p in bubble._attachments], ["notitie.txt"])
+        self.assertEqual([p.name for p in bubble._attachments], ["note.txt"])
         self.assertTrue(str(bubble._attachments[0]).startswith(os.path.join(folder, "Transfers")))
-        self.assertTrue(bubble._attachments[0].read_text() == "hoi")
+        self.assertTrue(bubble._attachments[0].read_text() == "hi")
         self.assertTrue(bubble._attachment_row.isVisibleTo(bubble))
-        self.assertIn("notitie.txt", bubble._attachment_row.text())
+        self.assertIn("note.txt", bubble._attachment_row.text())
         self.assertGreater(bubble.height(), height, "the bubble makes room for the chip")
 
     def test_a_pasted_picture_becomes_a_png(self):
@@ -3933,9 +3933,9 @@ class BubbleHover(unittest.TestCase):
         self.hover()
         entry = self.window.bubble._entry
         data = QMimeData()
-        data.setText("gewoon tekst")
+        data.setText("plain text")
         entry.insertFromMimeData(data)
-        self.assertEqual(entry.text(), "gewoon tekst")
+        self.assertEqual(entry.text(), "plain text")
         self.assertEqual(self.window.bubble._attachments, [])
 
     def test_a_chip_can_be_removed_and_a_message_goes_out_with_the_list_of_its_files(self):
@@ -3943,31 +3943,31 @@ class BubbleHover(unittest.TestCase):
         self.temporary_transfers()
         self.hover()
         bubble = self.window.bubble
-        bubble._attach([Path("/x/een.png"), Path("/x/twee.pdf")])
+        bubble._attach([Path("/x/one.png"), Path("/x/two.pdf")])
         bubble._unattach("0")
-        self.assertEqual([p.name for p in bubble._attachments], ["twee.pdf"])
-        bubble._entry.setText("Kijk even")
+        self.assertEqual([p.name for p in bubble._attachments], ["two.pdf"])
+        bubble._entry.setText("Take a look")
         self.window._pump_outbox = lambda: None
         bubble._send()
         self.assertEqual(bubble._attachments, [])
         self.assertFalse(bubble._attachment_row.isVisibleTo(bubble))
         self.assertEqual(self.window._outbox.items[0]["text"],
-                         "Kijk even\n\nAttached local files:\n- twee.pdf: " + str(Path("/x/twee.pdf")))
+                         "Take a look\n\nAttached local files:\n- two.pdf: " + str(Path("/x/two.pdf")))
 
     def test_a_file_alone_is_a_message_and_a_queued_one_keeps_its_file_for_editing(self):
         from pathlib import Path
         self.hover()
         bubble = self.window.bubble
         self.start_working()
-        bubble._attach([Path("/x/een.png")])
+        bubble._attach([Path("/x/one.png")])
         bubble._send()
         self.assertEqual(self.window._outbox.items, [], "queued while the bot works")
         item = self.window._queue[0]
-        self.assertEqual((item["text"], [p.name for p in item["files"]]), ("", ["een.png"]))
-        self.assertIn("een.png", bubble.full_text)
+        self.assertEqual((item["text"], [p.name for p in item["files"]]), ("", ["one.png"]))
+        self.assertIn("one.png", bubble.full_text)
         self.window.bubble.focus_entry = lambda: None
         self.window._edit_queued(item["id"])
-        self.assertEqual([p.name for p in bubble._attachments], ["een.png"])
+        self.assertEqual([p.name for p in bubble._attachments], ["one.png"])
         self.assertEqual(self.window._queue, [])
 
     def click_face(self, shift=False):
@@ -4070,7 +4070,7 @@ class BubbleHover(unittest.TestCase):
         return {"prompts": [], "approvals": [], "browserTakeovers": [], **extra}
 
     QUESTION = {"requestId": "r1", "requiresOpenBot": False, "questions": [
-        {"id": "q1", "header": "Kleur", "question": "Welke **kleur** wil je?",
+        {"id": "q1", "header": "Colour", "question": "Which **colour** do you want?",
          "options": [{"label": "Rood", "description": ""}, {"label": "Blauw", "description": ""}]}]}
 
     def posts(self):
@@ -4098,7 +4098,7 @@ class BubbleHover(unittest.TestCase):
         self.window._sync_bubble(self.face.latest_chat("t"), force=True)
         bubble = self.window.bubble
         self.assertEqual(bubble.kind, "think")
-        self.assertIn("Welke kleur wil je?", bubble.full_text)
+        self.assertIn("Which colour do you want?", bubble.full_text)
         self.assertEqual(action_labels(bubble._control_widgets), ["Rood", "Blauw"])
         self.assertEqual(bubble._entry.placeholderText(), "Type your answer…")
 
@@ -4115,52 +4115,52 @@ class BubbleHover(unittest.TestCase):
         self.window.bubble._control_widgets[1].click()
         self.wait_for(calls)
         self.assertEqual(calls, [("/v1/agents/t/prompts/r1/answer", {"answers": {"q1": ["Blauw"]}})])
-        self.assertNotIn("Welke kleur", self.window.bubble.full_text, "gone while the answer goes out")
+        self.assertNotIn("Which colour", self.window.bubble.full_text, "gone while the answer goes out")
 
     def test_typing_in_the_field_answers_the_open_question_in_your_own_words(self):
         calls = self.posts()
         self.start_working()
         self.window._set_attention(self.attention(prompts=[self.QUESTION]))
-        self.window.on_user_message("Paars")
+        self.window.on_user_message("Purple")
         self.wait_for(calls)
-        self.assertEqual(calls, [("/v1/agents/t/prompts/r1/answer", {"answers": {"q1": ["Paars"]}})])
+        self.assertEqual(calls, [("/v1/agents/t/prompts/r1/answer", {"answers": {"q1": ["Purple"]}})])
         self.assertEqual(self.window._queue, [], "an answer, not a message in the queue")
 
     def test_the_own_words_twin_of_a_question_does_not_hold_the_answer_back(self):
         calls = self.posts()
         prompt = {"requestId": "r3", "requiresOpenBot": False, "questions": [
-            {"id": "q0", "header": "", "question": "Betaalmethode?", "options": [{"label": "Ideal"}]},
+            {"id": "q0", "header": "", "question": "Payment method?", "options": [{"label": "Card"}]},
             {"id": "q0_custom", "header": "", "question": "Type your own answer", "options": None}]}
         self.start_working()
         self.window._set_attention(self.attention(prompts=[prompt]))
-        self.window.on_user_message("iDeal")
+        self.window.on_user_message("Card")
         self.wait_for(calls)
-        self.assertEqual(calls, [("/v1/agents/t/prompts/r3/answer", {"answers": {"q0_custom": ["iDeal"]}})])
+        self.assertEqual(calls, [("/v1/agents/t/prompts/r3/answer", {"answers": {"q0_custom": ["Card"]}})])
 
     def test_clicking_an_option_settles_the_own_words_twin(self):
         calls = self.posts()
         prompt = {"requestId": "r3", "requiresOpenBot": False, "questions": [
-            {"id": "q0", "header": "", "question": "Betaalmethode?", "options": [{"label": "Ideal"}]},
+            {"id": "q0", "header": "", "question": "Payment method?", "options": [{"label": "Card"}]},
             {"id": "q0_custom", "header": "", "question": "Type your own answer", "options": None}]}
         self.start_working()
         self.window._set_attention(self.attention(prompts=[prompt]))
         self.window._menu_command("answer/r3/q0/0")
         self.wait_for(calls)
-        self.assertEqual(calls, [("/v1/agents/t/prompts/r3/answer", {"answers": {"q0": ["Ideal"]}})])
+        self.assertEqual(calls, [("/v1/agents/t/prompts/r3/answer", {"answers": {"q0": ["Card"]}})])
 
     def test_a_prompt_with_several_questions_goes_out_once_all_are_answered(self):
         calls = self.posts()
         prompt = {"requestId": "r2", "requiresOpenBot": False, "questions": [
-            {"id": "a", "header": "", "question": "Eerste?", "options": [{"label": "Ja"}, {"label": "Nee"}]},
-            {"id": "b", "header": "", "question": "Tweede?", "options": [{"label": "Oke"}]}]}
+            {"id": "a", "header": "", "question": "First?", "options": [{"label": "Yes"}, {"label": "No"}]},
+            {"id": "b", "header": "", "question": "Second?", "options": [{"label": "Okay"}]}]}
         self.start_working()
         self.window._set_attention(self.attention(prompts=[prompt]))
         self.window._menu_command("answer/r2/a/1")
         self.assertEqual(calls, [])
-        self.assertIn("✓ Nee", self.window.bubble.full_text)
+        self.assertIn("✓ No", self.window.bubble.full_text)
         self.window._menu_command("answer/r2/b/0")
         self.wait_for(calls)
-        self.assertEqual(calls[0][1], {"answers": {"a": ["Nee"], "b": ["Oke"]}})
+        self.assertEqual(calls[0][1], {"answers": {"a": ["No"], "b": ["Okay"]}})
 
     def test_an_approval_has_accept_and_decline_buttons(self):
         calls = self.posts()
@@ -4270,7 +4270,7 @@ class BubbleHover(unittest.TestCase):
         self.assertNotIn("dots", [line["kind"] for line in panels[0]["lines"]])
 
     def test_a_message_is_still_read_from_its_top(self):
-        self.MESSAGES = [{"role": "bot", "text": "Een lange regel. " * 200}]
+        self.MESSAGES = [{"role": "bot", "text": "A long line. " * 200}]
         self.hover()
         self.assertEqual(self.window.bubble._scroll.verticalScrollBar().value(), 0)
 
@@ -4297,7 +4297,7 @@ class BubbleHover(unittest.TestCase):
         self.assertEqual([c for c, _n in bubble._slash.rows], ["/bots"])
         bubble._entry.setText("/zzz")
         self.assertFalse(bubble._slash.isVisibleTo(bubble))
-        bubble._entry.setText("hallo /bots")
+        bubble._entry.setText("hello /bots")
         self.assertFalse(bubble._slash.isVisibleTo(bubble), "only at the start of the message")
         bubble._entry.clear()
         self.app.processEvents()
@@ -4316,18 +4316,18 @@ class BubbleHover(unittest.TestCase):
         self.window.on_user_message = lambda text, files=(): sent.append(text)
         bubble._entry.setText("/parking")
         self.assertEqual(bubble._slash.rows, [("/parking", "Book a parking ticket")])
-        bubble._entry.setText("/parking vrijdag 20 november")
+        bubble._entry.setText("/parking Friday 20 November")
         self.app.processEvents()
         self.assertTrue(bubble._slash.isVisibleTo(bubble))
-        self.assertEqual(bubble._slash.rows, [("/parking", "vrijdag 20 november")], "the arguments take the note's place")
+        self.assertEqual(bubble._slash.rows, [("/parking", "Friday 20 November")], "the arguments take the note's place")
         self.assertGreater(bubble._slash.geometry().top(), bubble._entry.geometry().bottom())
         QTest.keyClick(bubble._entry, Qt.Key_Tab)
-        self.assertEqual(bubble._entry.text(), "/parking vrijdag 20 november", "Tab does not wipe the arguments")
+        self.assertEqual(bubble._entry.text(), "/parking Friday 20 November", "Tab does not wipe the arguments")
         QTest.keyClick(bubble._entry, Qt.Key_Return)
-        self.assertEqual(sent, ["/parking vrijdag 20 november"])
-        bubble._entry.setText("/settings iets")
+        self.assertEqual(sent, ["/parking Friday 20 November"])
+        bubble._entry.setText("/settings something")
         self.assertFalse(bubble._slash.isVisibleTo(bubble), "only a skill takes arguments")
-        bubble._entry.setText("/zzz iets")
+        bubble._entry.setText("/zzz something")
         self.assertFalse(bubble._slash.isVisibleTo(bubble))
 
     def test_arrows_and_return_pick_a_command_and_it_opens_its_page(self):
@@ -4365,10 +4365,10 @@ class BubbleHover(unittest.TestCase):
         self.hover()
         self.stub_faces()
         bubble = self.window.bubble
-        bubble.type_text("een bericht")
+        bubble.type_text("a message")
         bubble.open_command_list()
         QTest.keyClick(bubble._entry, Qt.Key_Escape)
-        self.assertEqual(bubble._entry.text(), "een bericht")
+        self.assertEqual(bubble._entry.text(), "a message")
 
     def test_a_page_opened_on_another_face_replaces_the_one_before_and_escape_returns_to_the_chat(self):
 
@@ -4390,7 +4390,7 @@ class BubbleHover(unittest.TestCase):
         QTest.keyClick(other, Qt.Key_Escape)
         self.assertTrue(other.bubble.isVisible(), "Escape on the face brings the chat back")
         self.assertIsNone(other._menu_page)
-        self.assertIn("Ja.", other.bubble.full_text)
+        self.assertIn("Yes.", other.bubble.full_text)
         self.assertFalse(other.bubble.commands_held())
 
     def test_turning_on_a_connection_that_is_not_found_opens_its_page_and_stays_on_until_turned_off(self):
@@ -4419,7 +4419,7 @@ class BubbleHover(unittest.TestCase):
     def test_words_in_a_field_without_the_keyboard_do_not_keep_the_bubble(self):
         self.hover()
         bubble = self.window.bubble
-        bubble.type_text("nog niet verstuurd")
+        bubble.type_text("not sent yet")
         bubble._entry.hasFocus = lambda: False
         self.where["at"] = (5000, 5000)
         bubble._tick()
@@ -4501,7 +4501,7 @@ class BubbleHover(unittest.TestCase):
     def test_a_message_sent_from_the_chat_swaps_it_for_the_dots_cloud_that_opens_like_a_new_bubble(self):
         from botwidget.qt_ui.face import conversation_blocks, plain_block, role_panel
         bubble = self.window.bubble
-        bubble.show_blocks(conversation_blocks([{"role": "bot", "text": "Klaar?"}], "T"), "say", input=True)
+        bubble.show_blocks(conversation_blocks([{"role": "bot", "text": "Ready?"}], "T"), "say", input=True)
         self.finish_growth()
         bubble.show_blocks([role_panel("bot"), plain_block("dots")], "think")
         self.assertEqual(bubble.kind, "think")
@@ -4513,7 +4513,7 @@ class BubbleHover(unittest.TestCase):
         bubble = self.window.bubble
         bubble.show_blocks([role_panel("bot"), plain_block("dots")], "think")
         self.finish_growth()
-        long = [role_panel("bot")] + thought_blocks("Een lange gedachte over de bestanden. " * 30) + [role_panel("bot"), plain_block("dots")]
+        long = [role_panel("bot")] + thought_blocks("A long thought about the files. " * 30) + [role_panel("bot"), plain_block("dots")]
         bubble.show_blocks(long, "think", input=True)
         self.assertIsNotNone(bubble._growth)
         bubble._growth_step(0.5)
@@ -4525,7 +4525,7 @@ class BubbleHover(unittest.TestCase):
 
         from botwidget.qt_ui.face import conversation_blocks
         bubble = self.window.bubble
-        bubble.show_blocks(conversation_blocks([{"role": "bot", "text": "Ja"}], "T"), "say", input=True)
+        bubble.show_blocks(conversation_blocks([{"role": "bot", "text": "Yes"}], "T"), "say", input=True)
         self.finish_growth()
         entry = bubble._entry
         for i in range(400):
@@ -4544,7 +4544,7 @@ class BubbleHover(unittest.TestCase):
         self.finish_growth()
         bubble = self.window.bubble
         bubble._tick()
-        bubble.type_text("Hallo")
+        bubble.type_text("Hello")
         bubble._send()
         self.assertEqual(bubble.kind, "")
         bubble._tick()
@@ -4599,7 +4599,7 @@ class BubbleHover(unittest.TestCase):
         self.click_at(40, y)
         self.assertEqual(self.window._depth, 2)
         self.finish_growth()
-        self.assertIn("Klaar?", bubble.full_text)
+        self.assertIn("Ready?", bubble.full_text)
         self.assertFalse(bubble._more_open, "the arrow went with the loading")
 
     def test_the_line_is_pulled_by_the_distance_scrolled_and_far_enough_loads_the_message_before(self):
@@ -4619,7 +4619,7 @@ class BubbleHover(unittest.TestCase):
         self.assertEqual(self.window._depth, 2, "scrolled far enough, however slowly")
 
     def test_after_a_message_came_in_the_scrolling_that_goes_on_pulls_nothing_until_a_new_scroll(self):
-        self.MESSAGES = [{"role": "user", "text": "Eerst?"}, {"role": "bot", "text": "Ja."}, *self.MESSAGES]
+        self.MESSAGES = [{"role": "user", "text": "Eerst?"}, {"role": "bot", "text": "Yes."}, *self.MESSAGES]
         self.window._sync_bubble({"messages": self.MESSAGES, "activity": ""})
         self.hover()
         bubble = self.window.bubble
@@ -4640,7 +4640,7 @@ class BubbleHover(unittest.TestCase):
 
     def test_a_new_finger_pulls_the_next_message_even_when_the_swipes_follow_each_other_closely(self):
         from PySide6.QtCore import Qt
-        self.MESSAGES = [{"role": "user", "text": "Eerst?"}, {"role": "bot", "text": "Ja."}, *self.MESSAGES]
+        self.MESSAGES = [{"role": "user", "text": "Eerst?"}, {"role": "bot", "text": "Yes."}, *self.MESSAGES]
         self.window._sync_bubble({"messages": self.MESSAGES, "activity": ""})
         self.hover()
         bubble = self.window.bubble
@@ -4658,7 +4658,7 @@ class BubbleHover(unittest.TestCase):
         self.assertTrue(bubble._more_open, "a new finger does, though only 0.04 s passed")
 
     def test_a_message_that_came_in_above_is_read_from_its_end(self):
-        self.MESSAGES = [{"role": "bot", "text": "Een lange regel met woorden. " * 120}, self.MESSAGES[-1]]
+        self.MESSAGES = [{"role": "bot", "text": "A long line with words. " * 120}, self.MESSAGES[-1]]
         self.window._sync_bubble({"messages": self.MESSAGES, "activity": ""})
         self.hover()
         bubble = self.window.bubble
@@ -4686,7 +4686,7 @@ class BubbleHover(unittest.TestCase):
         bubble._tick()
         self.finish_growth()
         self.assertTrue(bubble._input, "the pointer is on the face: the field shows")
-        bubble._entry.setPlainText("een halve zin")
+        bubble._entry.setPlainText("half a sentence")
         self.where["at"] = (-5000, -5000)
         for _ in range(3):
             bubble._tick()
@@ -4720,7 +4720,7 @@ class BubbleHover(unittest.TestCase):
             bubble.show_blocks(blocks, "say", input=True)
         self.assertEqual(bubble.kind, "say")
         self.assertTrue(bubble.isVisible())
-        self.assertIn("Ja.", bubble.full_text)
+        self.assertIn("Yes.", bubble.full_text)
 
     def test_a_bubble_is_not_prepared_while_it_is_open(self):
         from botwidget.qt_ui.face import conversation_blocks
@@ -4801,7 +4801,7 @@ class BubbleHover(unittest.TestCase):
         bubble = self.window.bubble
         self.wheel_up(bubble)
         self.finish_growth()
-        self.window._sync_bubble({"messages": self.MESSAGES + [{"role": "bot", "text": "Nog iets."}], "activity": ""})
+        self.window._sync_bubble({"messages": self.MESSAGES + [{"role": "bot", "text": "Something else."}], "activity": ""})
         self.assertFalse(bubble._more_open)
         self.assertEqual(self.window._depth, 1)
 
@@ -4839,7 +4839,7 @@ class BubbleHover(unittest.TestCase):
         self.window.pin()
         self.finish_growth()
         bubble = self.window.bubble
-        bubble.type_text("Hallo")
+        bubble.type_text("Hello")
         bubble._send()
         self.window._sync_bubble(self.window._latest(), force=True)
         self.assertEqual(bubble.kind, "", "the pointer is still on it, but you just sent: no cloud")
@@ -4863,7 +4863,7 @@ class BubbleHover(unittest.TestCase):
 
         from botwidget.qt_ui.face import conversation_blocks
         bubble = self.window.bubble
-        bubble.show_blocks(conversation_blocks([{"role": "bot", "text": "Ja"}], "T"), "say", input=True)
+        bubble.show_blocks(conversation_blocks([{"role": "bot", "text": "Yes"}], "T"), "say", input=True)
         self.finish_growth()
         entry = bubble._entry
         for pattern in ("abcdefgh  ", "mmmmmm   ", "ii   "):
@@ -4944,7 +4944,7 @@ class BubbleHover(unittest.TestCase):
     def test_text_fades_at_the_edge_where_it_goes_on_and_not_where_it_starts(self):
         from botwidget.qt_ui.face import conversation_blocks
         bubble = self.window.bubble
-        long = [{"role": "bot", "text": "Een lange regel met woorden. " * 80}]
+        long = [{"role": "bot", "text": "A long line with words. " * 80}]
         bubble.show_blocks(conversation_blocks(long, "T"), "say", input=True)
         self.finish_growth()
         bar = bubble._scroll.verticalScrollBar()
@@ -5028,7 +5028,7 @@ class BubbleHover(unittest.TestCase):
         self.assertTrue(self.window.bubble.isVisible())
         self.assertIsNone(self.window._menu_page)
         self.assertIsNone(self.window._page_memory)
-        self.assertIn("Ja.", self.window.bubble.full_text)
+        self.assertIn("Yes.", self.window.bubble.full_text)
         self.assertNotIn("Sound on a new answer", self.window.bubble.full_text)
 
     def test_clicking_a_command_in_the_list_runs_it(self):
@@ -5086,7 +5086,7 @@ class BubbleHover(unittest.TestCase):
         self.window.pin()
         self.finish_growth()
         mine = self.window.bubble
-        other.bubble.show_blocks(conversation_blocks([{"role": "bot", "text": "Klaar"}], "Other"), "say")
+        other.bubble.show_blocks(conversation_blocks([{"role": "bot", "text": "Ready"}], "Other"), "say")
         self.assertTrue(mine.isVisible())
         self.assertTrue(other.bubble._yielding, "no room beside it: the user's bubble wins")
         self.assertFalse(other.bubble.isVisible())
@@ -5101,7 +5101,7 @@ class BubbleHover(unittest.TestCase):
         other.move(self.window.x() + 60, self.window.y())
         self.window.pin()
         self.finish_growth()
-        other.bubble.show_blocks(conversation_blocks([{"role": "bot", "text": "Klaar"}], "Other"), "say")
+        other.bubble.show_blocks(conversation_blocks([{"role": "bot", "text": "Ready"}], "Other"), "say")
         self.assertFalse(other.bubble._covering(*other.bubble._spot[:2], other.bubble.width(), other.bubble.height()))
         states = set()
         for _ in range(6):
@@ -5117,7 +5117,7 @@ class BubbleHover(unittest.TestCase):
         other.bubble._covering = lambda *_spot: [self.window.bubble] if self.window.bubble.isVisible() else []
         self.window.pin()
         self.finish_growth()
-        blocks = conversation_blocks([{"role": "bot", "text": "Klaar"}], "Other")
+        blocks = conversation_blocks([{"role": "bot", "text": "Ready"}], "Other")
         other.bubble.show_blocks(blocks, "say")
         for _ in range(3):
             other.bubble.show_blocks(blocks, "say")
@@ -5137,7 +5137,7 @@ class BubbleHover(unittest.TestCase):
 
         from botwidget.qt_ui.face import conversation_blocks
         bubble = self.window.bubble
-        bubble.show_blocks(conversation_blocks([{"role": "bot", "text": "Ja"}], "T"), "say", input=True)
+        bubble.show_blocks(conversation_blocks([{"role": "bot", "text": "Yes"}], "T"), "say", input=True)
         self.finish_growth()
         entry = bubble._entry
         for _ in range(70):
@@ -5181,12 +5181,12 @@ class BubbleHover(unittest.TestCase):
     def test_what_you_typed_and_did_not_send_is_back_after_a_restart(self):
         self.addCleanup(config.set_draft, "t", "")
         entry = self.window.bubble._entry
-        entry.setText("nog niet verstuurd")
+        entry.setText("not sent yet")
         self.window.bubble._save_draft()
         again = self.face.FaceWindow("t", "Test", spot=(300, 400))
         self.addCleanup(again.close_face)
         again._poll_timer.stop()
-        self.assertEqual(again.bubble._entry.text(), "nog niet verstuurd")
+        self.assertEqual(again.bubble._entry.text(), "not sent yet")
         self.window.bubble._entry.clear()
         self.window.bubble._save_draft()
         self.assertEqual(config.draft("t"), "")
@@ -5278,7 +5278,7 @@ class BubbleHover(unittest.TestCase):
 
     def test_a_long_message_is_sent_whole(self):
         self.window._pump_outbox = lambda: None
-        text = "woord " * 400
+        text = "word " * 400
         self.window.on_user_message(text)
         sent = [item["text"] for item in self.window._outbox.items]
         self.assertEqual(sent, [text], "not cut off after 500 characters")
@@ -5484,10 +5484,10 @@ class BubbleHover(unittest.TestCase):
         self.hover()
         self.window.show_older()
         self.assertEqual(self.window._depth, 2)
-        self.MESSAGES = self.MESSAGES + [{"role": "bot", "text": "Nog iets."}]
+        self.MESSAGES = self.MESSAGES + [{"role": "bot", "text": "Something else."}]
         self.window._sync_bubble({"messages": self.MESSAGES, "activity": ""})
         self.assertEqual(self.window._depth, 1)
-        self.assertNotIn("Klaar?", self.window.bubble.full_text)
+        self.assertNotIn("Ready?", self.window.bubble.full_text)
 
     def test_pointing_at_the_face_again_starts_from_the_latest_message(self):
         self.hover()
@@ -5589,8 +5589,8 @@ class BubbleHover(unittest.TestCase):
 class BubbleScrollMemory(unittest.TestCase):
     """Should open where you left off: the same page shown again keeps the place you scrolled to."""
 
-    LONG = "\n\n".join(f"Regel {i} van een antwoord dat veel langer is dan de bubbel." for i in range(60))
-    MESSAGES = [{"role": "user", "text": "Leg uit."}, {"role": "bot", "text": LONG}]
+    LONG = "\n\n".join(f"Line {i} of an answer that is much longer than the bubble." for i in range(60))
+    MESSAGES = [{"role": "user", "text": "Explain."}, {"role": "bot", "text": LONG}]
 
     @classmethod
     def setUpClass(cls):
@@ -5778,7 +5778,7 @@ class LatestChat(unittest.TestCase):
         return openbot.latest_chat("t")["messages"][-1]["text"]
 
     def test_a_long_answer_arrives_whole(self):
-        text = "Dit is een lange zin. " * 60 + "Zal ik de 2 commits pushen?"
+        text = "This is a long sentence. " * 60 + "Shall I push the 2 commits?"
         self.assertGreater(len(text), 500)
         self.assertEqual(self.chat(text), text)
 
@@ -5890,7 +5890,7 @@ class FailedTurn(unittest.TestCase):
 
 
 class Tables(unittest.TestCase):
-    TEXT = "Voor\n\n| Naam | Waarde |\n|---|:--:|\n| a | **1** |\n| lange naam hier | `2` |\n\nNa"
+    TEXT = "Before\n\n| Name | Value |\n|---|:--:|\n| a | **1** |\n| long name here | `2` |\n\nAfter"
 
     def test_markdown_tables_become_a_table_block(self):
         from botwidget.markdown import md_blocks
@@ -5898,7 +5898,7 @@ class Tables(unittest.TestCase):
         self.assertEqual([block["kind"] for block in blocks], ["text", "gap", "table", "gap", "text"])
         rows = blocks[2]["rows"]
         self.assertEqual(len(rows), 3, "the line of dashes is not a row")
-        self.assertEqual(rows[0][0], [("Naam", "")])
+        self.assertEqual(rows[0][0], [("Name", "")])
         self.assertEqual(rows[1][1], [("1", "b")])
 
     def test_a_line_with_a_bar_and_no_dashes_under_it_is_no_table(self):
@@ -5911,19 +5911,19 @@ class Tables(unittest.TestCase):
         rows = [line for line in laid if line.get("tabs")]
         self.assertEqual(len(rows), 3)
         self.assertEqual([line["kind"] for line in laid].count("rule"), 1)
-        self.assertEqual("".join(word for word, _style, _lead in rows[0]["words"]), "Naam\tWaarde")
+        self.assertEqual("".join(word for word, _style, _lead in rows[0]["words"]), "Name\tValue")
         self.assertEqual(rows[0]["tabs"], rows[2]["tabs"], "the columns line up")
-        self.assertGreaterEqual(rows[0]["tabs"][0], 7 * len("lange naam hier"), "wide enough for the longest cell")
+        self.assertGreaterEqual(rows[0]["tabs"][0], 7 * len("long name here"), "wide enough for the longest cell")
 
     def test_a_table_wider_than_the_bubble_wraps_its_words_and_says_it_is_cramped(self):
         from botwidget.bubble_layout import md_layout
-        text = "| A | B |\n|--|--|\n| " + "woord " * 30 + "| kort |"
+        text = "| A | B |\n|--|--|\n| " + "word " * 30 + "| short |"
         laid, widest = md_layout(lambda text, style, size: 7.0 * len(text), text, 300)
         rows = [line for line in laid if line.get("tabs")][1:]
         said = "".join(word for row in rows for word, _style, _lead in row["words"] if word != "\t")
         self.assertGreater(len(rows), 1, "the long cell goes over more lines")
         self.assertNotIn("…", said)
-        self.assertEqual(said.count("woord"), 30)
+        self.assertEqual(said.count("word"), 30)
         self.assertGreater(rows[0]["natural"], rows[0]["width"])
         self.assertLessEqual(widest, 300)
 
@@ -6164,7 +6164,7 @@ class Hotkey(unittest.TestCase):
         window = face_module.FaceWindow("t", "Test", spot=(300, 400))
         self.addCleanup(window.close_face)
         window._poll_timer.stop()
-        window.bubble.show_blocks(face_module.conversation_blocks([{"role": "bot", "text": "Hoi"}], "T"), "say")
+        window.bubble.show_blocks(face_module.conversation_blocks([{"role": "bot", "text": "Hi"}], "T"), "say")
         moved = []
         with mock.patch.object(face_module.desktops, "bring_here", side_effect=lambda w: moved.append(w) or True):
             self.assertTrue(window.bring_here())
@@ -6183,7 +6183,7 @@ class Hotkey(unittest.TestCase):
         window = face_module.FaceWindow("t", "Test", spot=(300, 400))
         self.addCleanup(window.close_face)
         window._poll_timer.stop()
-        blocks = face_module.conversation_blocks([{"role": "bot", "text": "Hoi"}], "T")
+        blocks = face_module.conversation_blocks([{"role": "bot", "text": "Hi"}], "T")
         with mock.patch.object(bubble_window.desktops, "face_here", return_value=False):
             window.bubble.show_blocks(blocks, "say")
             window.bubble._tick()
@@ -6505,7 +6505,7 @@ class MenuInBubble(unittest.TestCase):
         config.CONFIG_PATH = os.path.join(folder.name, "widget.json")
         config._config_read[:] = [None, {}]
         self.addCleanup(config._config_read.__setitem__, slice(None), [None, {}])
-        for name, value in (("latest_chat", lambda thread_id, limit=20: {"messages": [{"role": "bot", "text": "Hoi."}], "activity": ""}),
+        for name, value in (("latest_chat", lambda thread_id, limit=20: {"messages": [{"role": "bot", "text": "Hi."}], "activity": ""}),
                             ("openbot_installed", lambda: True), ("gbot_installed", lambda: True),
                             ("automation_ready", lambda: True)):
             old = getattr(self.face, name)
@@ -6570,7 +6570,7 @@ class MenuInBubble(unittest.TestCase):
         QTest.keyClick(bubble._entry, Qt.Key_Escape)
         self.assertFalse(bubble.commands_held())
         self.assertTrue(bubble._scroll.isVisibleTo(bubble))
-        self.assertIn("Hoi.", bubble.full_text)
+        self.assertIn("Hi.", bubble.full_text)
 
     def test_a_right_click_opens_the_bubble_with_a_slash_and_the_list_of_commands(self):
         self.right_click()
@@ -6579,7 +6579,7 @@ class MenuInBubble(unittest.TestCase):
         self.assertEqual(bubble._entry.text(), "")
         self.assertTrue(bubble._slash.isVisibleTo(bubble))
         self.assertEqual(bubble._slash.rows, list(menu_pages.commands(dev=__import__("botwidget.demo_chat", fromlist=["dev_running"]).dev_running())))
-        self.assertIn("Hoi.", self.text())
+        self.assertIn("Hi.", self.text())
         self.assertFalse(bubble._scroll.isVisible())
         self.assertTrue(bubble._entry.isVisibleTo(bubble))
 
@@ -6598,7 +6598,7 @@ class MenuInBubble(unittest.TestCase):
     def test_a_right_click_on_a_busy_bot_keeps_the_command_list_open(self):
         """A bot that works refreshes its thinking cloud all the time; that must not replace the menu."""
         self.window._pump_outbox = lambda: None
-        busy = {"messages": [{"role": "user", "text": "Klaar?"}], "activity": "reading"}
+        busy = {"messages": [{"role": "user", "text": "Ready?"}], "activity": "reading"}
         self.face.latest_chat = lambda thread_id, limit=8: busy
         self.window._sync_bubble(busy, force=True)
         self.window._working = True
@@ -6644,7 +6644,7 @@ class MenuInBubble(unittest.TestCase):
         self.assertTrue(bubble.isVisible() and bubble.commands_held(), "right-click works again")
         bubble.place("")
         window._sync_bubble(window._latest(), force=True)
-        self.assertIn("Hoi.", self.text(), "and the chat shows again")
+        self.assertIn("Hi.", self.text(), "and the chat shows again")
 
     def test_feedback_says_what_happened_instead_of_an_empty_bubble(self):
         from unittest import mock
@@ -6686,33 +6686,33 @@ class MenuInBubble(unittest.TestCase):
     def test_a_right_click_never_takes_away_what_you_typed(self):
         self.window.pin()
         bubble = self.window.bubble
-        bubble._entry.setText("Een bericht dat bijna af is")
+        bubble._entry.setText("A message that is almost done")
         self.right_click()
-        self.assertEqual(bubble._entry.text(), "Een bericht dat bijna af is")
+        self.assertEqual(bubble._entry.text(), "A message that is almost done")
         self.assertTrue(bubble._slash.isVisibleTo(bubble))
         self.assertEqual(bubble._slash.rows, list(menu_pages.commands(dev=__import__("botwidget.demo_chat", fromlist=["dev_running"]).dev_running())), "the whole list, the text is no filter")
 
     def test_picking_a_command_leaves_the_message_in_the_field_also_after_coming_back(self):
         self.window.pin()
         bubble = self.window.bubble
-        bubble._entry.setText("Een bericht dat bijna af is")
+        bubble._entry.setText("A message that is almost done")
         self.right_click()
         bubble._slash.chosen.emit("/bots")
         self.assertIn("Fritsie", self.text())
-        self.assertEqual(bubble._entry.text(), "Een bericht dat bijna af is")
+        self.assertEqual(bubble._entry.text(), "A message that is almost done")
         bubble.command.emit("page/commands")
-        self.assertEqual(bubble._entry.text(), "Een bericht dat bijna af is")
+        self.assertEqual(bubble._entry.text(), "A message that is almost done")
         self.assertTrue(bubble._slash.isVisibleTo(bubble))
 
     def test_typing_on_after_a_right_click_closes_the_list_and_enter_sends_as_ever(self):
         from PySide6.QtTest import QTest
         self.window.pin()
         bubble = self.window.bubble
-        bubble.type_text("Hoi")
+        bubble.type_text("Hi")
         self.right_click()
         QTest.keyClicks(bubble._entry, "!")
         self.assertFalse(bubble._slash.isVisibleTo(bubble))
-        self.assertEqual(bubble._entry.text(), "Hoi!")
+        self.assertEqual(bubble._entry.text(), "Hi!")
 
     def test_a_slash_being_typed_is_the_command_and_picking_it_clears_it(self):
         self.window.pin()
@@ -6740,7 +6740,7 @@ class MenuInBubble(unittest.TestCase):
         bubble = self.window.bubble
         self.assertTrue(bubble.isVisible())
         self.assertEqual((bubble.commands_held(), bubble.full_text, list(bubble._slash.rows), bubble._geom[1]), first)
-        self.assertIn("Hoi.", bubble.full_text, "the answer text is present")
+        self.assertIn("Hi.", bubble.full_text, "the answer text is present")
 
     def test_a_closed_bots_page_forgets_a_half_finished_remove(self):
         """Should show Remove again after the bots page was closed and opened."""
@@ -6803,15 +6803,15 @@ class MenuInBubble(unittest.TestCase):
 
     def test_the_menu_is_not_replaced_by_the_conversation_while_it_is_open(self):
         self.window.open_menu("settings")
-        self.window._sync_bubble({"messages": [{"role": "bot", "text": "Nieuw antwoord."}], "activity": ""})
+        self.window._sync_bubble({"messages": [{"role": "bot", "text": "New answer."}], "activity": ""})
         self.assertIn("Sound on a new answer", self.text())
-        self.assertNotIn("Nieuw antwoord", self.text())
+        self.assertNotIn("New answer", self.text())
 
     def test_after_the_menu_closes_the_conversation_is_back(self):
         self.window.open_menu("settings")
         self.window.bubble.place("")
-        self.window._sync_bubble({"messages": [{"role": "bot", "text": "Nieuw antwoord."}], "activity": ""}, force=True)
-        self.assertIn("Nieuw antwoord", self.text())
+        self.window._sync_bubble({"messages": [{"role": "bot", "text": "New answer."}], "activity": ""}, force=True)
+        self.assertIn("New answer", self.text())
 
     def test_a_menu_page_starts_at_its_top_where_the_way_back_is(self):
         import time
@@ -7972,7 +7972,7 @@ class Sending(unittest.TestCase):
                                     f"body={body!r} should not be refused as empty answer")
 
     def test_a_200_body_that_is_not_an_object_is_a_refusal(self):
-        for body in (b"null", b"[]", b"3", b'"hoi"'):
+        for body in (b"null", b"[]", b"3", b'"hi"'):
             with self.subTest(body=body):
                 with _FlakyApi([200], bodies=[body]):
                     result = openbot.api_post("/v1/agents/me/messages",
@@ -8309,5 +8309,5 @@ class MoreLife(unittest.TestCase):
         self.assertFalse(link.tool_running())
         link._updated(Update("tool", "shell ls"))
         self.assertTrue(link.tool_running())
-        link._updated(Update("thought", "Even kijken"))
+        link._updated(Update("thought", "Taking a look"))
         self.assertFalse(link.tool_running())

@@ -36,7 +36,7 @@ class FirstText(unittest.IsolatedAsyncioTestCase):
             session_update="usage_update", used=10, size=100))
         self.assertEqual(client._turn.first_update, 0, "the meter goes out before the model answers")
         await client.session_update(session_id="s", update=AgentMessageChunk(
-            session_update="agent_message_chunk", content=TextContentBlock(type="text", text="hoi")))
+            session_update="agent_message_chunk", content=TextContentBlock(type="text", text="hi")))
         self.assertGreater(client._turn.first_update, 0)
 
 
@@ -153,13 +153,13 @@ class Store(unittest.TestCase):
         folder = tempfile.mkdtemp()
         self.addCleanup(shutil.rmtree, folder, True)
         first = SessionStore(folder)
-        first.add("user", "Klaar?")
-        first.add("bot", "Ja.")
+        first.add("user", "Ready?")
+        first.add("bot", "Yes.")
         first.set_summary("They agreed on the plan.")
         first.close()
         again = SessionStore(folder)
         self.addCleanup(again.close)
-        self.assertEqual([m["text"] for m in again.messages()], ["Klaar?", "Ja."])
+        self.assertEqual([m["text"] for m in again.messages()], ["Ready?", "Yes."])
         self.assertEqual(again.summary, "They agreed on the plan.")
 
     def test_instructions_summary_and_facts_are_system_messages(self):
@@ -168,10 +168,10 @@ class Store(unittest.TestCase):
         self.addCleanup(shutil.rmtree, folder, True)
         store = SessionStore(folder)
         self.addCleanup(store.close)
-        store.add("user", "Hallo")
-        store.add("bot", "Hoi")
-        store.set_summary("Zij begroetten elkaar.")
-        store.set("facts", "Stefan wil korte antwoorden.")
+        store.add("user", "Hello")
+        store.add("bot", "Hi")
+        store.set_summary("They greeted each other.")
+        store.set("facts", "Stefan wants short answers.")
         store.add("tool", "write_file: declined by the user; nothing was done")
         built = context.build(store, "Test")
         self.assertEqual([message["role"] for message in built],
@@ -251,7 +251,7 @@ class Context(unittest.TestCase):
 
 class Turns(unittest.IsolatedAsyncioTestCase):
     def setUp(self):
-        self.model = FakeModel("Antwoord in twee woorden.")
+        self.model = FakeModel("Answer in two words.")
         self.addCleanup(self.model.close)
         self.folder = tempfile.mkdtemp()
         self.addCleanup(shutil.rmtree, self.folder, True)
@@ -264,10 +264,10 @@ class Turns(unittest.IsolatedAsyncioTestCase):
     async def test_a_turn_streams_the_answer_and_writes_a_usage_line(self):
         async with self.client() as client:
             await client.start()
-            turn = await client.prompt("Hallo")
+            turn = await client.prompt("Hello")
         self.assertEqual(turn.stop_reason, "end_turn")
         self.assertEqual("".join(update.text for update in turn.updates if update.kind == "text"),
-                         "Antwoord in twee woorden. ")
+                         "Answer in two words. ")
         usage = [json.loads(line) for line in Path(os.path.join(self.folder, "usage.jsonl")).read_text().splitlines()]
         self.assertEqual(len(usage), 1)
         self.assertEqual(usage[0]["model"], "fake-model")
@@ -276,7 +276,7 @@ class Turns(unittest.IsolatedAsyncioTestCase):
         self.assertGreater(usage[0]["first_ms"], 0, "the time to the first word is measured")
         last = usage[0]["last_step"]
         self.assertEqual(last["calls"], 0)
-        self.assertTrue(last["text_tail"].endswith("twee woorden. "), "a turn that ends on talk keeps how it ended")
+        self.assertTrue(last["text_tail"].endswith("two words. "), "a turn that ends on talk keeps how it ended")
 
     async def test_the_widget_asks_the_running_agent_for_a_tool_that_only_reads(self):
         open(os.path.join(self.folder, "marker.txt"), "w").close()
@@ -292,10 +292,10 @@ class Turns(unittest.IsolatedAsyncioTestCase):
         async with self.client() as client:
             await client.start()
             session = client.session_id
-            await client.prompt("Maak een bestand.")
+            await client.prompt("Create a file.")
         store = SessionStore(self.folder)
         self.addCleanup(store.close)
-        store.add("user", "Nog een opdracht.")
+        store.add("user", "Another task.")
         store.set("open_turn", "1")  # the process went away in the middle of this turn
         again = self.client()
         async with again:
@@ -304,7 +304,7 @@ class Turns(unittest.IsolatedAsyncioTestCase):
             turn = await again.prompt(RESUME_PROMPT)
         self.assertEqual(turn.stop_reason, "end_turn")
         users = [m["text"] for m in store.messages() if m["role"] == "user"]
-        self.assertEqual(users, ["Maak een bestand.", "Nog een opdracht."], "the resume prompt is not a message")
+        self.assertEqual(users, ["Create a file.", "Another task."], "the resume prompt is not a message")
         self.assertEqual(store.get("open_turn"), "", "an answered turn is closed")
         async with self.client() as quiet:
             self.assertFalse((await quiet.start(load=session))["interrupted"])
@@ -313,19 +313,19 @@ class Turns(unittest.IsolatedAsyncioTestCase):
         async with self.client() as client:
             await client.start()
             session = client.session_id
-            await client.prompt("Mijn naam is Stefan.")
+            await client.prompt("My name is Stefan.")
         again = self.client()
         async with again:
             await again.start()
             restored = []
             again.on_update = lambda update: restored.append((update.kind, update.text))
             await again.conn.load_session(cwd=ROOT, session_id=session, mcp_servers=[])
-            self.assertIn(("user", "Mijn naam is Stefan."), restored,
+            self.assertIn(("user", "My name is Stefan."), restored,
                           "the replayed history keeps the user's lines, so the bubble can show them")
-            await again.prompt("En nu?")
+            await again.prompt("And now?")
         last_request = self.model.requests[-1]
         sent = [message["content"] for message in last_request["messages"]]
-        self.assertIn("Mijn naam is Stefan.", sent, "the earlier turn is part of the next request")
+        self.assertIn("My name is Stefan.", sent, "the earlier turn is part of the next request")
 
     async def test_a_local_and_a_hosted_provider_use_the_same_adapter(self):
         hosted = FakeModel("Van de hosted provider.")
@@ -336,7 +336,7 @@ class Turns(unittest.IsolatedAsyncioTestCase):
                                 "HARNESS_AGENT_DIR": self.folder})
         async with client:
             await client.start()
-            turn = await client.prompt("Hallo")
+            turn = await client.prompt("Hello")
         self.assertEqual(turn.stop_reason, "end_turn")
         self.assertIn("Van de hosted provider.", "".join(update.text for update in turn.updates))
         self.assertEqual(hosted.headers[-1].get("Authorization"), "Bearer sk-test")
@@ -345,7 +345,7 @@ class Turns(unittest.IsolatedAsyncioTestCase):
         self.model.first_delay = 5.0  # a model that has not sent a single token yet
         async with self.client() as client:
             await client.start()
-            turn = asyncio.create_task(client.prompt("Hallo"))
+            turn = asyncio.create_task(client.prompt("Hello"))
             await asyncio.sleep(0.5)
             started = time.monotonic()
             await client.cancel()
@@ -366,7 +366,7 @@ class Turns(unittest.IsolatedAsyncioTestCase):
                 raise asyncio.CancelledError()
 
             client.conn.prompt = boom
-            turn = await client.prompt("Hallo")
+            turn = await client.prompt("Hello")
         self.assertEqual(turn.stop_reason, "cancelled")
         self.assertEqual(turn.error, "")
 
@@ -380,7 +380,7 @@ class Turns(unittest.IsolatedAsyncioTestCase):
         store = SessionStore(self.folder)
         self.addCleanup(store.close)
         agent.stores["s"] = store
-        prompt = [TextContentBlock(type="text", text="Hallo")]
+        prompt = [TextContentBlock(type="text", text="Hello")]
         with mock.patch.object(LeanAgent, "_answer", return_value=PromptResponse(stop_reason="end_turn")) as answer:
             answer.side_effect = None
             await agent.prompt("s", prompt)
@@ -394,7 +394,7 @@ class Turns(unittest.IsolatedAsyncioTestCase):
         self.model.first_delay = 0.0
         async with self.client() as client:
             await client.start()
-            turn = asyncio.create_task(client.prompt("Hallo"))
+            turn = asyncio.create_task(client.prompt("Hello"))
             await asyncio.sleep(0.005)
             started = time.monotonic()
             await client.cancel()
@@ -411,7 +411,7 @@ class Turns(unittest.IsolatedAsyncioTestCase):
                                 "HARNESS_MODEL": "fake-model", "HARNESS_AGENT_DIR": self.folder})
         async with client:
             await client.start()
-            await client.prompt("Hallo")
+            await client.prompt("Hello")
         sizes = [update.extra["size"] for update in seen if update.kind == "usage"]
         self.assertEqual(sizes[0], 4096, "the meter draws against the server's n_ctx, not a fixed 32000")
 
@@ -419,7 +419,7 @@ class Turns(unittest.IsolatedAsyncioTestCase):
         self.model.first_delay = 0.3
         async with self.client() as client:
             await client.start()
-            await client.prompt("Hallo")
+            await client.prompt("Hello")
         usage = [json.loads(line) for line in Path(os.path.join(self.folder, "usage.jsonl")).read_text().splitlines()]
         self.assertGreaterEqual(usage[-1]["first_ms"], 250,
                                 "the first word's delay is measured, not an earlier event")
@@ -428,7 +428,7 @@ class Turns(unittest.IsolatedAsyncioTestCase):
         async with self.client() as client:
             await client.start()
             await client.cancel()  # nothing runs yet; this used to land on the next turn
-            turn = await client.prompt("Hallo")
+            turn = await client.prompt("Hello")
         self.assertEqual(turn.stop_reason, "end_turn")
         usage = [json.loads(line) for line in Path(os.path.join(self.folder, "usage.jsonl")).read_text().splitlines()]
         self.assertFalse(usage[-1]["cancelled"], "the turn was not cancelled and its summary is not skipped")
@@ -440,7 +440,7 @@ class Turns(unittest.IsolatedAsyncioTestCase):
         async with client:
             await client.start()
             started = time.monotonic()
-            turn = await client.prompt("Hallo")
+            turn = await client.prompt("Hello")
         self.assertEqual(turn.stop_reason, "refusal")
         self.assertIn("no model server", turn.error)
         self.assertLess(time.monotonic() - started, 10.0, "a missing server does not hold the bubble for minutes")
@@ -449,7 +449,7 @@ class Turns(unittest.IsolatedAsyncioTestCase):
         self.model.status = 401
         async with self.client() as client:
             await client.start()
-            turn = await client.prompt("Hallo")
+            turn = await client.prompt("Hello")
         self.assertEqual(turn.stop_reason, "refusal")
         self.assertIn("401", turn.error, "a refusal alone cannot tell a 401 from a bad prompt")
 
@@ -462,18 +462,18 @@ class Turns(unittest.IsolatedAsyncioTestCase):
         async with self.client() as client:
             await client.start()
             # Give the session some history so there are older turns to condense.
-            await client.prompt("eerste opdracht")
-            await client.prompt("tweede opdracht")
+            await client.prompt("first task")
+            await client.prompt("second task")
             # Now send a prompt that hits 429 on the first try; condensation should kick in.
             started = clock.monotonic()
-            turn = await client.prompt("derde opdracht")
+            turn = await client.prompt("third task")
         self.assertEqual(turn.stop_reason, "end_turn",
                          "429 should trigger condensation and retry, not refusal")
         took = clock.monotonic() - started
         self.assertLess(took, 5.0, "condensation and retry should be fast")
         # The answer should contain words from the normal reply, proving the retry succeeded.
         text = "".join(update.text for update in turn.updates if update.kind == "text")
-        self.assertIn("Antwoord in twee", text, "the retried request should have produced a real answer")
+        self.assertIn("Answer in two", text, "the retried request should have produced a real answer")
         # The store should now have a summary of the oldest two turns.
         store = SessionStore(self.folder)
         self.addCleanup(store.close)
@@ -481,10 +481,10 @@ class Turns(unittest.IsolatedAsyncioTestCase):
         # The oldest two turns should not appear verbatim in the conversation anymore.
         messages = store.messages()
         msg_texts = [m["text"] for m in messages]
-        self.assertNotIn("eerste opdracht", msg_texts, "oldest turn should have been removed by condensation")
-        self.assertNotIn("tweede opdracht", msg_texts, "second oldest turn should have been removed by condensation")
+        self.assertNotIn("first task", msg_texts, "oldest turn should have been removed by condensation")
+        self.assertNotIn("second task", msg_texts, "second oldest turn should have been removed by condensation")
         # The latest messages should still be there.
-        self.assertIn("derde opdracht", msg_texts[-2],
+        self.assertIn("third task", msg_texts[-2],
                       "the newest user message is still in the store")
 
     async def test_a_summary_never_delays_the_turn_that_triggers_it(self):

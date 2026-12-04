@@ -26,20 +26,20 @@ class FoldedBubble(unittest.TestCase):
 
     def test_a_doubled_sentinel_reads_as_notformenotforme_until_it_is_folded(self):
         """Should show why the bubble used to end in notformenotforme, and not after the fold."""
-        raw = "beschikbaar in deze chat.not_for_menot_for_me"
+        raw = "available in this chat.not_for_menot_for_me"
         self.assertIn("notformenotforme", plain_text(raw).replace(" ", ""))
         messages = []
-        _append_message(messages, "bot", "beschikbaar in deze chat.", fold=True)
+        _append_message(messages, "bot", "available in this chat.", fold=True)
         _append_message(messages, "bot", "not_for_me", fold=True)
         _append_message(messages, "bot", "not_for_me", fold=True)
-        self.assertEqual(messages, [{"role": "bot", "text": "beschikbaar in deze chat."}])
+        self.assertEqual(messages, [{"role": "bot", "text": "available in this chat."}])
         self.assertNotIn("notforme", plain_text(messages[0]["text"]))
 
     def test_a_repeated_final_chunk_is_the_answer_once(self):
         """Should replace a short prefix when the next chunk is the whole answer again."""
         messages = []
-        final = "De tools zijn beschikbaar in deze chat."
-        _append_message(messages, "bot", "De tools", fold=True)
+        final = "The tools are available in this chat."
+        _append_message(messages, "bot", "The tools", fold=True)
         _append_message(messages, "bot", final, fold=True)
         _append_message(messages, "bot", final, fold=True)
         self.assertEqual(messages[0]["text"], final)
@@ -67,13 +67,13 @@ class AnswerText(unittest.IsolatedAsyncioTestCase):
 
     async def test_cumulative_chunks_and_a_repeated_final_message_show_once(self):
         """Should keep the model's final text once when a later chunk repeats it."""
-        final = "De tools zijn beschikbaar in deze chat."
+        final = "The tools are available in this chat."
         agent, conn, session = await self.agent([[
-            ("text", "De tools"),
+            ("text", "The tools"),
             ("text", final),
             ("text", final),
         ]])
-        await self.say(agent, session, "Kun je mijn computer besturen?")
+        await self.say(agent, session, "Can you control my computer?")
         self.assertEqual(shown(conn), final)
         self.assertEqual(agent.stores[session].messages()[-1]["text"], final)
 
@@ -83,7 +83,7 @@ class AnswerText(unittest.IsolatedAsyncioTestCase):
         os.makedirs(skill)
         with open(os.path.join(skill, "SKILL.md"), "w") as fh:
             fh.write("---\nname: parking\ndescription: Book a parking ticket\n---\nSTEP ONE: book it\n")
-        final = "De tools zijn beschikbaar in deze chat."
+        final = "The tools are available in this chat."
         agent, conn, session = await self.agent([
             [("text", final), ("finish", "stop")],
             [("text", "not_for_me"), ("finish", "stop")],
@@ -106,8 +106,8 @@ class AnswerText(unittest.IsolatedAsyncioTestCase):
         os.makedirs(skill)
         with open(os.path.join(skill, "SKILL.md"), "w") as fh:
             fh.write("---\nname: parking\ndescription: Book a parking ticket\n---\nSTEP ONE: book it\n")
-        final = "De tools zijn beschikbaar in deze chat."
-        sentence = "Dit bericht hoort niet bij deze skill."
+        final = "The tools are available in this chat."
+        sentence = "This message does not belong to this skill."
         agent, conn, session = await self.agent([
             [("text", final), ("finish", "stop")],
             [("text", sentence), self.tool("not_for_me")],
@@ -123,21 +123,21 @@ class AnswerText(unittest.IsolatedAsyncioTestCase):
             tails = [json.loads(line)["last_step"]["text_tail"] for line in fh]
         self.assertIn(sentence, tails)
 
-        other = "Geboekt voor vrijdag."
+        other = "Booked for Friday."
         agent, conn, session = await self.agent([
-            [("text", "Ik kijk."), ("finish", "stop")],
+            [("text", "I am looking."), ("finish", "stop")],
             [("text", other), self.tool("done")],
         ], skills=os.path.join(self.tmp, "skills"))
-        await self.say(agent, session, "/parking vrijdag")
-        self.assertIn("Ik kijk.", shown(conn))
+        await self.say(agent, session, "/parking Friday")
+        self.assertIn("I am looking.", shown(conn))
         self.assertIn(other, shown(conn))
         self.assertIn(other, agent.stores[session].messages()[-1]["text"])
 
     async def test_a_glued_sentinel_is_not_part_of_the_final_text(self):
         """Should strip a not_for_me run glued onto the end of one chunk."""
         agent, conn, session = await self.agent([[
-            ("text", "Prima.not_for_menot_for_me"),
+            ("text", "Fine.not_for_menot_for_me"),
         ]])
-        await self.say(agent, session, "hoi")
-        self.assertEqual(shown(conn), "Prima.")
-        self.assertEqual(agent.stores[session].messages()[-1]["text"], "Prima.")
+        await self.say(agent, session, "hi")
+        self.assertEqual(shown(conn), "Fine.")
+        self.assertEqual(agent.stores[session].messages()[-1]["text"], "Fine.")

@@ -55,14 +55,14 @@ class Cost(unittest.TestCase):
 
 class Repeats(unittest.TestCase):
     def test_a_paragraph_the_one_before_says_again_goes_and_the_later_copy_stays(self):
-        said = "Het script loopt nog, ik wacht op het resultaat.\n\nHet script loopt nog, ik wacht op het resultaat!"
-        self.assertEqual(collapse_repeats(said), "Het script loopt nog, ik wacht op het resultaat!")
+        said = "The script is still running, I am waiting for the result.\n\nThe script is still running, I am waiting for the result!"
+        self.assertEqual(collapse_repeats(said), "The script is still running, I am waiting for the result!")
         thrice = "Waiting for the job to end now.\n\n" * 2 + "Waiting for the job to end now."
         self.assertEqual(collapse_repeats(thrice), "Waiting for the job to end now.")
 
     def test_a_paraphrase_a_short_line_and_a_code_block_stay(self):
-        paraphrase = ("De achtergrondtaak voor woensdag 25 november 2026 draait nog. Ik wacht op het resultaat.\n\n"
-                      "De boekingsopdracht voor woensdag 25 november 2026 is nog bezig. Ik wacht af.")
+        paraphrase = ("The background task for Wednesday 25 November 2026 is still running. I am waiting for the result.\n\n"
+                      "The booking job for Wednesday 25 November 2026 is still busy. I am waiting.")
         self.assertEqual(collapse_repeats(paraphrase), paraphrase)
         self.assertEqual(collapse_repeats("Ok.\n\nOk."), "Ok.\n\nOk.")
         code = "Run this:\n\n```sh\nmake test\n```\n\n```sh\nmake test\n```"

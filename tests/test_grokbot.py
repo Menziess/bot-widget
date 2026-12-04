@@ -130,7 +130,7 @@ class GbotFlags(FakeGbot):
         self.assertEqual(self.argv()[0], ["bots", "list", "--json"])
 
     def test_the_thread_and_the_message_use_the_documented_order(self):
-        self.steps({"stdout": thread([entry("Hoi")])}, {"stdout": thread([])},
+        self.steps({"stdout": thread([entry("Hi")])}, {"stdout": thread([])},
                    {"stdout": SENT})
         link = self.link()
         link.poll()
@@ -146,13 +146,13 @@ class Answers(FakeGbot):
     """Should show what the bot showed the user, and nothing else."""
 
     def test_a_message_of_the_bot_comes_in(self):
-        self.behaviour(stdout=thread([entry("Hoi")]))
+        self.behaviour(stdout=thread([entry("Hi")]))
         link = self.link()
         link.poll()
-        self.assertEqual(link.chat()["messages"], [{"role": "bot", "text": "Hoi"}])
+        self.assertEqual(link.chat()["messages"], [{"role": "bot", "text": "Hi"}])
 
     def test_traffic_between_the_bot_and_the_agent_stays_out(self):
-        entries = [entry("Hoi"),
+        entries = [entry("Hi"),
                    {"kind": "message", "role": "assistant", "id": "t2",
                     "toAgent": {"id": "a", "name": "Bot", "kind": "agent"},
                     "message": {"type": "text", "content": "intern"}},
@@ -160,7 +160,7 @@ class Answers(FakeGbot):
         self.behaviour(stdout=thread(entries))
         link = self.link()
         link.poll()
-        self.assertEqual([m["text"] for m in link.chat()["messages"]], ["Hoi"])
+        self.assertEqual([m["text"] for m in link.chat()["messages"]], ["Hi"])
 
     def test_garbage_never_breaks_the_parser(self):
         rubbish = [None, "text", {}, {"kind": "send-message"}, {"kind": "send-message", "message": "x"},
@@ -168,7 +168,7 @@ class Answers(FakeGbot):
         self.assertEqual(grokbot.parse_entries(rubbish), [])
 
     def test_the_same_answer_never_comes_twice(self):
-        self.steps({"stdout": thread([entry("Hoi")])}, {"stdout": thread([entry("Hoi")])})
+        self.steps({"stdout": thread([entry("Hi")])}, {"stdout": thread([entry("Hi")])})
         link = self.link()
         link.poll()
         link.poll()
@@ -176,19 +176,19 @@ class Answers(FakeGbot):
 
     def test_a_second_identical_answer_without_an_id_still_shows(self):
         no_id = {"kind": "send-message", "message": {"type": "text", "content": "Ok"}}
-        self.steps({"stdout": thread([entry("Hoi")])}, {"stdout": thread([no_id, no_id])})
+        self.steps({"stdout": thread([entry("Hi")])}, {"stdout": thread([no_id, no_id])})
         link = self.link()
         link.poll()
         link.poll()
-        self.assertEqual([m["text"] for m in link.chat()["messages"]], ["Hoi", "Ok", "Ok"])
+        self.assertEqual([m["text"] for m in link.chat()["messages"]], ["Hi", "Ok", "Ok"])
 
     def test_the_same_id_at_another_time_is_another_answer(self):
-        later = dict(entry("Hoi"), timestampMs=9)
-        self.steps({"stdout": thread([entry("Hoi")])}, {"stdout": thread([entry("Hoi"), later])})
+        later = dict(entry("Hi"), timestampMs=9)
+        self.steps({"stdout": thread([entry("Hi")])}, {"stdout": thread([entry("Hi"), later])})
         link = self.link()
         link.poll()
         link.poll()
-        self.assertEqual([m["text"] for m in link.chat()["messages"]], ["Hoi", "Hoi"])
+        self.assertEqual([m["text"] for m in link.chat()["messages"]], ["Hi", "Hi"])
 
     def test_the_first_look_shows_only_the_latest_answers(self):
         many = [entry(f"answer {n}", f"t{n}") for n in range(12)]
@@ -200,30 +200,30 @@ class Answers(FakeGbot):
         self.assertEqual(link.cursor, "t11", "the next look starts after the newest entry")
 
     def test_a_poll_without_new_entries_adds_nothing(self):
-        self.steps({"stdout": thread([entry("Hoi")])}, {"stdout": thread([], entryCount=0)})
+        self.steps({"stdout": thread([entry("Hi")])}, {"stdout": thread([], entryCount=0)})
         link = self.link()
         link.poll()
         link.poll()
         self.assertEqual(len(link.chat()["messages"]), 1)
 
     def test_a_gap_replaces_the_answers_instead_of_repeating_them(self):
-        self.steps({"stdout": thread([entry("Hoi")])},
-                   {"stdout": thread([entry("Hoi")], gapReset=True)})
+        self.steps({"stdout": thread([entry("Hi")])},
+                   {"stdout": thread([entry("Hi")], gapReset=True)})
         link = self.link()
         link.poll()
         link.poll()
-        self.assertEqual([m["text"] for m in link.chat()["messages"]], ["Hoi"])
+        self.assertEqual([m["text"] for m in link.chat()["messages"]], ["Hi"])
 
     def test_the_line_of_the_user_survives_a_gap(self):
-        self.steps({"stdout": thread([entry("Hoi")])}, {"stdout": thread([entry("Hoi")], gapReset=True)})
+        self.steps({"stdout": thread([entry("Hi")])}, {"stdout": thread([entry("Hi")], gapReset=True)})
         self.behaviour(rc=0, stdout=SENT)
         link = self.link()
         link.poll()
-        link.send("Hoi")
-        self.steps({"stdout": thread([entry("Hoi")], gapReset=True)})
+        link.send("Hi")
+        self.steps({"stdout": thread([entry("Hi")], gapReset=True)})
         link.poll()
         self.assertEqual([(m["role"], m["text"]) for m in link.chat()["messages"]],
-                         [("bot", "Hoi"), ("user", "Hoi")])
+                         [("bot", "Hi"), ("user", "Hi")])
 
 
 class Stopped(FakeGbot):
@@ -250,10 +250,10 @@ class Stopped(FakeGbot):
         self.time[0] += link.FAST_S
         self.assertTrue(link.due(), "it looks again")
         asked = {"kind": "message", "id": "t0", "role": "user", "content": "Test"}
-        self.steps({"stdout": thread([asked, entry("Ontvangen, ik ben er.")])})
+        self.steps({"stdout": thread([asked, entry("Received, I am here.")])})
         self.assertTrue(link.poll())
         self.assertEqual([(m["role"], m["text"]) for m in link.chat()["messages"]],
-                         [("user", "Test"), ("bot", "Ontvangen, ik ben er.")],
+                         [("user", "Test"), ("bot", "Received, I am here.")],
                          "the answer comes after the question")
         self.assertFalse(link.waiting)
         self.assertEqual(link.note(), "")
@@ -261,7 +261,7 @@ class Stopped(FakeGbot):
     def test_a_send_without_a_route_still_names_it(self):
         self.behaviour(rc=75, stderr="no route")
         link = self.link()
-        ok, error = link.send("Hoi")
+        ok, error = link.send("Hi")
         self.assertFalse(ok)
         self.assertIn("no live route", error)
 
@@ -336,7 +336,7 @@ class Timing(FakeGbot):
         self.assertFalse(link.due(), "no idle polling, not even after an hour")
 
     def test_opening_the_bubble_looks_once(self):
-        self.behaviour(stdout=thread([entry("Hoi")]))
+        self.behaviour(stdout=thread([entry("Hi")]))
         link = self.link()
         link.request_fetch()
         self.assertTrue(link.due())
@@ -350,7 +350,7 @@ class Timing(FakeGbot):
     def test_it_looks_every_few_seconds_while_it_waits(self):
         self.steps({"stdout": SENT}, {"stdout": thread([])})
         link = self.link()
-        link.send("Hoi")
+        link.send("Hi")
         self.assertTrue(link.waiting)
         self.assertTrue(link.active())
         self.assertIn("Waiting for General", link.chat()["activity"])
@@ -364,7 +364,7 @@ class Timing(FakeGbot):
     def test_the_waiting_ends_by_itself_and_so_does_the_timer(self):
         self.behaviour(stdout=SENT)
         link = self.link()
-        link.send("Hoi")
+        link.send("Hi")
         self.time[0] += grokbot.GrokLink.WAIT_MAX_S
         self.assertFalse(link.waiting)
         self.assertFalse(link.active(), "no timer after the wait window")
@@ -374,9 +374,9 @@ class Timing(FakeGbot):
         self.assertIn("No answer from General yet", link.status)
 
     def test_an_answer_ends_the_waiting(self):
-        self.steps({"stdout": SENT}, {"stdout": thread([entry("Hoi")])})
+        self.steps({"stdout": SENT}, {"stdout": thread([entry("Hi")])})
         link = self.link()
-        link.send("Hoi")
+        link.send("Hi")
         self.assertTrue(link.waiting)
         link.poll()
         self.assertFalse(link.waiting)
@@ -388,22 +388,22 @@ class Sending(FakeGbot):
     def test_a_message_that_goes_out_is_kept_as_a_line_of_the_user(self):
         self.behaviour(stdout=SENT)
         link = self.link()
-        ok, error = link.send("Hoi")
+        ok, error = link.send("Hi")
         self.assertTrue(ok)
         self.assertEqual(error, "")
-        self.assertEqual(link.chat()["messages"], [{"role": "user", "text": "Hoi"}])
+        self.assertEqual(link.chat()["messages"], [{"role": "user", "text": "Hi"}])
 
     def test_a_refused_message_is_not_kept_as_a_line_of_the_user(self):
         self.behaviour(rc=1, stdout=json.dumps({"delivery": "rejected", "error": "x", "exitCode": 1}))
         link = self.link()
-        ok, error = link.send("Hoi")
+        ok, error = link.send("Hi")
         self.assertFalse(ok)
         self.assertEqual(error, "x")
         self.assertEqual(link.chat()["messages"], [])
 
     def test_an_error_given_as_an_object_still_reads_as_words(self):
         self.behaviour(rc=1, stdout=json.dumps({"error": {"code": "render-failed", "message": "gateway down"}}))
-        ok, error = self.link().send("Hoi")
+        ok, error = self.link().send("Hi")
         self.assertFalse(ok)
         self.assertEqual(error, "gateway down")
 
@@ -417,7 +417,7 @@ class Sending(FakeGbot):
 
     def test_the_measured_answer_of_a_send_counts_as_sent(self):
         self.behaviour(stdout=SENT)
-        self.assertEqual(self.link().send("Hoi"), (True, ""))
+        self.assertEqual(self.link().send("Hi"), (True, ""))
 
     def test_a_send_that_was_not_accepted_does_not_count(self):
         for answer in ({"delivery": "unknown", "exitCode": 0, "result": {"accepted": False}},
@@ -425,7 +425,7 @@ class Sending(FakeGbot):
             with self.subTest(answer=answer):
                 self.behaviour(stdout=json.dumps(answer))
                 link = self.link()
-                ok, error = link.send("Hoi")
+                ok, error = link.send("Hi")
                 self.assertFalse(ok)
                 self.assertTrue(error)
                 self.assertEqual(link.chat()["messages"], [])
@@ -434,17 +434,17 @@ class Sending(FakeGbot):
         self.behaviour(sleep=2.0)
         link = self.link()
         link.TIMEOUT_S = 0.3
-        ok, _error = link.send("Hoi")
+        ok, _error = link.send("Hi")
         self.assertTrue(ok, "not refused: it may have gone out")
-        self.assertEqual(link.chat()["messages"], [{"role": "user", "text": "Hoi (?)"}])
+        self.assertEqual(link.chat()["messages"], [{"role": "user", "text": "Hi (?)"}])
         self.assertTrue(link.waiting, "an answer may still come")
         self.assertIn("may or may not", link.note())
 
     def test_the_unsure_note_stays_through_a_look_and_goes_with_an_answer(self):
-        self.steps({"sleep": 6.0}, {"stdout": thread([])}, {"stdout": thread([entry("Hoi")], cursor="t1")})
+        self.steps({"sleep": 6.0}, {"stdout": thread([])}, {"stdout": thread([entry("Hi")], cursor="t1")})
         link = self.link()
         link.TIMEOUT_S = 1.5  # long enough for the fake to count its call, shorter than its sleep
-        link.send("Hoi")
+        link.send("Hi")
         link.TIMEOUT_S = 30  # only the send may time out; a slow start of the fake must not time out the looks
         link.poll()
         self.assertIn("may or may not", link.note(), "a look without an answer keeps it in sight")
@@ -454,7 +454,7 @@ class Sending(FakeGbot):
     def test_only_a_send_may_wake_the_app(self):
         self.steps({"stdout": SENT}, {"stdout": thread([])})
         link = self.link()
-        link.send("Hoi")
+        link.send("Hi")
         link.poll()
         self.assertEqual(self.envs(), [None, "1"], "send without GBOT_NO_WAKE, thread with GBOT_NO_WAKE=1")
 
@@ -469,7 +469,7 @@ class Sending(FakeGbot):
     def test_a_message_is_never_sent_twice(self):
         self.behaviour(rc=1, stdout=json.dumps({"error": "no route"}))
         link = self.link()
-        link.send("Hoi")
+        link.send("Hi")
         self.assertEqual(len(self.argv()), 1, "one call, no retry")
 
 
@@ -525,8 +525,8 @@ class GrokFaceBubble(unittest.TestCase):
     def test_a_stopped_read_says_so_in_the_bubble(self):
         self.window.grok._apply(grokbot.Result(75, None, "app not running"))
         self.assertIn("connection stopped", self.text([]))
-        self.assertIn("send a message to try again", self.text([{"role": "bot", "text": "Hoi"}]))
+        self.assertIn("send a message to try again", self.text([{"role": "bot", "text": "Hi"}]))
 
     def test_an_unsure_send_says_so_in_the_bubble(self):
         self.window.grok.unsure = grokbot.UNSURE_NOTE
-        self.assertIn("may or may not have gone out", self.text([{"role": "user", "text": "Hoi (?)"}]))
+        self.assertIn("may or may not have gone out", self.text([{"role": "user", "text": "Hi (?)"}]))

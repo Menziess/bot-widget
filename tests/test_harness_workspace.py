@@ -342,9 +342,9 @@ class EditWrite(unittest.TestCase):
         folder, other = tempfile.mkdtemp(), tempfile.mkdtemp()
         self.addCleanup(shutil.rmtree, folder, True)
         self.addCleanup(shutil.rmtree, other, True)
-        _write(os.path.join(other, "a.txt"), "hoi")
+        _write(os.path.join(other, "a.txt"), "hi")
         os.mkdir(os.path.join(other, ".ssh"))
-        self.assertEqual(_ws_read(folder, os.path.join(other, "a.txt")), "hoi")
+        self.assertEqual(_ws_read(folder, os.path.join(other, "a.txt")), "hi")
         self.assertIn("a.txt", _ws_list(folder, other))
         with self.assertRaises(ToolError):
             _ws_list(folder, os.path.join(other, ".ssh"))

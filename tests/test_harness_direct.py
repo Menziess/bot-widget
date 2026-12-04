@@ -134,7 +134,7 @@ class DirectAgent(unittest.IsolatedAsyncioTestCase):
         store = SessionStore(self.folder)
         for number in range(41):
             store.add("user" if number % 2 == 0 else "bot", f"line {number}")
-        model = ScriptModel([[("text", "hoi"),
+        model = ScriptModel([[("text", "hi"),
                               ("usage", {"prompt_tokens": 4, "completion_tokens": 1,
                                          "prompt_tokens_details": {"cached_tokens": 2}})]])
         agent = LeanAgent("Ada", model, folder=self.folder, tools=Tools("", workspace=self.folder))
@@ -147,10 +147,10 @@ class DirectAgent(unittest.IsolatedAsyncioTestCase):
         opened = await agent.new_session("/tmp")
         # The seeded file is the same folder, so the new session sees those lines plus the prompt.
         agent.stores[opened.session_id] = store
-        result = await agent.prompt(opened.session_id, [Block("vraag"), Block()])
+        result = await agent.prompt(opened.session_id, [Block("question"), Block()])
         self.assertEqual(result.stop_reason, "end_turn")
         self.assertEqual(model.ready_calls, 1)
-        self.assertEqual(store.messages()[-1]["text"], "hoi")
+        self.assertEqual(store.messages()[-1]["text"], "hi")
         await asyncio.sleep(0.2)
         self.assertTrue(model.completed, "the summary runs after the answer, not before it")
         self.assertTrue(store.summary)
@@ -165,8 +165,8 @@ class DirectAgent(unittest.IsolatedAsyncioTestCase):
         store.set("summary_upto", "0")
         await agent.summarise(store)
         # Ready is asked once.
-        model.scripts.append([("text", "nog")])
-        again = await agent.prompt(opened.session_id, [Block("twee")])
+        model.scripts.append([("text", "more")])
+        again = await agent.prompt(opened.session_id, [Block("two")])
         self.assertEqual(again.stop_reason, "end_turn")
         self.assertEqual(model.ready_calls, 1)
 
@@ -210,7 +210,7 @@ class DirectAgent(unittest.IsolatedAsyncioTestCase):
         store = agent.stores[session]
         for number in range(KEEP_TURNS * 2 + 2):
             store.add("user" if number % 2 == 0 else "bot", f"line {number} " + ("x" * 20))
-        await agent.prompt(session, [Block("vraag")])
+        await agent.prompt(session, [Block("question")])
         await agent._summary_task
         agent.store = store
         return agent
@@ -258,11 +258,11 @@ class DirectAgent(unittest.IsolatedAsyncioTestCase):
                 return super().complete(messages)
 
         def slow(stop):
-            yield ("text", "tweede")
+            yield ("text", "second")
             if not release_stream.wait(5):
                 raise TimeoutError("stream")
 
-        model = Gated([[("text", "eerste"), ("usage", {"prompt_tokens": 80, "completion_tokens": 1})], slow])
+        model = Gated([[("text", "first"), ("usage", {"prompt_tokens": 80, "completion_tokens": 1})], slow])
         model.context_size = 100
         agent = LeanAgent("Ada", model, folder=self.folder, tools=Tools("", workspace=self.folder))
         agent_box.append(agent)
@@ -271,7 +271,7 @@ class DirectAgent(unittest.IsolatedAsyncioTestCase):
         store = agent.stores[session]
         for number in range(KEEP_TURNS * 2 + 2):
             store.add("user" if number % 2 == 0 else "bot", f"line {number}")
-        first = await agent.prompt(session, [Block("een")])
+        first = await agent.prompt(session, [Block("one")])
         self.assertEqual(first.stop_reason, "end_turn")
         deadline = time.monotonic() + 2
         while time.monotonic() < deadline and ("summary", False) not in order:
@@ -280,7 +280,7 @@ class DirectAgent(unittest.IsolatedAsyncioTestCase):
         self.assertNotIn(("summary", True), order)
         with mock.patch("harness.agent.context.SUMMARY_WAIT_S", 0.05):
             started = time.monotonic()
-            second = asyncio.create_task(agent.prompt(session, [Block("twee")]))
+            second = asyncio.create_task(agent.prompt(session, [Block("two")]))
             deadline = time.monotonic() + 2
             while time.monotonic() < deadline and not agent._streaming:
                 await asyncio.sleep(0.01)
@@ -300,8 +300,8 @@ class DirectAgent(unittest.IsolatedAsyncioTestCase):
     async def test_the_next_send_does_not_wait_when_the_summary_already_finished(self):
         """Should build the next request at once when the background summary is done."""
         sent = []
-        model = ScriptModel([[("text", "eerste"), ("usage", {"prompt_tokens": 80, "completion_tokens": 1})],
-                             [("text", "tweede")]])
+        model = ScriptModel([[("text", "first"), ("usage", {"prompt_tokens": 80, "completion_tokens": 1})],
+                             [("text", "second")]])
         model.context_size = 100
 
         def stream(messages, tools=None, stop=None, opened=None):
@@ -315,12 +315,12 @@ class DirectAgent(unittest.IsolatedAsyncioTestCase):
         store = agent.stores[session]
         for number in range(KEEP_TURNS * 2 + 2):
             store.add("user" if number % 2 == 0 else "bot", f"line {number}")
-        await agent.prompt(session, [Block("een")])
+        await agent.prompt(session, [Block("one")])
         await agent._summary_task
         self.assertEqual(store.summary, "notes")
         with mock.patch("harness.agent.context.SUMMARY_WAIT_S", 5):
             started = time.monotonic()
-            result = await agent.prompt(session, [Block("twee")])
+            result = await agent.prompt(session, [Block("two")])
         self.assertEqual(result.stop_reason, "end_turn")
         self.assertLess(time.monotonic() - started, 2)
         blob = " ".join(message.get("content") or "" for message in sent[-1])
@@ -347,7 +347,7 @@ class DirectAgent(unittest.IsolatedAsyncioTestCase):
                 if not flag.wait(5):
                     raise TimeoutError("summary gate")
 
-        model = Gated([[("text", "eerste")], [("text", "tweede")]])
+        model = Gated([[("text", "first")], [("text", "second")]])
         agent = LeanAgent("Ada", model, folder=self.folder, tools=Tools("", workspace=self.folder))
         agent_box.append(agent)
         conn = Conn()
@@ -356,14 +356,14 @@ class DirectAgent(unittest.IsolatedAsyncioTestCase):
         store = agent.stores[session]
         for number in range(SUMMARY_AFTER - 1):
             store.add("user" if number % 2 == 0 else "bot", f"line {number}")
-        first = await agent.prompt(session, [Block("een")])
+        first = await agent.prompt(session, [Block("one")])
         self.assertEqual(first.stop_reason, "end_turn")
         self.assertFalse(agent._streaming)
         deadline = time.monotonic() + 2
         while time.monotonic() < deadline and ("summary", False) not in order:
             await asyncio.sleep(0.01)
         self.assertIn(("summary", False), order)
-        second = asyncio.create_task(agent.prompt(session, [Block("twee")]))
+        second = asyncio.create_task(agent.prompt(session, [Block("two")]))
         await asyncio.sleep(0.15)
         self.assertEqual([item for item in order if item[0] == "stream"], [("stream", True)])
         gate.set()
@@ -392,12 +392,12 @@ class DirectAgent(unittest.IsolatedAsyncioTestCase):
         sent = []
 
         def slow_step(stop):
-            yield ("text", "tweede")
+            yield ("text", "second")
             text_seen.set()
             if not release_stream.wait(5):
                 raise TimeoutError("stream")
 
-        model = ScriptModel([[("text", "eerste")], slow_step, [("text", "derde")]])
+        model = ScriptModel([[("text", "first")], slow_step, [("text", "third")]])
 
         def complete(messages):
             model.completed.append(messages)
@@ -420,7 +420,7 @@ class DirectAgent(unittest.IsolatedAsyncioTestCase):
         store = agent.stores[session]
         for number in range(SUMMARY_AFTER - 1):
             store.add("user" if number % 2 == 0 else "bot", f"line {number}")
-        first = await agent.prompt(session, [Block("een")])
+        first = await agent.prompt(session, [Block("one")])
         self.assertEqual(first.stop_reason, "end_turn")
         self.assertEqual(store.summary, "")
 
@@ -431,7 +431,7 @@ class DirectAgent(unittest.IsolatedAsyncioTestCase):
 
         with mock.patch("harness.agent.context.SUMMARY_WAIT_S", 0.05):
             started = time.monotonic()
-            second = asyncio.create_task(agent.prompt(session, [Block("twee")]))
+            second = asyncio.create_task(agent.prompt(session, [Block("two")]))
             saw_text = await asyncio.to_thread(text_seen.wait, 2)
         self.assertTrue(saw_text)
         self.assertLess(time.monotonic() - started, 2)
@@ -451,7 +451,7 @@ class DirectAgent(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(store.summary, "folded notes")
         self.assertGreater(compacted(), during)
         self.assertFalse(agent._streaming)
-        await agent.prompt(session, [Block("drie")])
+        await agent.prompt(session, [Block("three")])
         blob = " ".join(message.get("content") or "" for message in sent[-1])
         self.assertIn("folded notes", blob)
 
@@ -465,7 +465,7 @@ class DirectAgent(unittest.IsolatedAsyncioTestCase):
         store = agent.stores[session]
         for number in range(seeded):
             store.add("user" if number % 2 == 0 else "bot", f"line {number}")
-        await agent.prompt(session, [Block("vraag")])
+        await agent.prompt(session, [Block("question")])
         agent.model = model
         agent.store = store
         return agent
@@ -477,7 +477,7 @@ class DirectAgent(unittest.IsolatedAsyncioTestCase):
         agent = LeanAgent("Ada", model, folder=self.folder, tools=Tools("", workspace=self.folder))
         agent.conn = Conn(allow=True)
         session = (await agent.new_session(".")).session_id
-        turn = asyncio.create_task(agent.prompt(session, [Block("ga")]))
+        turn = asyncio.create_task(agent.prompt(session, [Block("go")]))
         await asyncio.sleep(1)
         started = time.monotonic()
         await agent.cancel(session)
@@ -501,17 +501,17 @@ class DirectAgent(unittest.IsolatedAsyncioTestCase):
             yield  # pragma: no cover - makes this a generator
 
         model = ScriptModel([
-            [("thought", "even "), ("text", "prima")],
+            [("thought", "for a moment "), ("text", "fine")],
             [("tool_calls", [call("missing", {}),
                               call("read_file", "not-json", "2"),
                               call("write_file", {"path": target, "content": "x"}, "3"),
                               call("read_file", {"path": os.path.join(self.folder, "nope")}, "4"),
-                              call("echo_async", {"text": "ja"}, "5"),
-                              call("pin_fact", {"fact": "houdt van thee"}, "6"),
-                              call("pin_fact", {"fact": "houdt van thee"}, "7"),
+                              call("echo_async", {"text": "yes"}, "5"),
+                              call("pin_fact", {"fact": "likes tea"}, "6"),
+                              call("pin_fact", {"fact": "likes tea"}, "7"),
                               call("pin_fact", {}, "8")])],
-            [("text", "na tools")],
-            [("text", "na tools")],  # the answer after the verify nudge: the file was written and not looked at
+            [("text", "after tools")],
+            [("text", "after tools")],  # the answer after the verify nudge: the file was written and not looked at
             ModelError("HTTP 401: no"),
             wait_then_fail,
         ])
@@ -522,10 +522,10 @@ class DirectAgent(unittest.IsolatedAsyncioTestCase):
         agent.conn = Conn(allow=False)
         session = (await agent.new_session(".")).session_id
         store = agent.stores[session]
-        store.add("user", "oud")
-        store.add("tool", "read_file: the file says hoi")
+        store.add("user", "old")
+        store.add("tool", "read_file: the file says hi")
         store.add("tool", "read_file: declined by the user")
-        store.add("bot", "eerder")
+        store.add("bot", "earlier")
         replayed = []
         agent.conn.updates.clear()
         await agent.load_session(".", session)
@@ -537,20 +537,20 @@ class DirectAgent(unittest.IsolatedAsyncioTestCase):
         self.assertIn("user_message_chunk", kinds)
         self.assertIn("agent_message_chunk", kinds)
         self.assertIn("declined", said)
-        self.assertNotIn("the file says hoi", said)
+        self.assertNotIn("the file says hi", said)
 
-        thought = await agent.prompt(session, [Block("denk")])
+        thought = await agent.prompt(session, [Block("think")])
         self.assertEqual(thought.stop_reason, "end_turn")
-        tools_turn = await agent.prompt(session, [Block("gereedschap")])
+        tools_turn = await agent.prompt(session, [Block("tools")])
         self.assertEqual(tools_turn.stop_reason, "end_turn")
-        self.assertEqual(store.get("facts"), "houdt van thee")
+        self.assertEqual(store.get("facts"), "likes tea")
         self.assertFalse(os.path.exists(target), "a declined write does not touch the disk")
-        refused = await agent.prompt(session, [Block("kapot")])
+        refused = await agent.prompt(session, [Block("broken")])
         self.assertEqual(refused.stop_reason, "refusal")
         self.assertIn("401", refused.field_meta["error"])
 
         await agent.cancel(session)  # no turn running: dropped
-        running = asyncio.create_task(agent.prompt(session, [Block("wacht")]))
+        running = asyncio.create_task(agent.prompt(session, [Block("wait")]))
         await asyncio.sleep(0.05)
         await agent.cancel(session)
         cancelled = await asyncio.wait_for(running, timeout=2)
@@ -565,7 +565,7 @@ class DirectAgent(unittest.IsolatedAsyncioTestCase):
         agent.conn = None
         model.scripts.append([("tool_calls", [call("write_file", {"path": target, "content": "y"})])])
         model.scripts.append([("text", "")])
-        quiet = await agent.prompt(session, [Block("zonder verbinding")])
+        quiet = await agent.prompt(session, [Block("without connection")])
         self.assertEqual(quiet.stop_reason, "end_turn")
         await agent._chunk(session, "agent", "")
         await agent._usage(session, store)
@@ -588,7 +588,7 @@ class DirectAgent(unittest.IsolatedAsyncioTestCase):
         model = NoReady()
         agent = LeanAgent("Ada", model, folder=self.folder, tools=Tools("", workspace=self.folder))
         session = (await agent.new_session(".")).session_id
-        result = await agent.prompt(session, [Block("hoi")])
+        result = await agent.prompt(session, [Block("hi")])
         self.assertEqual(result.stop_reason, "end_turn")
         usage = [json.loads(line) for line in Path(os.path.join(self.folder, "usage.jsonl")).read_text().splitlines()]
         self.assertTrue(usage[-1]["estimated"])
@@ -606,11 +606,11 @@ class DirectAgent(unittest.IsolatedAsyncioTestCase):
 
     async def test_a_broken_mcp_command_does_not_take_the_turn_down(self):
         """Should remember that the MCP server failed and still answer."""
-        model = ScriptModel([[("text", "toch")]])
+        model = ScriptModel([[("text", "still")]])
         tools = Tools("this-command-does-not-exist-xyz")
         agent = LeanAgent("Ada", model, folder=self.folder, tools=tools)
         session = (await agent.new_session(".")).session_id
-        result = await agent.prompt(session, [Block("hoi")])
+        result = await agent.prompt(session, [Block("hi")])
         self.assertEqual(result.stop_reason, "end_turn")
         self.assertTrue(tools.problems)
 
@@ -621,7 +621,7 @@ class DirectAgent(unittest.IsolatedAsyncioTestCase):
         echo = tools.find("echo")
         self.assertFalse(echo.writes)
         self.assertTrue(tools.find("write_note").writes)
-        self.assertEqual(await echo.run({"text": "hoi"}), "echo: hoi")
+        self.assertEqual(await echo.run({"text": "hi"}), "echo: hi")
         await tools.start()  # already connected: nothing starts again
         self.assertTrue(tools.specs())
         await tools.close()
@@ -676,8 +676,8 @@ class DirectModels(unittest.TestCase):
         """Should yield thought, text, usage and one joined tool call, then a whole answer."""
         sse = "\n".join([
             ": keep-alive",
-            'data: {"choices":[{"delta":{"reasoning_content":"denk"}}]}',
-            'data: {"choices":[{"delta":{"content":"hoi"}}]}',
+            'data: {"choices":[{"delta":{"reasoning_content":"think"}}]}',
+            'data: {"choices":[{"delta":{"content":"hi"}}]}',
             'data: {"choices":[{"delta":{"tool_calls":[{"index":0,"id":"c1","function":{"name":"read_file","arguments":"{\\"path\\":"}}]}}]}',
             'data: {"choices":[{"delta":{"tool_calls":[{"index":0,"function":{"arguments":"\\"a\\"}"}}]}}]}',
             'data: {"usage":{"prompt_tokens":3},"choices":[]}',
@@ -687,10 +687,10 @@ class DirectModels(unittest.TestCase):
         base, seen = self.serve([sse])
         model = ChatCompletions(base + "/v1", "local", api_key="k")
         opened = []
-        events = list(model.stream([{"role": "user", "content": "lees"}], tools=[{"type": "function"}],
+        events = list(model.stream([{"role": "user", "content": "read"}], tools=[{"type": "function"}],
                                     opened=opened.append))
-        self.assertIn(("thought", "denk"), events)
-        self.assertIn(("text", "hoi"), events)
+        self.assertIn(("thought", "think"), events)
+        self.assertIn(("text", "hi"), events)
         calls = next(value for kind, value in events if kind == "tool_calls")
         self.assertEqual(calls[0]["function"]["name"], "read_file")
         self.assertEqual(json.loads(calls[0]["function"]["arguments"]), {"path": "a"})
@@ -700,10 +700,10 @@ class DirectModels(unittest.TestCase):
 
     def test_complete_and_the_error_paths(self):
         """Should return the message, an empty completion, and both HTTP and a closed port."""
-        body = json.dumps({"choices": [{"message": {"content": "klaar"}}]}).encode()
+        body = json.dumps({"choices": [{"message": {"content": "ready"}}]}).encode()
         base, _seen = self.serve([body])
         model = ChatCompletions(base + "/v1", "local")
-        self.assertEqual(model.complete([{"role": "user", "content": "x"}]), "klaar")
+        self.assertEqual(model.complete([{"role": "user", "content": "x"}]), "ready")
         empty, _seen = self.serve([b'{"choices": []}'])
         self.assertEqual(ChatCompletions(empty + "/v1", "local").complete([{"role": "user", "content": "x"}]), "")
         denied, _seen = self.serve([b'{"error":"no"}'], status=401)
@@ -718,7 +718,7 @@ class DirectModels(unittest.TestCase):
             list(missing.stream([{"role": "user", "content": "x"}]))
         stop = threading.Event()
         stop.set()
-        base, _seen = self.serve([b'data: {"choices":[{"delta":{"content":"nooit"}}]}\n\n'])
+        base, _seen = self.serve([b'data: {"choices":[{"delta":{"content":"never"}}]}\n\n'])
         opened = []
         events = list(ChatCompletions(base + "/v1", "local").stream(
             [{"role": "user", "content": "x"}], stop=stop, opened=opened.append))
@@ -727,24 +727,24 @@ class DirectModels(unittest.TestCase):
 
     def test_the_fake_model_server_is_read_in_this_process(self):
         """Should exercise the same adapter the subprocess tests use, here where coverage can see it."""
-        server = FakeModel("Hallo daar.", script=[{"tool_calls": [{"name": "read_file", "arguments": {"path": "a"}}]},
-                                                   "Klaar."])
+        server = FakeModel("Hello there.", script=[{"tool_calls": [{"name": "read_file", "arguments": {"path": "a"}}]},
+                                                   "Ready."])
         self.addCleanup(server.close)
         model = ChatCompletions(server.base_url, "fake-model", api_key="sk")
-        first = list(model.stream([{"role": "user", "content": "lees"}], tools=[{"type": "function"}]))
+        first = list(model.stream([{"role": "user", "content": "read"}], tools=[{"type": "function"}]))
         self.assertTrue(any(kind == "tool_calls" for kind, _value in first))
         second = "".join(value for kind, value in model.stream([{"role": "user", "content": "en"}]) if kind == "text")
-        self.assertIn("Klaar", second)
-        self.assertIn("Hallo", model.complete([{"role": "user", "content": "som"}]))
+        self.assertIn("Ready", second)
+        self.assertIn("Hello", model.complete([{"role": "user", "content": "som"}]))
 
     def test_anthropic_edges(self):
         """Should merge two user turns, ignore bad tool JSON, stop, think, and complete."""
-        server = FakeAnthropic([{"text": "Hallo."}])
+        server = FakeAnthropic([{"text": "Hello."}])
         self.addCleanup(server.close)
         model = AnthropicMessages("claude-test", "sk", server.base_url)
         messages = [{"role": "system", "content": "s"},
-                    {"role": "user", "content": "een"},
-                    {"role": "user", "content": "twee"},
+                    {"role": "user", "content": "one"},
+                    {"role": "user", "content": "two"},
                     {"role": "assistant", "content": "",
                      "tool_calls": [{"id": "c", "function": {"name": "t", "arguments": "not-json"}}]}]
         self.assertEqual(_anthropic_content(messages[-1])[-1]["input"], {})
@@ -752,7 +752,7 @@ class DirectModels(unittest.TestCase):
         sent = server.requests[-1]["messages"]
         self.assertEqual(sent[0]["role"], "user")
         self.assertGreaterEqual(len(sent[0]["content"]), 2, "two user messages of the same role are one turn")
-        self.assertIn("Hallo", model.complete([{"role": "user", "content": "som"}]))
+        self.assertIn("Hello", model.complete([{"role": "user", "content": "som"}]))
         stop = threading.Event()
         stop.set()
         opened = []
@@ -818,7 +818,7 @@ class DirectTools(unittest.TestCase):
         store = SessionStore(folder)
         self.assertEqual(to_summarise(store), [])
         store.add("tool", "read_file: ok")
-        store.add("user", "en nu")
+        store.add("user", "and now")
         sent = build(store, "Ada")
         self.assertIn("Tool outcomes:", sent[-1]["content"])
         store.add("tool", "list_dir: ok")
@@ -881,7 +881,7 @@ class DirectClient(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(info["session"], "kept")
         self.assertGreaterEqual(client.startup_ms, 0)
         self.assertEqual(Turn().first_update_ms, 0)
-        failed = await client.prompt("hoi")
+        failed = await client.prompt("hi")
         self.assertEqual(failed.stop_reason, "error")
         self.assertIn("RuntimeError", failed.error)
         again = AcpClient("unused")
@@ -903,12 +903,12 @@ class DirectClient(unittest.IsolatedAsyncioTestCase):
                 self.size = 2
                 self.cost = None
 
-        await client.session_update("s", Update("agent_message_chunk", [type("P", (), {"text": "hoi"})()]))
+        await client.session_update("s", Update("agent_message_chunk", [type("P", (), {"text": "hi"})()]))
         await client.session_update("s", Update("user_message_chunk", type("P", (), {"text": "jij"})()))
         await client.session_update("s", Update("tool_call", title="read", status="done"))
         await client.session_update("s", Update("usage_update"))
         await client.session_update("s", Update("nope"))
-        self.assertEqual(client._turn.updates[0].text, "hoi")
+        self.assertEqual(client._turn.updates[0].text, "hi")
         self.assertEqual(client._turn.updates[0].kind, "text")
         self.assertTrue(client._turn.first_update)
         self.assertEqual(len(seen), 4)
@@ -923,7 +923,7 @@ class DirectClient(unittest.IsolatedAsyncioTestCase):
                 self.option_id = option_id
                 self.kind = kind
 
-        reply = await client.request_permission("s", type("T", (), {"title": "schrijf"})(),
+        reply = await client.request_permission("s", type("T", (), {"title": "write"})(),
                                                 [Option("no", "reject_once"), Option("yes", "allow_once")])
         chosen = getattr(reply.outcome, "option_id", None)
         self.assertEqual(chosen, "yes")
@@ -1028,18 +1028,18 @@ class Entrypoints(unittest.TestCase):
 
         Client.mode = "ok"
         with mock.patch.object(spike, "AcpClient", Client):
-            self.assertEqual(asyncio.run(spike.run("agent", "hoi", None, True, 0)), 0)
+            self.assertEqual(asyncio.run(spike.run("agent", "hi", None, True, 0)), 0)
             Client.mode = "refused"
-            self.assertEqual(asyncio.run(spike.run("agent", "hoi", None, False, 0)), 1)
+            self.assertEqual(asyncio.run(spike.run("agent", "hi", None, False, 0)), 1)
             Client.mode = "error"
-            self.assertEqual(asyncio.run(spike.run("agent", "hoi", None, False, 0)), 1)
+            self.assertEqual(asyncio.run(spike.run("agent", "hi", None, False, 0)), 1)
             Client.mode = "explode"
-            self.assertEqual(asyncio.run(spike.run("agent", "hoi", None, False, 0)), 2)
+            self.assertEqual(asyncio.run(spike.run("agent", "hi", None, False, 0)), 2)
             Client.mode = "slow"
-            self.assertEqual(asyncio.run(spike.run("agent --flag", "hoi", "/tmp", False, 0.01)), 0)
+            self.assertEqual(asyncio.run(spike.run("agent --flag", "hi", "/tmp", False, 0.01)), 0)
             Client.mode = "ok"
-            self.assertEqual(spike.main(["--agent", "python -m x", "--cwd", "/tmp", "--ask", "hoi"]), 0)
-        with mock.patch.object(sys, "argv", ["spike", "--agent", "python -m x", "hoi"]), \
+            self.assertEqual(spike.main(["--agent", "python -m x", "--cwd", "/tmp", "--ask", "hi"]), 0)
+        with mock.patch.object(sys, "argv", ["spike", "--agent", "python -m x", "hi"]), \
                 mock.patch("asyncio.run", return_value=0):
             with self.assertRaises(SystemExit) as raised:
                 runpy.run_path(spike.__file__, run_name="__main__")

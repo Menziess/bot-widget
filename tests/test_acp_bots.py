@@ -501,8 +501,8 @@ class MemoryPage(WidgetSave):
         self.memory = memory
 
     def test_arming_one_destructive_row_never_runs_another(self):
-        first = self.memory.write_memory("Eerste", "user")
-        second = self.memory.write_memory("Tweede", "user")
+        first = self.memory.write_memory("First", "user")
+        second = self.memory.write_memory("Second", "user")
         self.box.menu_command(f"memory-forget/{first}", "memory")
         self.box.menu_command(f"memory-forget/{second}", "memory")  # arms the second, the first is let go
         self.assertEqual(len(self.memory.list_memories()), 2)
@@ -511,8 +511,8 @@ class MemoryPage(WidgetSave):
         self.assertEqual(len(self.memory.list_memories()), 2)
 
     def test_each_row_has_edit_and_forget_and_they_work(self):
-        first = self.memory.write_memory("Eerste", "user")
-        second = self.memory.write_memory("Tweede", "user")
+        first = self.memory.write_memory("First", "user")
+        second = self.memory.write_memory("Second", "user")
         from botwidget import menu_pages
         text = json.dumps(menu_pages.memory_page({}), default=str)
         for ident in (first, second):
@@ -520,11 +520,11 @@ class MemoryPage(WidgetSave):
             self.assertIn(f'"command": "memory-forget/{ident}"', text)
         self.assertNotIn("cmd:", text)
         self.assertEqual(self.box.menu_command(f"page/memory/edit/{first}", "memory"), f"memory/edit/{first}")
-        self.assertEqual(self.box._memory_text, "Eerste")
-        fields = {"field/memory_text": "Eerste, aangepast", "field/memory_topic": "t"}
+        self.assertEqual(self.box._memory_text, "First")
+        fields = {"field/memory_text": "First, edited", "field/memory_topic": "t"}
         self.assertEqual(self.box.menu_command("action/memory-save", "memory/edit/" + first, fields), "memory")
         texts = {m["id"]: (m["text"], m["topic"]) for m in self.memory.list_memories()}
-        self.assertEqual(texts, {first: ("Eerste, aangepast", "t"), second: ("Tweede", "")})
+        self.assertEqual(texts, {first: ("First, edited", "t"), second: ("Second", "")})
         self.assertEqual(self.box.menu_command(f"memory-forget/{second}", "memory"), "memory")
         self.assertEqual(len(self.memory.list_memories()), 2, "the first click only arms it")
         self.assertEqual(self.box.menu_command(f"memory-forget/{second}", "memory"), "memory")
@@ -545,7 +545,7 @@ class MemoryPage(WidgetSave):
         self.assertEqual([m["text"] for m in self.memory.list_memories()], ["Nieuw"])
 
     def test_new_memory_starts_empty_after_an_edit(self):
-        ident = self.memory.write_memory("Eerste", "user")
+        ident = self.memory.write_memory("First", "user")
         self.box.menu_command(f"page/memory/edit/{ident}", "memory")
         self.box.menu_command("page/memory/new", "memory")
         self.assertEqual((self.box._memory_id, self.box._memory_text), ("", ""))

@@ -11,7 +11,7 @@ from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 
 class FakeAnthropic:
     def __init__(self, replies: list | None = None):
-        self.replies = list(replies or [{"text": "Hallo."}])
+        self.replies = list(replies or [{"text": "Hello."}])
         self.requests: list[dict] = []
         self.seen_prefixes: list[str] = []
         self._lock = threading.RLock()  # usage() takes it while do_POST holds it

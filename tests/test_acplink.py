@@ -208,7 +208,7 @@ class AcpTurns(unittest.TestCase):
 
         link._ensure = fake_ensure
         with mock.patch.object(acplink, "login_path", return_value=("/usr/bin", "")):
-            link.send("hoi")
+            link.send("hi")
             self.assertTrue(wait_for(lambda: not link.active()))
         self.assertEqual(link.note(), "HTTP 401: invalid api key")
 
@@ -354,6 +354,13 @@ class AcpTurns(unittest.TestCase):
         # At 80%: show percentage.
         link._updated(Update("usage", extra={"used": 80, "size": 100}))
         self.assertEqual(link.note(), "Context 80% full.")
+        self.assertEqual(link.trouble(), "", "a meter is information, so the face does not look offline")
+        link._updated(Update("usage", extra={"jobs_only": True, "jobs": 1}))
+        self.assertEqual(link.trouble(), "")
+        link._updated(Update("usage", extra={"jobs_only": True, "jobs": 0}))
+        link.failed = "HTTP 401: invalid api key"
+        self.assertEqual(link.trouble(), "HTTP 401: invalid api key")
+        link.failed = ""
         # Below 50%: silence (no chatter for nearly empty windows).
         link._updated(Update("usage", extra={"used": 20, "size": 100}))
         self.assertEqual(link.note(), "")
@@ -385,25 +392,25 @@ class AcpTurns(unittest.TestCase):
         self.assertIn("in quotes", link.chat()["failed"])
 
     def test_a_thought_that_arrives_in_pieces_shows_as_one_growing_line_not_as_the_last_piece(self):
-        """Should keep what has come in of the thought: the cloud showed "DE" and "." as the thought went by."""
+        """Should keep what has come in of the thought: the cloud showed "ok" and "." as the thought went by."""
         from harness.acp_client import Update
         link = self.link()
         self.assertTrue(wait_for(lambda: not link.active()))
         link._sending = True
-        for piece in ("Laat", " me", " even", " kij", "ken"):
+        for piece in ("Let", " me", " take", " a", " lo", "ok"):
             link._updated(Update("thought", piece))
-        self.assertEqual(link.chat()["activity"], "Laat me even kijken")
-        link._updated(Update("thought", "\nVolgende"))
-        self.assertEqual(link.chat()["activity"], "Volgende", "the line the thought is on now")
+        self.assertEqual(link.chat()["activity"], "Let me take a look")
+        link._updated(Update("thought", "\nNext"))
+        self.assertEqual(link.chat()["activity"], "Next", "the line the thought is on now")
         link._updated(Update("tool", "shell ls"))
-        link._updated(Update("thought", "Klaar"))
-        self.assertEqual(link.chat()["activity"], "Klaar", "a thought after a tool starts over")
+        link._updated(Update("thought", "Ready"))
+        self.assertEqual(link.chat()["activity"], "Ready", "a thought after a tool starts over")
 
     def test_a_thought_or_tool_that_arrives_after_the_turn_ended_leaves_no_cloud_behind(self):
         from harness.acp_client import Update
         link = self.link()
         self.assertTrue(wait_for(lambda: not link.active()))
-        link._updated(Update("thought", "Te laat"))
+        link._updated(Update("thought", "Too late"))
         link._updated(Update("tool", "shell ls"))
         self.assertEqual(link.chat()["activity"], "")
 
@@ -448,9 +455,9 @@ class AcpTurns(unittest.TestCase):
         self.assertIn("still answering", why)
         link._sending = False
         link._loading = True
-        link._updated(Update("text", "eerste"))
-        link._updated(Update("text", " tweede"))
-        self.assertEqual(link._history[-1]["text"], "eerste tweede")
+        link._updated(Update("text", "first"))
+        link._updated(Update("text", " second"))
+        self.assertEqual(link._history[-1]["text"], "first second")
         link._loading = False
         link._sending = True
         link._updated(Update("tool", "   "))

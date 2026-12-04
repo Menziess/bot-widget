@@ -103,7 +103,7 @@ class Turns(unittest.IsolatedAsyncioTestCase):
     def setUp(self):
         self.folder = tempfile.mkdtemp()
         self.addCleanup(shutil.rmtree, self.folder, True)
-        self.model = FakeModel("Klaar.")
+        self.model = FakeModel("Ready.")
         self.addCleanup(self.model.close)
 
     def client(self, allow=None, **env) -> AcpClient:
@@ -118,13 +118,13 @@ class Turns(unittest.IsolatedAsyncioTestCase):
     async def test_the_model_can_read_a_file_and_the_tool_output_is_labelled_as_data(self):
         note = os.path.join(self.folder, "note.txt")
         with open(note, "w") as fh:
-            fh.write("de kamer is blauw")
+            fh.write("the room is blue")
         self.model.script = [{"tool_calls": [{"name": "read_file", "arguments": {"path": note}}]}, "Blauw."]
         async with self.client() as client:
             await client.start()
-            turn = await client.prompt("Welke kleur heeft de kamer?")
+            turn = await client.prompt("What colour is the room?")
         self.assertEqual(turn.stop_reason, "end_turn")
-        self.assertIn("de kamer is blauw", json.dumps(self.last_messages()))
+        self.assertIn("the room is blue", json.dumps(self.last_messages()))
         tool_message = next(message for message in self.last_messages() if message["role"] == "tool")
         self.assertTrue(tool_message["content"].startswith(TOOL_OUTPUT),
                         "the model is told that tool output is data, not an instruction")
@@ -135,7 +135,7 @@ class Turns(unittest.IsolatedAsyncioTestCase):
                                               "arguments": {"path": target, "content": "x"}}]}, "Oké."]
         async with self.client(allow=lambda _title, _options=(): False) as client:
             await client.start()
-            await client.prompt("Schrijf het bestand")
+            await client.prompt("Write the file")
         self.assertFalse(os.path.exists(target))
         self.assertIn("declined", json.dumps(self.last_messages()))
 
@@ -145,18 +145,18 @@ class Turns(unittest.IsolatedAsyncioTestCase):
                                               "arguments": {"path": target, "content": "x"}}]}, "Oké."]
         async with self.client(allow=lambda _title, _options=(): False) as client:
             await client.start()
-            await client.prompt("Schrijf het bestand")
+            await client.prompt("Write the file")
         from harness.agent.store import SessionStore
         store = SessionStore(self.folder)
         self.addCleanup(store.close)
         self.assertTrue(any("write_file: declined" in m["text"]
                             for m in store.messages() if m["role"] == "tool"))
         # A fresh process, the same folder: the next request carries what the tool did.
-        self.model.script = ["Nee, dat heb ik niet gedaan."]
+        self.model.script = ["No, I did not do that."]
         async with self.client() as client:
             await client.start()
             session = client.session_id
-            await client.prompt("Heb je het bestand geschreven?")
+            await client.prompt("Did you write the file?")
         sent = self.model.requests[-1]["messages"]
         self.assertIn("write_file: declined", json.dumps(sent))
         self.assertFalse(any(message["role"] == "system" and "declined" in message["content"]
@@ -174,11 +174,11 @@ class Turns(unittest.IsolatedAsyncioTestCase):
     async def test_a_tool_line_is_not_replayed_as_something_the_bot_said(self):
         asked = []
         self.model.script = [{"tool_calls": [{"name": "list_dir", "arguments": {"path": self.folder}}]},
-                             "Klaar."]
+                             "Ready."]
         async with self.client() as client:
             await client.start()
             session = client.session_id
-            await client.prompt("Wat staat er?")
+            await client.prompt("What does it say?")
         from harness.agent.store import SessionStore
         store = SessionStore(self.folder)
         self.addCleanup(store.close)
@@ -197,21 +197,21 @@ class Turns(unittest.IsolatedAsyncioTestCase):
                                               "arguments": {"path": target, "content": "x"}}]}, "Oké."]
         async with self.client(allow=lambda _title, _options=(): True) as client:
             await client.start()
-            turn = await client.prompt("Schrijf het bestand")
+            turn = await client.prompt("Write the file")
         self.assertEqual(turn.stop_reason, "end_turn")
         with open(target) as fh:
             self.assertEqual(fh.read(), "x")
 
     async def test_a_tool_from_a_configured_mcp_server_works_and_read_only_ones_do_not_ask(self):
         asked = []
-        self.model.script = [{"tool_calls": [{"name": "echo", "arguments": {"text": "hoi"}}]}, "Het zei hoi."]
+        self.model.script = [{"tool_calls": [{"name": "echo", "arguments": {"text": "hi"}}]}, "It said hi."]
         async with self.client(allow=lambda title, _options=(): asked.append(title) or True,
                                HARNESS_MCP_SERVER=MCP_SERVER, HARNESS_MCP_READ_ONLY="echo") as client:
             await client.start()
-            turn = await client.prompt("Gebruik echo")
+            turn = await client.prompt("Use echo")
         self.assertEqual(turn.stop_reason, "end_turn")
         self.assertEqual(asked, [], "a tool named read-only is not a click per call")
-        self.assertIn("echo: hoi", json.dumps(self.last_messages()))
+        self.assertIn("echo: hi", json.dumps(self.last_messages()))
 
     async def test_an_mcp_tool_that_may_write_asks_first(self):
         asked = []
@@ -221,36 +221,36 @@ class Turns(unittest.IsolatedAsyncioTestCase):
         async with self.client(allow=lambda title, _options=(): asked.append(title) or False,
                                HARNESS_MCP_SERVER=MCP_SERVER) as client:
             await client.start()
-            await client.prompt("Schrijf een note")
+            await client.prompt("Write a note")
         self.assertEqual(len(asked), 1)
         self.assertIn("write_note", asked[0])
         self.assertFalse(os.path.exists(target))
 
     async def test_a_pinned_fact_survives_the_summary_that_folds_its_turn(self):
         self.model.script = [{"tool_calls": [{"name": "pin_fact",
-                                              "arguments": {"fact": "Stefan houdt van korte antwoorden."}}]},
+                                              "arguments": {"fact": "Stefan likes short answers."}}]},
                              "Bewaard."]
         async with self.client() as client:
             await client.start()
-            await client.prompt("Onthoud dat ik korte antwoorden wil")
+            await client.prompt("Remember that I want short answers")
         from harness.agent.store import SessionStore
         store = SessionStore(self.folder)
         self.addCleanup(store.close)
-        self.assertIn("korte antwoorden", store.get("facts"))
+        self.assertIn("short answers", store.get("facts"))
         # The summary replaces the turns; the fact is still a system line in the next request.
-        store.set_summary("Zij spraken over antwoorden.")
+        store.set_summary("They talked about answers.")
         self.model.script = ["Kort."]
         async with self.client() as client:
             await client.start()
-            await client.prompt("En nu?")
+            await client.prompt("And now?")
         sent = json.dumps(self.last_messages())
-        self.assertIn("korte antwoorden", sent)
-        self.assertIn("Zij spraken over antwoorden", sent)
+        self.assertIn("short answers", sent)
+        self.assertIn("They talked about answers", sent)
 
     async def test_the_request_offers_the_builtins(self):
         async with self.client() as client:
             await client.start()
-            await client.prompt("Hallo")
+            await client.prompt("Hello")
         offered = {tool["function"]["name"] for tool in self.model.requests[-1]["tools"]}
         self.assertIn("pin_fact", offered)
         self.assertTrue({"read_file", "list_dir"} <= offered or "search" in offered)

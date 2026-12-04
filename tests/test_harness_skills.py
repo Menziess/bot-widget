@@ -63,7 +63,7 @@ class Skills(unittest.IsolatedAsyncioTestCase):
         agent, _ = self.agent()
         session = (await agent.new_session(cwd=self.tmp)).session_id
         agent._run_skill(agent.stores[session], "/parking")
-        await agent.prompt(session, [type("Block", (), {"text": "hoi"})()])
+        await agent.prompt(session, [type("Block", (), {"text": "hi"})()])
         self.assertNotIn("STEP ONE", " ".join(m["content"] for m in context.build(agent.stores[session], "sk")))
 
     async def test_the_bot_looks_itself_up_by_topic_and_asks_the_widget_for_the_rest(self):
@@ -134,8 +134,8 @@ class SkillTurnsEndOnPurpose(unittest.IsolatedAsyncioTestCase):
         return ("tool_calls", [{"id": name, "function": {"name": name, "arguments": json.dumps({})}}])
 
     async def test_a_promise_without_a_tool_call_gets_one_nudge_and_the_skill_goes_on(self):
-        promise = [("text", "Laat me even kijken."), ("finish", "stop")]
-        agent = await self.turn("/parking vrijdag", [promise, [self.call("book"), ("finish", "tool_calls")],
+        promise = [("text", "Let me take a look."), ("finish", "stop")]
+        agent = await self.turn("/parking Friday", [promise, [self.call("book"), ("finish", "tool_calls")],
                                                       [("text", "Geboekt."), self.call("done")]])
         self.assertEqual(self.ran, ["book"])
         self.assertEqual(agent.model.scripts, [], "all three model calls were made")
@@ -147,12 +147,12 @@ class SkillTurnsEndOnPurpose(unittest.IsolatedAsyncioTestCase):
                 self.assertEqual(len(agent.model.scripts), 1, "the turn ended at the marker")
 
     async def test_a_skill_that_keeps_promising_is_nudged_twice_and_then_left_alone(self):
-        promise = [("text", "Ik ga kijken."), ("finish", "stop")]
+        promise = [("text", "I will go and look."), ("finish", "stop")]
         agent = await self.turn("/parking", [promise, promise, promise, [("text", "never")]])
         self.assertEqual(len(agent.model.scripts), 1, "two nudges, then the third message ends the turn")
 
     async def test_a_turn_without_a_skill_is_not_nudged(self):
-        agent = await self.turn("hallo", [[("text", "Hoi."), ("finish", "stop")], [("text", "never")]])
+        agent = await self.turn("hello", [[("text", "Hi."), ("finish", "stop")], [("text", "never")]])
         self.assertEqual(len(agent.model.scripts), 1)
 
 
@@ -202,16 +202,16 @@ class SkillSession(unittest.IsolatedAsyncioTestCase):
     @mock.patch("harness.agent.agent.BRIEF_SHORT", 0)
     async def test_the_skill_gets_its_own_context_with_a_brief_and_the_chat_does_not_get_the_skill(self):
         agent, model, session = await self.agent([
-            [("text", "Prima."), ("finish", "stop")],
+            [("text", "Fine."), ("finish", "stop")],
             [("text", "Geboekt."), self.end("done")],
-            [("text", "Graag gedaan."), ("finish", "stop")]])
-        await self.say(agent, session, "Mijn kenteken staat in de notities.")
-        await self.say(agent, session, "/parking vrijdag")
+            [("text", "You are welcome."), ("finish", "stop")]])
+        await self.say(agent, session, "My licence plate is in the notes.")
+        await self.say(agent, session, "/parking Friday")
         skill_call = model.sent[1]
         self.assertIn("STEP ONE: book it", skill_call)
-        self.assertIn("/parking vrijdag", skill_call)
+        self.assertIn("/parking Friday", skill_call)
         self.assertIn("notes", skill_call, "the brief from the conversation, here what complete() returned")
-        self.assertNotIn("Prima.", skill_call, "the conversation itself stays out")
+        self.assertNotIn("Fine.", skill_call, "the conversation itself stays out")
         await self.say(agent, session, "Bedankt")
         self.assertNotIn("STEP ONE", model.sent[2], "the chat does not carry the skill after it is done")
 
@@ -247,10 +247,10 @@ class SkillSession(unittest.IsolatedAsyncioTestCase):
     async def test_a_skill_that_waited_too_long_is_over_and_the_chat_answers(self):
         agent, model, session = await self.agent([
             [("text", "Welke datum?"), self.end("wait_for_user")],
-            [("text", "Hoi."), ("finish", "stop")]])
+            [("text", "Hi."), ("finish", "stop")]])
         await self.say(agent, session, "/parking")
         agent.stores[session].set("skill_active", str(time.time() - 3600))
-        await self.say(agent, session, "Hallo")
+        await self.say(agent, session, "Hello")
         self.assertNotIn("STEP ONE", model.sent[1])
 
     async def test_cancelling_the_turn_ends_the_skill(self):
@@ -263,7 +263,7 @@ class SkillSession(unittest.IsolatedAsyncioTestCase):
 
     async def test_a_job_that_finishes_while_the_skill_runs_is_told_to_the_skill(self):
         agent, model, session = await self.agent([
-            [("text", "Ik wacht op de boeking."), self.end("wait_for_user")],
+            [("text", "I am waiting for the booking."), self.end("wait_for_user")],
             [("text", "Geboekt."), self.end("done")]])
         await self.say(agent, session, "/parking")
         agent._inbox.setdefault(session, []).append("JOB-FINISHED exit_code: 0")
@@ -275,14 +275,14 @@ class SkillSession(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(main.get("skill_active"), "")
 
     async def test_a_short_conversation_goes_to_the_skill_as_it_is_without_a_model_call(self):
-        agent, model, session = await self.agent([[("text", "Prima."), self.end("done")]])
+        agent, model, session = await self.agent([[("text", "Fine."), self.end("done")]])
         calls = []
         model.complete = lambda messages: calls.append(messages) or "notes"
         main = agent.stores[session]
-        main.add("user", "Het is voor vrijdag.")
+        main.add("user", "It is for Friday.")
         await self.say(agent, session, "/parking")
         self.assertEqual(calls, [])
-        self.assertIn("Het is voor vrijdag.", model.sent[0])
+        self.assertIn("It is for Friday.", model.sent[0])
 
 
 class SkillDeniesTools(unittest.IsolatedAsyncioTestCase):
@@ -307,7 +307,7 @@ class SkillDeniesTools(unittest.IsolatedAsyncioTestCase):
 
     async def test_the_skill_is_not_offered_those_tools_and_the_chat_is(self):
         model = RecordingModel([[("text", "Welke datum?"), SkillSession.end("wait_for_user")],
-                                [("text", "Hoi."), ("finish", "stop")]])
+                                [("text", "Hi."), ("finish", "stop")]])
         agent = LeanAgent("sk", model, folder=os.path.join(self.tmp, "bot"))
         agent.on_connect(_Conn())
         for name in ("browser_exec", "browser_tabs", "list_dir"):
@@ -319,7 +319,7 @@ class SkillDeniesTools(unittest.IsolatedAsyncioTestCase):
         self.assertTrue({"browser_exec", "browser_tabs"}.isdisjoint(model.offered[0]), "no browser in the skill")
         self.assertIsNone(agent.tools.find("browser_exec"), "and a call for one finds nothing")
         agent.stores[session].set("skill_active", "")
-        await agent.prompt(session, block("hallo"))
+        await agent.prompt(session, block("hello"))
         self.assertIn("browser_exec", model.offered[1], "the chat gets its browser back")
         self.assertIsNotNone(agent.tools.find("browser_exec"))
 

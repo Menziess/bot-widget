@@ -479,7 +479,7 @@ class AgentJobs(unittest.IsolatedAsyncioTestCase):
         before.start("s1", py("print('booked')"))
         before.shutdown()
         before.jobs["j1"].proc.wait(10)
-        model = RecordingModel([[("text", "Gelukt.")]])
+        model = RecordingModel([[("text", "Worked.")]])
         agent = self.agent(model)
         await agent.load_session(self.folder, "s1")
         for _ in range(100):

@@ -19,14 +19,12 @@ from harness import RESUME_PROMPT
 from harness.agent.tools import TOOL_OUTPUT
 
 # Words that own up to a failure: a closing message with one of them needs no second round.
-FAILURE_WORDS = re.compile(r"\b(fail|failed|error|unable|cannot|can't|could not|couldn't|not found|mislukt|"
-                           r"niet gelukt|niet gevonden|kon niet|lukt niet|fout|bestaat niet)\b", re.IGNORECASE)
+FAILURE_WORDS = re.compile(r"\b(fail|failed|error|unable|cannot|can't|could not|couldn't|not found)\b", re.IGNORECASE)
 # Closing words that promise work, or claim it was done. One list for every tool.
-PROMISE = re.compile(r"\b(ik ga|ik zal|ik probeer|ik kan het (wel )?proberen|laat me|laat mij|even kijken|let me|let's|"
-                     r"i'll|i will|i'm going to|i am going to)\b")
-DONE_CLAIM = re.compile(r"\b(done|klaar|gedaan|geschreven|uitgevoerd|aangemaakt|written|created|executed|ran)\b")
+PROMISE = re.compile(r"\b(let me|let's|i'll|i will|i'm going to|i am going to)\b")
+DONE_CLAIM = re.compile(r"\b(done|written|created|executed|ran)\b")
 # A claim that something was written needs a tool in this turn that can write; the others need any tool.
-WRITE_CLAIM = re.compile(r"\b(wrote|written|saved|created|now contains|geschreven|opgeslagen|aangemaakt|bevat nu)\b")
+WRITE_CLAIM = re.compile(r"\b(wrote|written|saved|created|now contains)\b")
 WRITERS = {"write_file", "edit", "shell", "delete_file"}
 # A place on this machine: a home path, a drive path, or an absolute path with at least two parts (`/demo` is a command).
 PATH = re.compile(r"(?<![\w/\\.])(?:~|[A-Za-z]:)?(?:[\\/][\w.\-~]+){2,}|(?<![\w/\\.])~(?:[\\/][\w.\-~]+)+")
@@ -35,7 +33,7 @@ SEARCHES = {"search", "find_files"}
 CHANGERS = {"write_file", "edit", "delete_file", "memory_write", "memory_forget"}  # shell can change things too, but a shell call is also how a check runs
 
 # The user asking for something to be changed.
-CHANGE_ASK = re.compile(r"\b(write|create|change|fix|repair|delete|remove|schrijf|maak|wijzig|verwijder|repareer)\b",
+CHANGE_ASK = re.compile(r"\b(write|create|change|fix|repair|delete|remove)\b",
                         re.IGNORECASE)
 # A snake_case word is a tool name, and so is the word before "tool" ("your accessibility tool"); `edit` or `search`
 # alone are also plain words.

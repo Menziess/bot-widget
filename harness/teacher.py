@@ -22,13 +22,13 @@ CHARS_PER_TOKEN = 4
 def task_prompt(worktree: str, title: str, test_module: str, hint: str = "") -> str:
     """The message the visible widget receives. The test already exists."""
     lines = [
-        f"Taak: {title}",
-        f"Werk alleen in {worktree}.",
-        f"De acceptatietest staat al in tests/{test_module}.py. Laat die test staan.",
-        f"Draai: QT_QPA_PLATFORM=offscreen {VENV_PYTHON} -m unittest tests.{test_module}",
+        f"Task: {title}",
+        f"Work only in {worktree}.",
+        f"The acceptance test already exists in tests/{test_module}.py. Leave that test alone.",
+        f"Run: QT_QPA_PLATFORM=offscreen {VENV_PYTHON} -m unittest tests.{test_module}",
         f"Python: {VENV_PYTHON}",
-        f"Commit, in deze worktree, als de test slaagt: {GIT_COMMIT}",
-        "Geen push. Geen andere bestanden.",
+        f"Commit, in this worktree, when the test passes: {GIT_COMMIT}",
+        "No push. No other files.",
     ]
     if hint:
         lines.append(f"Hint: {hint}")
@@ -229,11 +229,11 @@ def write_scoreboard(directory: str, rows: list, notes: list | None = None) -> t
     md_path = os.path.join(directory, "scoreboard.md")
     with open(json_path, "w") as fh:
         json.dump({"rows": rows, "notes": notes or []}, fh, indent=2)
-    header = "| Taak | Student | Beurten | Teacher tokens | Fout |\n| --- | --- | --- | --- | --- |"
+    header = "| Task | Student | Turns | Teacher tokens | Failure |\n| --- | --- | --- | --- | --- |"
     body = [header]
     for row in rows:
         body.append("| {task} | {ok} | {student_turns} | {teacher_tokens} | {failure} |".format(
-            task=row["task"], ok="ja" if row["student_ok"] else "nee",
+            task=row["task"], ok="yes" if row["student_ok"] else "no",
             student_turns=row["student_turns"], teacher_tokens=row["teacher_tokens"],
             failure=row["failure"] or ""))
     for note in notes or []:

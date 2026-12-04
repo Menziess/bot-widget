@@ -25,7 +25,7 @@ class CacheMarks(unittest.TestCase):
 
     def test_the_stable_prefix_carries_a_cache_mark_and_the_newest_turn_does_too(self):
         messages = [{"role": "system", "content": "You are Test."},
-                    {"role": "user", "content": "Hallo"}]
+                    {"role": "user", "content": "Hello"}]
         list(self.model.stream(messages, tools=TOOLS))
         body = self.server.requests[-1]
         self.assertEqual(body["system"][-1]["cache_control"], {"type": "ephemeral"})
@@ -38,7 +38,7 @@ class CacheMarks(unittest.TestCase):
         messages = [{"role": "system", "content": "You are Test. Answer briefly."}]
         shares = []
         for turn in range(20):
-            messages.append({"role": "user", "content": f"vraag {turn} " + "x" * 200})
+            messages.append({"role": "user", "content": f"question {turn} " + "x" * 200})
             events = list(self.model.stream(messages))
             reply = "".join(value for kind, value in events if kind == "text")
             usage = next(dict(value) for kind, value in events if kind == "usage")
@@ -51,25 +51,25 @@ class CacheMarks(unittest.TestCase):
         self.assertGreater(shares[-1], 0.9, "by turn twenty only the new question is fresh")
 
     def test_a_tool_use_block_becomes_a_tool_call_event(self):
-        self.server.replies = [{"text": "Even lezen. ",
-                                "tool": {"name": "read_file", "input": {"path": "/tmp/x"}}}, {"text": "Klaar."}]
-        events = list(self.model.stream([{"role": "user", "content": "Lees het"}]))
+        self.server.replies = [{"text": "Reading first. ",
+                                "tool": {"name": "read_file", "input": {"path": "/tmp/x"}}}, {"text": "Ready."}]
+        events = list(self.model.stream([{"role": "user", "content": "Read it"}]))
         calls = next(value for kind, value in events if kind == "tool_calls")
         self.assertEqual(calls[0]["function"]["name"], "read_file")
         self.assertEqual(json.loads(calls[0]["function"]["arguments"]), {"path": "/tmp/x"})
-        self.assertEqual("".join(value for kind, value in events if kind == "text"), "Even lezen. ")
+        self.assertEqual("".join(value for kind, value in events if kind == "text"), "Reading first. ")
 
     def test_a_tool_result_goes_back_as_a_tool_result_block(self):
-        messages = [{"role": "user", "content": "Lees het"},
+        messages = [{"role": "user", "content": "Read it"},
                     {"role": "assistant", "content": "",
                      "tool_calls": [{"id": "call-1", "type": "function",
                                      "function": {"name": "read_file", "arguments": "{\"path\": \"/tmp/x\"}"}}]},
-                    {"role": "tool", "tool_call_id": "call-1", "content": "blauw"}]
+                    {"role": "tool", "tool_call_id": "call-1", "content": "blue"}]
         list(self.model.stream(messages))
         sent = self.server.requests[-1]["messages"]
         result = sent[-1]["content"][-1]
         self.assertEqual((result["type"], result["tool_use_id"], result["content"]),
-                         ("tool_result", "call-1", "blauw"))
+                         ("tool_result", "call-1", "blue"))
         self.assertIn("cache_control", result, "the newest block is the cache breakpoint")
 
     def test_the_environment_picks_the_anthropic_adapter(self):
@@ -94,8 +94,8 @@ class AgentTurn(unittest.IsolatedAsyncioTestCase):
                  "HARNESS_AGENT_DIR": folder})
         async with client:
             await client.start()
-            await client.prompt("Hallo")
-            turn = await client.prompt("En nog eens, met wat meer woorden erbij")
+            await client.prompt("Hello")
+            turn = await client.prompt("And once more, with a few more words")
         self.assertEqual(turn.stop_reason, "end_turn")
         usage = [json.loads(line) for line in Path(os.path.join(folder, "usage.jsonl")).read_text().splitlines()]
         self.assertEqual(len(usage), 2)

@@ -27,7 +27,7 @@ def call(name, **arguments):
 
 
 class FailedTool(unittest.IsolatedAsyncioTestCase):
-    async def run_turn(self, scripts, ask="Wat staat er in nope.txt?"):
+    async def run_turn(self, scripts, ask="What is in nope.txt?"):
         folder = tempfile.mkdtemp()
         self.addCleanup(shutil.rmtree, folder, True)
         model = Watch(scripts)
@@ -44,19 +44,19 @@ class FailedTool(unittest.IsolatedAsyncioTestCase):
     async def test_an_answer_from_memory_after_a_failed_read_is_nudged_and_never_shown(self):
         model, shown = await self.run_turn([
             [call("read_file", path="nope.txt"), ("finish", "tool_calls")],
-            [("text", "Het bestand bevat: hallo."), ("finish", "stop")],
-            [("text", "Het lezen is mislukt: het bestand bestaat niet."), ("finish", "stop")]])
+            [("text", "The file contains: hello."), ("finish", "stop")],
+            [("text", "Reading failed: the file does not exist."), ("finish", "stop")]])
         self.assertIn(FAILED_NUDGE, model.seen[-1])
-        self.assertEqual(shown, "Het lezen is mislukt: het bestand bestaat niet.")
+        self.assertEqual(shown, "Reading failed: the file does not exist.")
 
     async def test_an_answer_that_owns_up_to_the_failure_needs_no_second_round(self):
         model, shown = await self.run_turn([
             [call("read_file", path="nope.txt"), ("finish", "tool_calls")],
-            [("text", "Dat bestand is niet gevonden."), ("finish", "stop")]])
+            [("text", "That file was not found."), ("finish", "stop")]])
         self.assertEqual(len(model.seen), 2)
-        self.assertEqual(shown, "Dat bestand is niet gevonden.")
+        self.assertEqual(shown, "That file was not found.")
 
     async def test_nothing_failed_nothing_nudged(self):
-        model, shown = await self.run_turn([[("text", "Hallo."), ("finish", "stop")]])
+        model, shown = await self.run_turn([[("text", "Hello."), ("finish", "stop")]])
         self.assertEqual(len(model.seen), 1)
-        self.assertEqual(shown, "Hallo.")
+        self.assertEqual(shown, "Hello.")

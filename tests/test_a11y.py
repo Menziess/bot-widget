@@ -205,22 +205,22 @@ class AccessibilityTool(unittest.IsolatedAsyncioTestCase):
         self.assertIn("botwidget", results[-1]["full"])
 
     async def test_any_reply_that_ends_on_a_promise_is_nudged_into_the_tool(self):
-        promise = [("text", "Ik ga ze nu opvragen."), ("finish", "stop")]
+        promise = [("text", "I will fetch them now."), ("finish", "stop")]
         call = ("tool_calls", [{"id": "b1", "function": {"name": "accessibility", "arguments": json.dumps({})}}])
         folder = tempfile.mkdtemp()
         self.addCleanup(lambda: __import__("shutil").rmtree(folder, True))
         agent = LeanAgent("bot", ScriptModel([promise, [call, ("finish", "tool_calls")],
-                                               [("text", "Klaar."), ("finish", "stop")]]),
+                                               [("text", "Done."), ("finish", "stop")]]),
                           folder=os.path.join(folder, "agent"))
         agent.on_connect(Conn())
         session = (await agent.new_session(cwd=folder)).session_id
         with mock.patch("botwidget.system.a11y.accessibility", return_value={"available": True, "reason": "AT-SPI", "platform": "linux"}), \
                 mock.patch("botwidget.system.a11y.application_names", return_value=["botwidget"]):
-            await agent.prompt(session, [Block("Doe iets nuttigs")])
+            await agent.prompt(session, [Block("Do something useful")])
         self.assertEqual(agent.stores[session].tool_results()[-1]["name"], "accessibility")
 
     async def test_a_done_claim_with_no_tool_call_in_the_turn_is_nudged_into_the_tool(self):
-        claim = [("text", "Done. hello.py geschreven en uitgevoerd."), ("finish", "stop")]
+        claim = [("text", "Done. hello.py written and executed."), ("finish", "stop")]
         call = ("tool_calls", [{"id": "c1", "function": {"name": "accessibility", "arguments": json.dumps({})}}])
         folder = tempfile.mkdtemp()
         self.addCleanup(lambda: __import__("shutil").rmtree(folder, True))
@@ -231,23 +231,23 @@ class AccessibilityTool(unittest.IsolatedAsyncioTestCase):
         session = (await agent.new_session(cwd=folder)).session_id
         with mock.patch("botwidget.system.a11y.accessibility", return_value={"available": True, "reason": "AT-SPI", "platform": "linux"}), \
                 mock.patch("botwidget.system.a11y.application_names", return_value=["botwidget"]):
-            await agent.prompt(session, [Block("Schrijf een script")])
+            await agent.prompt(session, [Block("Write a script")])
         self.assertEqual(agent.stores[session].tool_results()[-1]["name"], "accessibility")
 
     async def test_a_claim_of_a_written_file_needs_a_writing_tool_in_the_turn(self):
         about = ("tool_calls", [{"id": "w1", "function": {"name": "about_me", "arguments": json.dumps({})}}])
-        claim = [("text", "Het bestand is geschreven."), ("finish", "stop")]
+        claim = [("text", "The file is written."), ("finish", "stop")]
         folder = tempfile.mkdtemp()
         self.addCleanup(lambda: __import__("shutil").rmtree(folder, True))
-        model = ScriptModel([[about, ("finish", "tool_calls")], claim, [("text", "Niet gelukt."), ("finish", "stop")]])
+        model = ScriptModel([[about, ("finish", "tool_calls")], claim, [("text", "Failed."), ("finish", "stop")]])
         agent = LeanAgent("bot", model, folder=os.path.join(folder, "agent"))
         agent.on_connect(Conn())
         session = (await agent.new_session(cwd=folder)).session_id
-        await agent.prompt(session, [Block("Geef een overzicht")])
+        await agent.prompt(session, [Block("Give an overview")])
         self.assertEqual(model.scripts, [], "the claim after a read-only tool got one more round")
 
     async def test_a_tool_the_user_names_is_called_even_when_the_model_answers_without_it(self):
-        guess = [("text", "Je hebt 3 tabs."), ("finish", "stop")]
+        guess = [("text", "You have 3 tabs."), ("finish", "stop")]
         call = ("tool_calls", [{"id": "n1", "function": {"name": "about_me", "arguments": json.dumps({})}}])
         folder = tempfile.mkdtemp()
         self.addCleanup(lambda: __import__("shutil").rmtree(folder, True))
@@ -255,13 +255,13 @@ class AccessibilityTool(unittest.IsolatedAsyncioTestCase):
         agent = LeanAgent("bot", model, folder=os.path.join(folder, "agent"))
         agent.on_connect(Conn())
         session = (await agent.new_session(cwd=folder)).session_id
-        await agent.prompt(session, [Block("Gebruik je about_me tool en antwoord met een getal")])
+        await agent.prompt(session, [Block("Use your about_me tool and answer with a number")])
         self.assertEqual(agent.stores[session].tool_results()[-1]["name"], "about_me")
         self.assertEqual(model.required, ["", "about_me", ""], "after the nudge the model has to call it, then it is free")
 
     async def test_a_line_written_before_the_accessibility_call_is_never_shown(self):
         """The model guesses the result before it has it ("No applications matched"); only the tool's list counts."""
-        guess = [("text", "Geen applicaties gevonden."),
+        guess = [("text", "No applications found."),
                  ("tool_calls", [{"id": "a1", "function": {"name": "accessibility", "arguments": json.dumps({})}}]),
                  ("finish", "tool_calls")]
         folder = tempfile.mkdtemp()
