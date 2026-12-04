@@ -75,3 +75,32 @@ def spill(text: str, name: str = "tool") -> tuple[str, str]:
              f"read_file (offset and limit are line numbers) or search it with rg."
              if path else "The rest could not be saved.")
     return f"{head}\n[... {omitted} characters omitted. {where} ...]\n{tail}", path
+
+
+def compress(text: str, keywords: list[str] | None = None) -> str:
+    """Keep only the lines that match *keywords* (case-insensitive).
+
+    Short results (5 lines or fewer) or empty keyword list: return text unchanged.
+    Long results with keywords: filter lines, add a note if lines were dropped.
+
+    shortcut: simple substring match, not semantic; upgrade to embedding similarity if relevance is too crude
+    """
+    if not isinstance(text, str) or not keywords:
+        return text
+
+    lines = text.split("\n")
+    if len(lines) <= 5:
+        return text
+
+    kept = []
+    for line in lines:
+        lower = line.lower()
+        if any(kw.lower() in lower for kw in keywords):
+            kept.append(line)
+
+    if not kept or len(kept) == len(lines):
+        return text
+
+    omitted = len(lines) - len(kept)
+    note = f"[... {omitted} line{'s' if omitted != 1 else ''} omitted. Full output: read_file or rg ...]"
+    return "\n".join(kept + [note])
