@@ -76,6 +76,10 @@ class AccessibilityProbe(unittest.TestCase):
             a11y.log_once(lines.append)
         self.assertEqual(lines, ["accessibility: yes (AT-SPI)"])
 
+    def test_logging_without_a_console_does_not_crash(self):
+        with mock.patch.object(a11y.sys, "stderr", None):
+            a11y._write("accessibility: no (x)")
+
     def test_application_names_come_from_the_bus(self):
         names = a11y.application_names(load=lambda: _Bus(("botwidget", "Chrome")))
         self.assertEqual(names, ["botwidget", "Chrome"])

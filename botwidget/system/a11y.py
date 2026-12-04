@@ -150,7 +150,8 @@ def install_after_agree(agreed: bool, run=None) -> str:
 
 
 def _write(line: str) -> None:
-    sys.stderr.write(line + "\n")
+    if sys.stderr is not None:
+        sys.stderr.write(line + "\n")
 
 
 def _probe(load) -> dict:
