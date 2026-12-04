@@ -1207,14 +1207,10 @@ class LeanAgent:
         """One short line per call in the session, so a restart still knows what a tool did — or that
         the user said no. The complete answer is kept too; the model is shown the answer itself, or its
         head and tail with the path of a file that holds the rest when it is large."""
-        from harness.agent.spill import compress, spill
+        from harness.agent.spill import spill
         shown, path = spill(answer, name) if isinstance(answer, str) else (answer, "")
         store.add("tool", f"{name}: {' '.join(outcome.split())[:200]}")
         if outcome == "ok" and isinstance(answer, str) and answer:
-            # H9 queue item: compress tool output before the model reads it
-            # Use the tool name as a keyword hint
-            keywords = [name.replace("_", " ")]
-            shown = compress(shown, keywords)
             store.add_tool_result(name, shown, answer, path)
         return shown
 
