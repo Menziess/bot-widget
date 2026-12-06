@@ -73,11 +73,14 @@ class ChatCompletions:
         self.model_owned_by = ""
 
     def _request(self, messages: list[dict], stream: bool, tools: list[dict] | None = None, tool: str = ""):
-        payload = {"model": self.model, "messages": coalesce_system_messages(messages), "stream": stream}
+        # Tools first so the provider sees a stable prefix before the conversation.
+        payload: dict = {"model": self.model}
         if tools:
             payload["tools"] = tools
             if tool:
                 payload["tool_choice"] = {"type": "function", "function": {"name": tool}}
+        payload["messages"] = coalesce_system_messages(messages)
+        payload["stream"] = stream
         if stream:
             payload["stream_options"] = {"include_usage": True}
         body = json.dumps(payload).encode()

@@ -371,7 +371,11 @@ class Tools:
     def specs(self) -> list[dict]:
         if self._specs is not None:
             return self._specs
-        self._specs = [tool.spec() for tool in self.tools.values() if tool.name not in self.hidden]
+        # Sort by name so the list is byte-identical between turns regardless of registration order.
+        self._specs = sorted(
+            (tool.spec() for tool in self.tools.values() if tool.name not in self.hidden),
+            key=lambda s: s["function"]["name"],
+        )
         return self._specs
 
     def hide(self, patterns: list[str]) -> None:
