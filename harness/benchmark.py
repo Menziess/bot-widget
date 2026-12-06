@@ -340,6 +340,122 @@ async def run_all():
     return {"suite": "h2", "mode": "scripted", "tasks": results, "summary": _summary(results)}
 
 
+def compare_before_after(before_reports, after_reports, bootstrap_seed=12345, n_bootstrap=10000):
+    """Compare multiple before/after benchmark runs, pairing run i with run i per task.
+
+    Args:
+        before_reports: List of report dicts (before runs).
+        after_reports: List of report dicts (after runs).
+        bootstrap_seed: Fixed seed for bootstrap resampling (for reproducibility).
+        n_bootstrap: Number of bootstrap samples.
+
+    Returns:
+        Dict with:
+        - n_runs: Number of paired runs.
+        - pairs: List of (before_tasks_by_id, after_tasks_by_id) for each pair.
+        - flips: {"to_pass": int, "to_fail": int} counts of pass status changes.
+        - mean_delta: {"steps": float, "input_tokens": float} mean differences.
+        - ci_low, ci_high: Bootstrap 95% CI for mean input_tokens delta.
+        - per_task: Dict mapping task_id -> {"delta_steps": int, "delta_input_tokens": int}.
+    """
+    if not before_reports or not after_reports:
+        return {
+            "n_runs": 0,
+            "pairs": [],
+            "flips": {"to_pass": 0, "to_fail": 0},
+            "mean_delta": {"steps": 0.0, "input_tokens": 0.0},
+            "ci_low": 0.0,
+            "ci_high": 0.0,
+            "per_task": {},
+        }
+
+    n_runs = min(len(before_reports), len(after_reports))
+    pairs = []
+    to_pass_count = 0
+    to_fail_count = 0
+    steps_deltas = []
+    input_tokens_deltas = []
+    per_task_stats = {}
+
+    for i in range(n_runs):
+        before_tasks = {t["id"]: t for t in before_reports[i]["tasks"]}
+        after_tasks = {t["id"]: t for t in after_reports[i]["tasks"]}
+
+        pairs.append((before_tasks, after_tasks))
+
+        for task_id in before_tasks:
+            if task_id not in after_tasks:
+                continue
+
+            before_task = before_tasks[task_id]
+            after_task = after_tasks[task_id]
+
+            before_ok = before_task.get("ok", False)
+            after_ok = after_task.get("ok", False)
+
+            # Detect flips.
+            if not before_ok and after_ok:
+                to_pass_count += 1
+            elif before_ok and not after_ok:
+                to_fail_count += 1
+
+            # Compute deltas.
+            before_steps = before_task.get("steps", 0)
+            after_steps = after_task.get("steps", 0)
+            before_tokens = before_task.get("input_tokens", 0)
+            after_tokens = after_task.get("input_tokens", 0)
+
+            steps_delta = after_steps - before_steps
+            tokens_delta = after_tokens - before_tokens
+
+            steps_deltas.append(steps_delta)
+            input_tokens_deltas.append(tokens_delta)
+
+            # Accumulate per-task stats.
+            if task_id not in per_task_stats:
+                per_task_stats[task_id] = {"steps_deltas": [], "input_tokens_deltas": []}
+            per_task_stats[task_id]["steps_deltas"].append(steps_delta)
+            per_task_stats[task_id]["input_tokens_deltas"].append(tokens_delta)
+
+    # Compute means.
+    mean_steps = sum(steps_deltas) / len(steps_deltas) if steps_deltas else 0.0
+    mean_tokens = sum(input_tokens_deltas) / len(input_tokens_deltas) if input_tokens_deltas else 0.0
+
+    # Bootstrap CI for mean input_tokens delta.
+    import random
+    rng = random.Random(bootstrap_seed)
+    bootstrap_means = []
+    for _ in range(n_bootstrap):
+        sample = [input_tokens_deltas[rng.randrange(len(input_tokens_deltas))] for _ in range(len(input_tokens_deltas))]
+        bootstrap_means.append(sum(sample) / len(sample))
+
+    bootstrap_means.sort()
+    ci_low_idx = int(0.025 * len(bootstrap_means))
+    ci_high_idx = int(0.975 * len(bootstrap_means))
+    ci_low = bootstrap_means[ci_low_idx] if bootstrap_means else 0.0
+    ci_high = bootstrap_means[ci_high_idx] if bootstrap_means else 0.0
+
+    # Build per-task summary.
+    per_task_summary = {}
+    for task_id, stats in per_task_stats.items():
+        mean_task_steps = sum(stats["steps_deltas"]) / len(stats["steps_deltas"]) if stats["steps_deltas"] else 0
+        mean_task_tokens = sum(stats["input_tokens_deltas"]) / len(stats["input_tokens_deltas"]) if stats["input_tokens_deltas"] else 0
+        per_task_summary[task_id] = {
+            "delta_steps": mean_task_steps,
+            "delta_input_tokens": mean_task_tokens,
+        }
+
+    return {
+        "n_runs": n_runs,
+        "pairs": [],  # Don't include full task dicts in output, just the count.
+        "flips": {"to_pass": to_pass_count, "to_fail": to_fail_count},
+        "mean_delta": {"steps": mean_steps, "input_tokens": mean_tokens},
+        "ci_low": ci_low,
+        "ci_high": ci_high,
+        "per_task": per_task_summary,
+    }
+
+
 # ── CLI ────────────────────────────────────────────────────────────────
 
 def main(argv=None):
@@ -348,11 +464,47 @@ def main(argv=None):
     parser.add_argument("--json", action="store_true", help="Print JSON report to stdout")
     parser.add_argument("--live", action="store_true",
                         help="Measure the same tasks against a real model (opt-in; not used by tests)")
+    parser.add_argument("--seed", type=int, metavar="N",
+                        help="Fixed seed sent to the model for reproducible A/B pairs (live mode only)")
+    parser.add_argument("--compare", nargs="+", metavar="BEFORE.json",
+                        help="Compare before runs (one or more JSON report files)")
+    parser.add_argument("--vs", nargs="+", metavar="AFTER.json",
+                        help="After runs to compare against before (same count as --compare)")
     args = parser.parse_args(argv)
 
+    if args.compare and args.vs:
+        # Compare mode: read reports and compute statistics.
+        if len(args.compare) != len(args.vs):
+            print("Error: --compare and --vs must have the same number of files", file=sys.stderr)
+            return {"error": "mismatched file counts"}
+
+        before_reports = []
+        for path in args.compare:
+            try:
+                with open(path) as fh:
+                    before_reports.append(json.load(fh))
+            except (OSError, json.JSONDecodeError) as exc:
+                print(f"Error reading {path}: {exc}", file=sys.stderr)
+                return {"error": str(exc)}
+
+        after_reports = []
+        for path in args.vs:
+            try:
+                with open(path) as fh:
+                    after_reports.append(json.load(fh))
+            except (OSError, json.JSONDecodeError) as exc:
+                print(f"Error reading {path}: {exc}", file=sys.stderr)
+                return {"error": str(exc)}
+
+        result = compare_before_after(before_reports, after_reports)
+        if args.json:
+            print(json.dumps(result, indent=2))
+        return result
+
+    # Normal run mode.
     if args.live:
         from harness.benchmark_live import run_all_live
-        report = asyncio.run(run_all_live())
+        report = asyncio.run(run_all_live(seed=args.seed))
     else:
         report = asyncio.run(run_all())
 

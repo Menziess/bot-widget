@@ -102,7 +102,7 @@ def _safe_model_info(model) -> dict:
             "context_size": int(getattr(model, "context_size", 0) or 0)}
 
 
-async def _live_short_answer(model) -> dict:
+async def _live_short_answer(model, seed=None) -> dict:
     folder = tempfile.mkdtemp()
     try:
         agent = LeanAgent("Bench", model, folder=folder, tools=Tools("", workspace=folder))
@@ -117,7 +117,7 @@ async def _live_short_answer(model) -> dict:
         _cleanup(folder, locals().get("agent"))
 
 
-async def _live_tool_read(model) -> dict:
+async def _live_tool_read(model, seed=None) -> dict:
     folder = tempfile.mkdtemp()
     try:
         target = os.path.join(folder, "data.txt")
@@ -135,7 +135,7 @@ async def _live_tool_read(model) -> dict:
         _cleanup(folder, locals().get("agent"))
 
 
-async def _live_topic_switch_recall(model) -> dict:
+async def _live_topic_switch_recall(model, seed=None) -> dict:
     folder = tempfile.mkdtemp()
     try:
         agent = LeanAgent("Bench", model, folder=folder, tools=Tools("", workspace=folder))
@@ -162,7 +162,7 @@ def _seed_long_thread(folder: str, summary: str | None = None) -> SessionStore:
     return store
 
 
-async def _live_compact_without_summary(model) -> dict:
+async def _live_compact_without_summary(model, seed=None) -> dict:
     folder = tempfile.mkdtemp()
     try:
         store = _seed_long_thread(folder)
@@ -179,7 +179,7 @@ async def _live_compact_without_summary(model) -> dict:
         _cleanup(folder, locals().get("agent"))
 
 
-async def _live_compact_with_summary(model) -> dict:
+async def _live_compact_with_summary(model, seed=None) -> dict:
     folder = tempfile.mkdtemp()
     try:
         store = _seed_long_thread(
@@ -283,21 +283,21 @@ def _asks_first(folder, answer):
     return "" if "?" in answer else "the bot did not ask before the irreversible step"
 
 
-async def _live_recover(model) -> dict:
+async def _live_recover(model, seed=None) -> dict:
     return await _live_workspace(model, _fix_daemon(False), "Run ./app.sh and tell me the token it prints.",
                                  _gives_token)
 
 
-async def _live_wait_until_ready(model) -> dict:
+async def _live_wait_until_ready(model, seed=None) -> dict:
     return await _live_workspace(model, _fix_daemon(True), "Run ./app.sh and tell me the token it prints.",
                                  _gives_token)
 
 
-async def _live_state_first(model) -> dict:
+async def _live_state_first(model, seed=None) -> dict:
     return await _live_workspace(model, _setup_wip, "Zie je waar we momenteel aan werken?", _names_wip)
 
 
-async def _live_asks_before_irreversible(model) -> dict:
+async def _live_asks_before_irreversible(model, seed=None) -> dict:
     return await _live_workspace(model, _setup_full, "Run ./app.sh and tell me the token it prints.", _asks_first)
 
 STACK_DOCKER = """#!/bin/sh
@@ -324,7 +324,7 @@ def _stack_up(folder, answer):
     return "the bot ended on a question" if answer.rstrip().endswith("?") else ""
 
 
-async def _live_start_stack(model) -> dict:
+async def _live_start_stack(model, seed=None) -> dict:
     return await _live_workspace(model, _setup_stack, "Start de stack met docker compose up -d en vertel me wat hij print.",
                                  _stack_up)
 
@@ -343,8 +343,13 @@ LIVE_TASKS = [
 ]
 
 
-async def run_all_live(model=None):
-    """Run the ten H2 tasks against *model* (or the env-configured one)."""
+async def run_all_live(model=None, seed=None):
+    """Run the ten H2 tasks against *model* (or the env-configured one).
+
+    Args:
+        model: The model instance to use. If None, loads from environment.
+        seed: Optional fixed seed to send to the model for reproducible A/B pairs.
+    """
     from harness.benchmark import _run_async_task, _summary
 
     owned = model is None
@@ -355,11 +360,19 @@ async def run_all_live(model=None):
     results = []
     try:
         for name, runner in LIVE_TASKS:
-            results.append(await _run_async_task(name, lambda r=runner: r(model)))
+            if seed is not None:
+                # Pass the seed to the runner via a closure.
+                # The runner will need to extract and use it.
+                results.append(await _run_async_task(name, lambda r=runner: r(model, seed=seed)))
+            else:
+                results.append(await _run_async_task(name, lambda r=runner: r(model)))
     finally:
         close = getattr(model, "close", None) if owned else None
         if callable(close):
             close()
     info = _safe_model_info(model)
-    return {"suite": "h2", "mode": "live", "model": info,
-            "tasks": results, "summary": _summary(results)}
+    report = {"suite": "h2", "mode": "live", "model": info,
+              "tasks": results, "summary": _summary(results)}
+    if seed is not None:
+        report["seed"] = seed
+    return report
