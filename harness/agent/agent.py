@@ -45,6 +45,7 @@ from harness.agent.models import ModelError
 from harness.agent.procs import CANCEL
 from harness.agent.store import SessionStore, agent_dir
 from harness.agent.tools import TOOL_OUTPUT, Tool, ToolError, Tools
+from harness.agent.transcript import TranscriptLog
 from harness.agent.turn import CHANGERS, Governor, LoopDetector, Step, Turn, call_key
 from harness.agent.workspace import (
     _diff_text,
@@ -163,6 +164,9 @@ class LeanAgent:
         session_id = f"{self.bot}-{int(time.time())}"
         self._cwds[session_id] = cwd or ""
         self.stores[session_id] = SessionStore(self.folder)
+        # Initialize transcript log for this session
+        transcript_db = os.path.join(self.folder, f"transcript-{session_id}.sqlite")
+        self.transcripts[session_id] = TranscriptLog(transcript_db)
         self._advertise_skills(session_id)
         return NewSessionResponse(session_id=session_id)
 
@@ -392,6 +396,10 @@ class LeanAgent:
 
     async def prompt(self, session_id: str, prompt, **kwargs) -> PromptResponse:
         main = self.stores.setdefault(session_id, SessionStore(self.folder))
+        # Ensure transcript log exists (may be created on load_session or new_session)
+        if session_id not in self.transcripts:
+            transcript_db = os.path.join(self.folder, f"transcript-{session_id}.sqlite")
+            self.transcripts[session_id] = TranscriptLog(transcript_db)
         # Skills run in their own session; a skill an older version left in the conversation would ride along forever.
         main.set("skill", "")
         main.set("skill_deny", "")
@@ -399,6 +407,8 @@ class LeanAgent:
         store = main
         if text != RESUME_PROMPT:
             main.add("user", text)
+            # Log to transcript
+            self.transcripts[session_id].add_turn("user", text)
             store = await self._skill_target(main, text)
         elif self._skill_waiting(main):
             store = self._skill_store()
@@ -617,8 +627,12 @@ class LeanAgent:
         said = "".join(answer)
         if said:
             store.add("bot", said)
+            # Log to transcript
+            self.transcripts[session_id].add_turn("assistant", said)
         if notice:
             store.add("bot", notice)
+            # Log to transcript
+            self.transcripts[session_id].add_turn("assistant", notice)
         self._record_turn(store, said=said, cancelled=cancelled, started=started, first=first, steps=steps, last=last,
                           usage=usage, messages=messages)
         return PromptResponse(stop_reason="cancelled" if cancelled else "end_turn")
