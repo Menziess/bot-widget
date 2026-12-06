@@ -396,7 +396,7 @@ Queued after **Stable cache prefix** (Stefan, 6 Dec 2026, via General, from the 
 order, each through the KEEP/DROP gate named in the item. The two measurement items come first because they change
 what the gate measures; the items after them are then A/B-gated on the larger suite. Each spec: what, why, gate, source.
 
-- **Coding-fix suite in benchmark_live** (feature): add about 13 tiny coding-fix tasks to harness/benchmark_live.py:
+- **Coding-fix suite in benchmark_live** (suite): add about 13 tiny coding-fix tasks to harness/benchmark_live.py:
   each builds a throwaway git repo with a small module and a failing unittest, the prompt is 'make the tests pass',
   the check re-runs the tests (same pattern as _live_workspace: setup, prompt, check). They exercise read, edit, test.
   Why: the gate has 10 tasks and none is a coding fix, though that is where the tokens go; without them the items
@@ -404,7 +404,7 @@ what the gate measures; the items after them are then A/B-gated on the larger su
   the 5+5 A/B cannot compare them (gate: suite, tests and ruff plus one live benchmark run that must produce a valid
   report). Later items are then A/B-gated on the larger suite; each cycle takes longer. Source:
   https://ai.satyajit.si/articles/agent-harness
-- **Paired, seeded gate stats** (feature): bot-widget side only: harness.benchmark --live gets --seed N (sent as
+- **Paired, seeded gate stats** (suite): bot-widget side only: harness.benchmark --live gets --seed N (sent as
   'seed' in the chat request and recorded in the report), and a function plus CLI (--compare BEFORE.json... --vs
   AFTER.json...) that pairs run i of before with run i of after per task and reports per-task deltas of steps and
   input tokens, pass flips in both directions, and a bootstrap 95% confidence interval of the mean delta (fixed
@@ -434,11 +434,11 @@ what the gate measures; the items after them are then A/B-gated on the larger su
     at since.
   - **Ablate the SKILL nudge**: SKILL_NUDGE (SkillGuard 'skill', limit 2), sent when a skill step ends without a tool
     call.
-- **edit safe for an empty new_string** (feature): in harness/agent/workspace.py make new_string optional in the edit
+- **edit safe for an empty new_string** (efficiency): in harness/agent/workspace.py make new_string optional in the edit
   tool (absent means delete old_string; schema 'required' becomes path and old_string; _ws_edit and agent.py line ~986
   use arguments.get('new_string', '')), or add an explicit delete mode, and say so in the tool description. Why: a
   llama.cpp parser bug (b12977) makes Qwen4 drop an empty parameter value and swallow the next parameter, so a
-  deleting edit fails. Feature gate (at most one extra fail, tokens and steps up at most 5%). Ordinary edits must not
+  deleting edit fails. Efficiency gate (at most one extra fail, lower mean tokens or steps). Ordinary edits must not
   change. Source: https://github.com/ggml-org/llama.cpp/issues/33752 and
   https://github.com/ggml-org/llama.cpp/pull/33772
 - **Unchanged-read stub across turns** (efficiency): key each read_file result on (path, offset, limit, mtime). A
@@ -448,14 +448,13 @@ what the gate measures; the items after them are then A/B-gated on the larger su
   re-sends the same tokens; unlike the dropped compress-tool-output attempt this loses nothing, because the stub
   points at text the model still sees. Efficiency gate (at most one extra fail, lower mean tokens or steps). Most
   useful on the coding-fix tasks. Source: https://ai.satyajit.si/articles/agent-harness
-- **Explicit non-thinking sampler params** (feature): send temperature 0.7, top_p 0.8, top_k 20, min_p 0 from
+- **Explicit non-thinking sampler params** (efficiency): send temperature 0.7, top_p 0.8, top_k 20, min_p 0 from
   ChatCompletions._request in harness/agent/models.py, overridable by env (for example HARNESS_TEMPERATURE) and off
-  for hosted models that reject top_k/min_p. First read the server's /props (use self._headers, it needs the key) to
-  see which defaults it applies already and log them in the commit message. Test presence_penalty 1.5 as a separate,
-  second change only after this one is measured, because it may hurt code edits. Why: the harness sends no sampler
-  values, so the server defaults decide; the model card recommends these for non-thinking mode (it also lists
-  presence_penalty 1.5 there, with a warning of a slight quality drop). Feature gate. The gate is noisy on a 10-task
-  suite, so a KEEP means 'not worse', not 'better'. Source: https://huggingface.co/Qwen/Qwen4-35B-A3B
+  for hosted models that reject top_k/min_p. Do not send presence_penalty. First read the server's /props (use
+  self._headers, it needs the key) to see which defaults it applies already and log them in the commit message.
+  Why: the harness sends no sampler values, so the server defaults decide; the model card recommends these for
+  non-thinking mode. Efficiency gate (at most one extra fail, lower mean tokens or steps). Source:
+  https://huggingface.co/Qwen/Qwen4-35B-A3B
 - **Batched eviction of old tool results** (efficiency): in harness/agent/context.py evict old tool results
   (RESULT_KEEP, KEEP_TURNS) in big chunks instead of sliding one turn per request: for example keep everything until
   the results older than the newest N exceed a threshold, then stub all of them at once, so the request prefix stays
@@ -472,25 +471,27 @@ what the gate measures; the items after them are then A/B-gated on the larger su
   keeps the cache prefix stable, which is where this differs from the dropped per-turn tool filter. Efficiency gate
   (lower mean tokens or steps, at most one extra fail). Safety rules for writes and deletes must not weaken. Source:
   https://mariozechner.at/posts/2025-11-30-pi-coding-agent/
-- **Whitespace-tolerant edit fallback** (feature): in replace_once (harness/agent/workspace.py) when old_string has no
+- **Whitespace-tolerant edit fallback** (efficiency): in replace_once (harness/agent/workspace.py) when old_string has no
   exact match, try a match that ignores differences in indentation and trailing whitespace, and apply it only when
   exactly one tolerant match exists (never with replace_all, never on several matches); the new text is re-indented to
   the matched block. Otherwise the error stays as today. Why: local models often get indentation or whitespace
-  slightly wrong, and the edit then fails and costs a retry step. Feature gate. It must not make a wrong edit succeed:
-  ambiguity stays an error. Source:
+  slightly wrong, and the edit then fails and costs a retry step. Efficiency gate (at most one extra fail, lower mean
+  tokens or steps). It must not make a wrong edit succeed: ambiguity stays an error. Source:
   https://www.bigiron.cc/guides/why-coding-agents-fail-file-edits-with-local-models-diff-formats-measured
-- **Failure feedback as a generated description** (feature): low confidence: when a tool fails, return a short
+- **Failure feedback as a generated description** (efficiency): low confidence: when a tool fails, return a short
   description of what went wrong and what to try, generated by the runtime without a model call (from the error kind,
   the tool, the exit code), instead of echoing the raw output; the description must not quote the failed call itself.
   A trimmed copy of the raw output may follow if it does not repeat the call. Why: the cited paper found that the
   verbatim failed call in the transcript is what makes small models repeat it (83% of the damage), and that a
   runtime-generated description without the verbatim call removes 76% of that effect at no token cost. It tested
-  135M-1.7B models, not a 35B one, hence low confidence. Feature gate. Low confidence: if the gate does not show a
-  gain, drop it. Source: https://arxiv.org/abs/2608.23651
+  135M-1.7B models, not a 35B one, hence low confidence. Efficiency gate (at most one extra fail, lower mean tokens or
+  steps). Low confidence: if the gate does not show a gain, drop it. Source: https://arxiv.org/abs/2608.23651
 
-Server tests, not harness code, so the loop does not carry them (they need the llama server restarted with other
-flags). Run them by hand in a held window (touch the loop's `hold` file, wait for phase idle), one at a time, against
-the flags in `~/dotfiles/bin/llm`:
+## Server tests (held window)
+
+Not harness code, so the loop does not carry them (they need the llama server restarted with other flags). Run them
+by hand in a held window (touch the loop's `hold` file, wait for phase idle), one at a time, against the flags in
+`~/dotfiles/bin/llm`:
 
 - **Reasoning effort low versus off**: the Qwen4 model card warns that in multi-turn agentic tasks a lower reasoning
   effort can mean more failures and retries, which may explain the roughly 41 steps; compare steps and tokens per
