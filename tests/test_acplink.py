@@ -414,6 +414,35 @@ class AcpTurns(unittest.TestCase):
         link._updated(Update("tool", "shell ls"))
         self.assertEqual(link.chat()["activity"], "")
 
+    def test_a_failed_background_job_is_not_shown_as_the_user(self):
+        """Should leave a background notice out of the bubble and out of the loaded history."""
+        from botwidget.markdown import conversation_blocks
+        from harness.acp_client import Update
+        from harness.agent.jobs import format_result
+
+        notice = format_result({
+            "job_id": "j9", "command": "boom", "exit_code": 2, "duration": 0.2,
+            "status": "exited", "summary": "stderr:\nBOOM-ERR",
+        })
+        link = self.link()
+        self.assertTrue(wait_for(lambda: not link.active()))
+        link._updated(Update("user", notice))
+        self.assertFalse(any("BOOM-ERR" in message["text"] for message in link.messages))
+        link._updated(Update("user", "a real message"))
+        self.assertEqual(link.messages[-1], {"role": "user", "text": "a real message"})
+        link._loading = True
+        link._history = []
+        link._updated(Update("user", notice))
+        self.assertEqual(link._history, [])
+        link._updated(Update("user", "loaded"))
+        self.assertEqual(link._history, [{"role": "user", "text": "loaded"}])
+        blocks = conversation_blocks(
+            [{"role": "user", "text": notice}, {"role": "notice", "text": notice},
+             {"role": "bot", "text": "The job failed."}], "Bot")
+        shown = " ".join(block.get("copy", "") for block in blocks)
+        self.assertNotIn("BOOM-ERR", shown)
+        self.assertIn("The job failed.", shown)
+
     def test_a_job_that_ends_is_counted_so_the_face_can_react(self):
         from harness.acp_client import Update
         link = self.link()

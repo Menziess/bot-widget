@@ -1,5 +1,8 @@
 #!/bin/sh
 # A push of main runs ruff and the unit tests and stops when they fail.
+# Git puts this repository in the hook's environment. A test that runs git
+# would then commit here. Drop those variables so each test gets its own repo.
+unset GIT_DIR GIT_WORK_TREE GIT_INDEX_FILE GIT_PREFIX GIT_OBJECT_DIRECTORY GIT_COMMON_DIR
 root=$(CDPATH= cd -- "$(dirname "$0")/.." && pwd) || exit 1
 cd "$root" || exit 1
 while read -r _local_ref local_sha remote_ref _remote_sha; do

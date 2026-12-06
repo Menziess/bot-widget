@@ -5,6 +5,7 @@ import re
 from urllib.parse import urlparse
 
 from botwidget.theme import BUBBLE_CODE_LINES, BUBBLE_FONT, MD_HEAD_SIZE
+from harness.agent.jobs import is_background_notice
 
 MD_INLINE_RE = re.compile(
     r"(\*\*.+?\*\*|__.+?__|`[^`]+?`|\*[^*\s][^*]*?\*|_[^_\s][^_]*?_"
@@ -291,8 +292,8 @@ def conversation_blocks(messages: list, bot_name: str, limit: int = 6,
     turns, total = [], 0
     for msg in reversed(messages or []):
         text = (msg.get("text") or "").strip()
-        if not text:
-            continue
+        if not text or msg.get("role") == "notice" or is_background_notice(text):
+            continue  # a failed background job is not a line the user typed
         user = msg.get("role") == "user"
         turns.append(("user" if user else "bot", "You" if user else bot_name, text, msg.get("queued", "")))
         total += len(text)

@@ -19,6 +19,7 @@ import time
 from botwidget.config import widget_config
 from harness import RESUME_PROMPT, approvals
 from harness.acp_client import AcpClient, split_command
+from harness.agent.jobs import is_background_notice
 from harness.agent.netsafe import key_file_problem
 from harness.stream_text import collapse_repeats, fold_chunk, note_raw
 
@@ -640,6 +641,8 @@ class AcpLink:
         tool = False
         with self._lock:
             if self._loading and update.kind in ("text", "user") and update.text:
+                if update.kind == "user" and is_background_notice(update.text):
+                    return  # a failed background job: the bot restates it, the history does not
                 role = "user" if update.kind == "user" else "bot"
                 _append_message(self._history, role, update.text, fold=role == "bot", message_id=update.message_id)
                 return
@@ -686,7 +689,7 @@ class AcpLink:
                             self._context = ""
                     else:
                         self._context = ""
-            elif update.kind == "user" and update.text:
+            elif update.kind == "user" and update.text and not is_background_notice(update.text):
                 self.messages.append({"role": "user", "text": update.text})
                 wake = True
             elif update.kind == "text" and update.text:

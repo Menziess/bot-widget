@@ -17,7 +17,7 @@ import unittest
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 
 from harness.agent.agent import LeanAgent
-from harness.agent.jobs import JobRunner, config_from_env
+from harness.agent.jobs import JobRunner, config_from_env, format_result, is_background_notice
 from harness.agent.tools import ToolError
 from tests.test_harness_direct import ScriptModel
 
@@ -100,6 +100,46 @@ class RecordingModel(ScriptModel):
         self.tool_names = [tool["function"]["name"] for tool in tools or []]
         self.specs = json.dumps(tools or [])
         return super().stream(messages, tools, stop, opened)
+
+
+def _payload(**extra) -> dict:
+    payload = {"job_id": "j1", "command": "true", "exit_code": 0, "duration": 0.1,
+               "status": "exited", "summary": ""}
+    payload.update(extra)
+    return payload
+
+
+class ResultText(unittest.TestCase):
+    """Should describe a clean exit as before, and a failure as one notice for every job."""
+
+    def test_a_clean_exit_is_not_a_notice(self):
+        """Should keep a zero exit as a finished job, with no restate instruction."""
+        text = format_result(_payload(summary="stdout:\nFINISHED-JOB"))
+        self.assertIn("Background job j1 finished.", text)
+        self.assertIn("exit_code: 0", text)
+        self.assertIn("FINISHED-JOB", text)
+        self.assertFalse(is_background_notice(text))
+
+    def test_a_non_zero_exit_is_a_notice_for_any_command(self):
+        """Should carry the error and tell the bot to restate it, without naming a tool."""
+        text = format_result(_payload(exit_code=2, summary="stderr:\nBOOM-ERR", command="some-script"))
+        self.assertTrue(is_background_notice(text))
+        self.assertIn("Briefly restate this error at the start of your reply.", text)
+        self.assertIn("not a message from the user", text)
+        self.assertIn("BOOM-ERR", text)
+        self.assertIn("exit_code: 2", text)
+        self.assertIn("Background job j1 failed.", text)
+        self.assertIn("some-script", text)
+
+    def test_a_timeout_is_the_same_notice_and_a_cancel_is_not(self):
+        """Should treat a timeout as a failure and leave a cancelled job on the old wording."""
+        timed = format_result(_payload(exit_code=124, status="timeout"))
+        self.assertTrue(is_background_notice(timed))
+        self.assertIn("timed out", timed)
+        cancelled = format_result(_payload(exit_code=143, status="cancelled"))
+        self.assertFalse(is_background_notice(cancelled))
+        self.assertIn("Background job j1 finished.", cancelled)
+        self.assertIn("cancelled", cancelled)
 
 
 class HookServer:
@@ -609,6 +649,44 @@ class AgentJobs(unittest.IsolatedAsyncioTestCase):
                         users.index(next(text for text in users if "FINISHED-TWO" in text)))
         self.assertIn("FINISHED-ONE", model.seen[2])
         self.assertIn("FINISHED-TWO", model.seen[3])
+
+    @unittest.skipIf(os.name == "nt", "process groups and sh are POSIX")
+    async def test_a_failed_job_is_a_notice_the_bot_restates_not_a_user_message(self):
+        """Should hand the error to the model as a notice, and not as a user message in the bubble."""
+        command = py("import sys; sys.stderr.write('BOOM-ERR\\n'); sys.exit(2)")
+        model = RecordingModel([
+            [("tool_calls", [call("shell_background", {"command": command})])],
+            [("text", "started")],
+            [("text", "the job failed")],
+        ])
+        agent = self.agent(model, allow=True, permission="ask")
+        await agent.prompt("s1", [Block("go")])
+        store = agent.stores["s1"]
+        self.assertTrue(await self._until(lambda: any(
+            message["role"] == "bot" and message["text"] == "the job failed" for message in store.messages())))
+        self.assertFalse(any(
+            message["role"] == "user" and "BOOM-ERR" in message["text"] for message in store.messages()))
+        notices = [message["text"] for message in store.messages() if message["role"] == "notice"]
+        self.assertEqual(len(notices), 1)
+        self.assertIn("BOOM-ERR", notices[0])
+        self.assertIn("Briefly restate this error at the start of your reply.", notices[0])
+        self.assertIn("exit_code: 2", notices[0])
+        self.assertIn("BOOM-ERR", model.seen[-1])
+        self.assertIn("Briefly restate this error at the start of your reply.", model.seen[-1])
+
+        def chunk_text(update) -> str:
+            content = getattr(update, "content", None)
+            return getattr(content, "text", "") or ""
+
+        user_chunks = [chunk_text(update) for update in agent.conn.updates
+                       if getattr(update, "session_update", "") == "user_message_chunk"]
+        self.assertFalse(any("BOOM-ERR" in text for text in user_chunks))
+        agent.conn.updates.clear()
+        await agent.load_session(self.folder, "s1")
+        replayed = [chunk_text(update) for update in agent.conn.updates
+                    if getattr(update, "session_update", "") in ("user_message_chunk", "agent_message_chunk")]
+        self.assertTrue(replayed, "the restart still shows the conversation")
+        self.assertFalse(any("BOOM-ERR" in text or "Briefly restate this error" in text for text in replayed))
 
     async def test_config_hooks_run_for_a_job_the_model_started(self):
         """Should read the hook URL and key file from config, not from a hard-coded address."""

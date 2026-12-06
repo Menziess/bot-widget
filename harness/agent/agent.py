@@ -180,6 +180,8 @@ class LeanAgent:
         self._workspace = self._workspace_for(session_id)
         self._ensure_job_tools()
         for index, message in enumerate(store.messages(limit=context.KEEP_TURNS * 2)):
+            if message["role"] == "notice":
+                continue  # a failed job: the bot restates it, the history does not show it as the user
             if message["role"] == "tool":
                 # An ordinary tool line stays out of the bubble. A decline must still be said,
                 # or a restart looks like the write happened.
@@ -441,7 +443,8 @@ class LeanAgent:
     async def _answer(self, session_id: str, store: SessionStore) -> PromptResponse:
         skill_on = await self._offer_tools(session_id, store)
         offered = {name for name in self.tools.tools if self.tools.find(name) is not None}
-        turn = Turn(user_text=next((m["text"] for m in reversed(store.messages()) if m["role"] == "user"), ""),
+        turn = Turn(user_text=next(
+            (m["text"] for m in reversed(store.messages()) if m["role"] in ("user", "notice")), ""),
                     offered=offered, skill_on=skill_on)
         governor = Governor()
         required = ""
@@ -732,8 +735,9 @@ class LeanAgent:
             "shell_background",
             "Start a shell command in the background and return immediately. "
             "Same permission and refusal rules as shell. The job keeps running after "
-            "this turn and after the bubble closes. When it exits, this session gets the exit code and "
-            "a short tail of the output as a new message. Optional hook_command and hook_url run then; "
+            "this turn and after the bubble closes. When it exits cleanly, this session gets the exit code and "
+            "a short tail of the output as a new message. A non-zero exit is a background notice you restate "
+            "at the start of your reply, not a message from the user. Optional hook_command and hook_url run then; "
             "hook_key_file is a path to the webhook bearer token, never the token. Use it for anything that can take "
             "longer than half a minute, with a timeout in seconds. Once it has started, say so in one sentence and end "
             "your turn: the result arrives as a new message, so do not poll jobs.",
@@ -830,6 +834,7 @@ class LeanAgent:
         """One finished job, then the next. Waits out a user turn instead of mixing with it."""
         if self._shutting:
             return
+        from harness.agent.jobs import is_background_notice
         async with self._session_lock(session_id):
             while self._inbox.get(session_id) and not self._shutting:
                 text = self._inbox[session_id].pop(0)
@@ -840,11 +845,14 @@ class LeanAgent:
                 self._cancelled.discard(session_id)
                 try:
                     main.set("open_turn", "1")
-                    main.add("user", text)
+                    # Any failed background job, not one tool: a notice the model answers, never a user bubble.
+                    role = "notice" if is_background_notice(text) else "user"
+                    main.add(role, text)
                     if store is not main:
-                        store.add("user", text)
+                        store.add(role, text)
                     await self._jobs_ping(session_id, followup=True)
-                    await self._chunk(session_id, "user", text)
+                    if role == "user":
+                        await self._chunk(session_id, "user", text)
                     await self._answer_in(session_id, main, store)
                     main.set("open_turn", "")
                 finally:

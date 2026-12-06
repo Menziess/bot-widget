@@ -56,6 +56,8 @@ Done when these hold.
 
 **Status: Done 2026-11-02, and grown since. Built-in file and shell tools, one MCP server, three permission modes (ask, allow_session, allow), Copilot-style `approve` rules in `widget.json`, Always allow in the bubble, an approval log the bot can read, and an Edit approvals page (2026-11-16) that removes what was allowed for good.**
 
+A failed background job (2026-12-06) is a notice the bot restates at the start of its reply, not a chat line shown as the user. A clean exit is unchanged.
+
 An MCP client, a few read-only built-ins, and permission requests for everything that writes.
 
 Done when these hold.

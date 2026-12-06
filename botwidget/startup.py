@@ -10,8 +10,11 @@ PACKAGE_ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 
 
 def from_checkout() -> bool:
-    """Is this running from a git checkout (development) rather than an installation?"""
-    return os.path.isdir(os.path.join(PACKAGE_ROOT, ".git"))
+    """Is this running from a git checkout (development) rather than an installation?
+
+    A clone has a .git directory. A worktree has a .git file. Both are a checkout.
+    """
+    return os.path.exists(os.path.join(PACKAGE_ROOT, ".git"))
 
 
 def install_kind() -> str:

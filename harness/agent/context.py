@@ -43,7 +43,9 @@ SYSTEM = (
 JOB_RULES = (
     "Background shell: shell_background starts a command and returns at once, with the same "
     "permission as shell. jobs lists those commands and job_cancel stops one. When a command "
-    "exits, its exit code and output arrive here as a new message. Use shell_background for a command that can run "
+    "exits cleanly, its exit code and output arrive here as a new message. A non-zero exit is a "
+    "background notice, not the user typing: briefly restate that error at the start of your reply. "
+    "Use shell_background for a command that can run "
     "longer than a minute or that waits, retries or watches; use shell for a quick one."
 )
 
@@ -305,7 +307,7 @@ def build(store, bot: str, model_window: int = 0, model=None, workspace: str | N
         if message["role"] == "tool":
             pending.append(message["text"])
             continue
-        if message["role"] == "user" and pending:
+        if message["role"] in ("user", "notice") and pending:
             message = {**message, "text": "Tool outcomes:\n" + "\n".join(pending) + "\n\n" + message["text"]}
             pending = []
         messages.append(message)
@@ -339,7 +341,10 @@ def build(store, bot: str, model_window: int = 0, model=None, workspace: str | N
 
     # Instructions, summary and pinned facts are system messages; only the stored turns are a
     # conversation. Sent as assistant text they read as the bot contradicting itself.
-    roles = {"system": "system", "user": "user", "bot": "assistant", "assistant": "assistant"}
+    # notice is a failed background job. Stored that way so the bubble can skip it. Sent as the next
+    # user turn because a system message is pulled to the front and would not be the thing to answer.
+    roles = {"system": "system", "user": "user", "bot": "assistant", "assistant": "assistant",
+             "notice": "user"}
     return [{"role": roles[message["role"]], "content": message["text"]} for message in messages]
 
 
