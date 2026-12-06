@@ -392,6 +392,116 @@ the normal KEEP/DROP gate:
   benchmark it as the local model in the harness against plain Qwen4 D, the PC default from 4 Dec 2026
   (https://x.com/yb2698/status/2128821591211679769). Waits for the release.
 
+Queued after **Stable cache prefix** (Stefan, 6 Dec 2026, via General, from the harness research of the same day), in
+order, each through the KEEP/DROP gate named in the item. The two measurement items come first because they change
+what the gate measures; the items after them are then A/B-gated on the larger suite. Each spec: what, why, gate, source.
+
+- **Coding-fix suite in benchmark_live** (feature): add about 13 tiny coding-fix tasks to harness/benchmark_live.py:
+  each builds a throwaway git repo with a small module and a failing unittest, the prompt is 'make the tests pass',
+  the check re-runs the tests (same pattern as _live_workspace: setup, prompt, check). They exercise read, edit, test.
+  Why: the gate has 10 tasks and none is a coding fix, though that is where the tokens go; without them the items
+  below cannot be measured on the work that matters. Measurement item: before and after run different task sets, so
+  the 5+5 A/B cannot compare them (gate: suite, tests and ruff plus one live benchmark run that must produce a valid
+  report). Later items are then A/B-gated on the larger suite; each cycle takes longer. Source:
+  https://ai.satyajit.si/articles/agent-harness
+- **Paired, seeded gate stats** (feature): bot-widget side only: harness.benchmark --live gets --seed N (sent as
+  'seed' in the chat request and recorded in the report), and a function plus CLI (--compare BEFORE.json... --vs
+  AFTER.json...) that pairs run i of before with run i of after per task and reports per-task deltas of steps and
+  input tokens, pass flips in both directions, and a bootstrap 95% confidence interval of the mean delta (fixed
+  bootstrap seed). Why: one task swung from 4/6 to 1/6 with no change; a fixed seed per A/B pair, a per-task paired
+  comparison, and flips plus a CI cut false KEEP and DROP verdicts (coding.sh does the same: paired bootstrap interval
+  and flips on the cases both runs graded). Measurement item (gate: suite). Wiring it into the loop's own A/B (ab and
+  st gate in dotfiles lean-loop.sh and lean_loop_state.py) is dotfiles code, not part of this item: do not change
+  dotfiles. Source: https://coding.sh/docs/experiments
+- **Guard/nudge ablation for Qwen4** (efficiency): seven separate items, one per nudge, in the order below. Each
+  removes one nudge from harness/agent/turn.py and updates the tests that assert it, leaving the other guards alone.
+  Why: every nudge costs an extra model call and was tuned on older models; Qwen4 may no longer need it. The audit
+  method is to remove one guard at a time and keep the removal only if the gate does not get worse. Efficiency gate
+  (at most one extra fail, lower mean tokens or steps). One try only: a removal that the gate rejects stays out.
+  Source: https://x.com/dani_avila7/status/2128567822985146737 and
+  https://max.nardit.com/articles/claude-code-harness-audit-older-model-assumptions
+  - **Ablate the FAILED nudge**: FAILED_NUDGE (FailedGuard 'failed_tool'), sent when a tool failed and the step's text
+    does not say so.
+  - **Ablate the GROUNDING nudge**: GROUNDING_NUDGE (Obligation 'grounding'), sent when the user names a path and the
+    turn has not looked at anything.
+  - **Ablate the NAMED nudge**: NAMED_NUDGE (Obligation 'named_tool'), sent when the user names a tool the turn did
+    not call.
+  - **Ablate the CHANGE nudge**: CHANGE_NUDGE (Obligation 'change'), sent when the user asks for a change and no
+    writing tool ran.
+  - **Ablate the CLAIM nudge**: CLAIM_NUDGE (the three closing Obligations 'promise', 'done' and 'write'), sent when a
+    step ends on a promise or a claim of work with no tool call behind it.
+  - **Ablate the VERIFY nudge**: VERIFY_NUDGE (VerifyGuard 'verify'), sent when something was changed and not looked
+    at since.
+  - **Ablate the SKILL nudge**: SKILL_NUDGE (SkillGuard 'skill', limit 2), sent when a skill step ends without a tool
+    call.
+- **edit safe for an empty new_string** (feature): in harness/agent/workspace.py make new_string optional in the edit
+  tool (absent means delete old_string; schema 'required' becomes path and old_string; _ws_edit and agent.py line ~986
+  use arguments.get('new_string', '')), or add an explicit delete mode, and say so in the tool description. Why: a
+  llama.cpp parser bug (b12977) makes Qwen4 drop an empty parameter value and swallow the next parameter, so a
+  deleting edit fails. Feature gate (at most one extra fail, tokens and steps up at most 5%). Ordinary edits must not
+  change. Source: https://github.com/ggml-org/llama.cpp/issues/33752 and
+  https://github.com/ggml-org/llama.cpp/pull/33772
+- **Unchanged-read stub across turns** (efficiency): key each read_file result on (path, offset, limit, mtime). A
+  repeat read with the same key returns 'unchanged since step N' only while the earlier result is still verbatim in
+  the context (not stubbed or evicted); otherwise it returns the file. Cap repeated identical reads (for example the
+  3rd identical read in a turn is refused with a hint to use what is already above). Why: re-reading an unchanged file
+  re-sends the same tokens; unlike the dropped compress-tool-output attempt this loses nothing, because the stub
+  points at text the model still sees. Efficiency gate (at most one extra fail, lower mean tokens or steps). Most
+  useful on the coding-fix tasks. Source: https://ai.satyajit.si/articles/agent-harness
+- **Explicit non-thinking sampler params** (feature): send temperature 0.7, top_p 0.8, top_k 20, min_p 0 from
+  ChatCompletions._request in harness/agent/models.py, overridable by env (for example HARNESS_TEMPERATURE) and off
+  for hosted models that reject top_k/min_p. First read the server's /props (use self._headers, it needs the key) to
+  see which defaults it applies already and log them in the commit message. Test presence_penalty 1.5 as a separate,
+  second change only after this one is measured, because it may hurt code edits. Why: the harness sends no sampler
+  values, so the server defaults decide; the model card recommends these for non-thinking mode (it also lists
+  presence_penalty 1.5 there, with a warning of a slight quality drop). Feature gate. The gate is noisy on a 10-task
+  suite, so a KEEP means 'not worse', not 'better'. Source: https://huggingface.co/Qwen/Qwen4-35B-A3B
+- **Batched eviction of old tool results** (efficiency): in harness/agent/context.py evict old tool results
+  (RESULT_KEEP, KEEP_TURNS) in big chunks instead of sliding one turn per request: for example keep everything until
+  the results older than the newest N exceed a threshold, then stub all of them at once, so the request prefix stays
+  byte-identical in between. Why: Qwen4 is a hybrid model: a change in the middle of the history forces a re-prefill
+  from the last checkpoint, so a per-turn slide pays that every turn. Anthropic's context editing clears in batches
+  for the same reason. Efficiency gate. Overlaps with Stable cache prefix: build on whatever that left on main.
+  Source: https://platform.claude.com/docs/en/build-with-claude/context-editing and
+  https://github.com/ggml-org/llama.cpp/pull/25592
+- **Slim fixed toolset, pi-style** (efficiency): fold git_status, git_log, git_diff, diff, undo_edit, undo_last and
+  delete_file into shell and edit (read-only git stays allowed without a prompt through the existing shell prefix
+  rules; delete and undo keep their trash and confirm behaviour, for example as shell commands or an edit mode), and
+  remove the separate tools from harness/agent/workspace.py. The list is fixed, not chosen per turn. Why: every tool
+  definition is paid for on every request; pi starts at about 1.6k prompt tokens against OpenCode's 7.5k. A fixed list
+  keeps the cache prefix stable, which is where this differs from the dropped per-turn tool filter. Efficiency gate
+  (lower mean tokens or steps, at most one extra fail). Safety rules for writes and deletes must not weaken. Source:
+  https://mariozechner.at/posts/2025-11-30-pi-coding-agent/
+- **Whitespace-tolerant edit fallback** (feature): in replace_once (harness/agent/workspace.py) when old_string has no
+  exact match, try a match that ignores differences in indentation and trailing whitespace, and apply it only when
+  exactly one tolerant match exists (never with replace_all, never on several matches); the new text is re-indented to
+  the matched block. Otherwise the error stays as today. Why: local models often get indentation or whitespace
+  slightly wrong, and the edit then fails and costs a retry step. Feature gate. It must not make a wrong edit succeed:
+  ambiguity stays an error. Source:
+  https://www.bigiron.cc/guides/why-coding-agents-fail-file-edits-with-local-models-diff-formats-measured
+- **Failure feedback as a generated description** (feature): low confidence: when a tool fails, return a short
+  description of what went wrong and what to try, generated by the runtime without a model call (from the error kind,
+  the tool, the exit code), instead of echoing the raw output; the description must not quote the failed call itself.
+  A trimmed copy of the raw output may follow if it does not repeat the call. Why: the cited paper found that the
+  verbatim failed call in the transcript is what makes small models repeat it (83% of the damage), and that a
+  runtime-generated description without the verbatim call removes 76% of that effect at no token cost. It tested
+  135M-1.7B models, not a 35B one, hence low confidence. Feature gate. Low confidence: if the gate does not show a
+  gain, drop it. Source: https://arxiv.org/abs/2608.23651
+
+Server tests, not harness code, so the loop does not carry them (they need the llama server restarted with other
+flags). Run them by hand in a held window (touch the loop's `hold` file, wait for phase idle), one at a time, against
+the flags in `~/dotfiles/bin/llm`:
+
+- **Reasoning effort low versus off**: the Qwen4 model card warns that in multi-turn agentic tasks a lower reasoning
+  effort can mean more failures and retries, which may explain the roughly 41 steps; compare steps and tokens per
+  task, not only speed (https://huggingface.co/Qwen/Qwen4-35B-A3B).
+- **MTP speculative decoding**: `--spec-type draft-mtp --spec-draft-n-max 1` and `2`; speed only (about 1.2 to 1.35
+  times reported), and with experts on the CPU the gain may vanish. Measure tokens per second.
+- **Checkpoints every 2048 tokens**: `--checkpoint-every-n-tokens 2048`; for the hybrid model's prompt-cache reuse.
+  Measure prefill time on repeated long prompts.
+
+Skipped on purpose: Qwen4 harness LoRA adapters (watch only; the re-measure above waits for a release) and n-gram speculation.
+
 Loop log (one line per cycle):
 - 2026-11-27 16:06 Block 7 re-measure (re-measure, feature gate): left out; cause: gate: ; per task (largest token rise first): short_answer steps 1.0->1.0 tokens 4139->4177; compact_without_summary steps 1.0->1.0 tokens 4901->4939; compact_with_summary steps 1.0->1.0 tokens 4356->4394; topic_switch_recall steps 1.8->2.4 tokens 4240->4271; tool_read steps 2.8->2.6 tokens 11811->11068 [4cb988a]
 - 2026-11-27 16:21 LoopDetector extension (feature): dropped; cause: suite or ruff not green after the run: tests: Ran 1568 tests in 136.464s FAILED (failures=4, skipped=2) | ruff: All checks passed! [9d62167]
