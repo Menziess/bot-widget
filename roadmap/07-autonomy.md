@@ -155,6 +155,82 @@ Progress and stall: reuse `skill_active` and job heartbeats. If there is no tool
 
 **Depends on.** 0. **Unlocks.** 1c's token fallback, and any later login the bot must use.
 
+## 6. Task list: the agent works through tasks on its own (t1354u)
+
+The lean agent works the oldest queued task, one at a time, through the same turn loop and the same approval questions as chat. General can add a task from the shell and gets one wake when a task finishes, fails, waits, or stalls. This is the list wish 4 runs. The intent classifier in section 4 stays a separate block, and phase 6 self-modify stays a different idea. No Qt on this path. The signatures below are what `tests/test_tasks.py`, `tests/test_tasks_cli.py`, and `tests/test_tasks_notify.py` import. Those tests are `@unittest.expectedFailure` until the modules exist; when one passes, drop its decorator in that same change. This block does not add the modules.
+
+### Store
+
+The module `harness/agent/tasks.py` keeps one `tasks.json` in the agent state directory (`HARNESS_AGENT_DIR`, beside `session.sqlite`). The file is `{"next": 2, "tasks": [...]}`. A write uses a temp file in that directory and then `os.replace` (`os` imported at top level). A failed replace leaves the previous file and raises.
+
+```python
+class TaskStore:
+    def __init__(self, state_dir: str): ...
+    def add(self, title: str, body: str = "") -> dict: ...
+    def get(self, key: str) -> dict | None: ...
+    def list(self) -> list[dict]: ...  # oldest key first
+    def transition(self, key: str, status: str, *, result: str = "", sha: str = "") -> dict: ...
+    def append_progress(self, key: str, line: str) -> dict: ...
+    def heartbeat(self, key: str, now: float | None = None) -> dict: ...
+    def delete(self, key: str) -> None: ...
+    def stop(self, key: str, reason: str) -> dict: ...
+```
+
+The call `add("Fix the door", "until it shuts")` stores that second string as the goal and returns the task. Keys are `T-1`, then `T-2`. Saved `next` survives a delete, so after `T-2` is removed the next add is `T-3`. One task is `{"key", "title", "status", "body": {"goal", "progress", "result"}, "created", "updated", "sha", "heartbeat", "tries", "stalled"}`. Timestamps are UTC `YYYY-MM-DDTHH:MM:SSZ`. Heartbeat stays `0.0` until a run starts. Statuses are `queued`, `in_progress`, `waiting_on_stefan`, `done`, and `failed`. Legal moves are queued to `in_progress` or `failed`, in progress to `waiting_on_stefan` or `done` or `failed`, and waiting to `in_progress` or `done` or `failed`. Done and failed are terminal. Done requires a result that is not blank. Any other move raises `ValueError`. A missing key raises `KeyError` from transition, delete, and stop. Stop sets `failed` and stores the reason as `body.result`.
+
+### Runner
+
+The callable `run_goal(task)` is synchronous and returns a `GoalResult`. Tick returns the key it ran, or `None` when it ran nothing.
+
+```python
+class GoalResult(NamedTuple):
+    ok: bool
+    result: str = ""
+    sha: str = ""
+    waiting: bool = False
+
+class TaskRunner:
+    def __init__(self, store, run_goal, *, stall_s: float = 600, max_tries: int = 3,
+                 notify: list[str] | None = None, clock=None): ...
+    def tick(self, now: float | None = None) -> str | None: ...
+    def note_progress(self, key: str, line: str, *, now: float | None = None) -> None: ...
+    def stall_check(self, now: float | None = None) -> str | None: ...
+    def adopt(self) -> dict | None: ...
+
+async def run_task_turn(agent, task: dict, session_id: str) -> GoalResult: ...
+```
+
+Tick never starts a second task while one is `in_progress` or `waiting_on_stefan`. When idle it takes the oldest queued task, sets `in_progress`, sets the heartbeat to now, and calls `run_goal` once. Waiting true wins over ok and becomes `waiting_on_stefan`; a later tick does not resume it and does not start the next task. A pass is ok true, waiting false, and a result that still has text after `strip`: status `done`. Anything else is a failed check: `tries` increases and the status stays `in_progress` until `max_tries`, which sets `failed` and stores that result. A non-empty sha is saved on the task. The next idle tick takes the next queued task.
+
+The function `run_task_turn` is the production `run_goal`, wrapped in `asyncio.run` only when no loop is running. It calls `agent.prompt` with the goal (`body.goal`, or the title when the goal is empty) and does not change `agent.tools.permission`. A write still goes through `_use_tool`, so the bubble still asks, and allow-all stays off. Ok is true only when `stop_reason` is `end_turn` and the answer starts with `done: ` plus a non-empty result. A declined tool or a `refusal` is ok false.
+
+Stall check uses `stall_s` (default 600), the same idea as a job that stops making noise. On the one `in_progress` task, `now - heartbeat >= stall_s` with `stalled` false sets `stalled` and returns the key. A later check with no new progress returns `None`. Note progress appends one line, sets the heartbeat, and clears `stalled`. The store method heartbeat clears `stalled` without a line. Tick and stall check read the file each time. Neither progress nor heartbeat wakes. Adopt reads `tasks.json` again: the same `in_progress` key stays `in_progress`, `run_goal` is not called, and no row is inserted. No such task returns `None`.
+
+### Commands and the shell
+
+The function `tasks_command(text, store, *, actor)` in `botwidget/tasks_cmd.py` returns `None` unless the text is `/tasks` or starts with `/tasks `. Actor is `user`, `bot`, or `cli`. `format_task` and `format_list` live next to the store. The list is one `key status title` line per task, or `(no tasks)`. Show is `format_task` with no trailing newline: key and status, title, `goal: `, `result: `, `sha: `, then `progress:` and one `- ` line per entry. Stop sets `failed` and returns `T-1 failed: <reason>` (`stopped` when the reason is missing). Delete returns `deleted T-1`. Add `--title Hi --body G` from `bot` or `cli` returns `added T-1` and stores `G` as the goal. A user gets `only the bot can add a task` and the file does not change. The bubble will call this before it sends a turn; that hook is not part of this block.
+
+```text
+python -m botwidget task add --title Hi [--body G] [--state-dir DIR]
+python -m botwidget task list [--json] [--state-dir DIR]
+python -m botwidget task show KEY [--json] [--state-dir DIR]
+```
+
+The module `botwidget/__main__.py` handles `task` before it imports Qt. `botwidget/task_cli.py` `main(argv) -> int` talks only to the store. Add prints the new key. List and show print the same text as `/tasks`, or the task dict as JSON with `--json`. A missing key exits 1 and stderr contains `no such task`. `--state-dir` wins over `HARNESS_AGENT_DIR`. With `"remote_control": true` (off by default; this design leaves it off) a shell can already `botwidget ask` the local bot. The task CLI does not need that flag or a bubble: it writes `tasks.json`, and the agent reads that file on tick.
+
+### Wake
+
+One wake when the status becomes `done`, `failed`, or `waiting_on_stefan`, and one when `stalled` flips to true. Progress and an already-flagged stall send nothing.
+
+```python
+def wake_message(key: str, status: str, result: str, sha: str = "") -> str: ...
+def send_wake(command: list[str], message: str) -> None: ...
+def notify_command(settings: dict | None = None) -> list[str]: ...
+def default_notify_command() -> list[str]: ...
+```
+
+The call `wake_message("T-1", "done", "tests passed", "abc")` returns `T-1 done: tests passed [sha abc]`. An empty sha leaves the bracket off. The result is one line with internal whitespace collapsed. A stall uses the status word `stall` and the result `no progress`; the stored status stays `in_progress`. Send wake calls `subprocess.run` (`check` false, no shell, timeout 30) as `command + [message]`. The tasks module imports `subprocess` at top level. An empty command returns without that call. A missing program, a non-zero exit, or a timeout logs one warning on logger `harness.agent.tasks` and does not raise. `notify_command({"task_notify": ""})` returns `[]`. A command string is `shlex.split`. A missing key uses `default_notify_command()`, the expanded path `~/dotfiles/agents/skills/gbot/scripts/wake-general`. The code names no person and reads no token. The runner `notify` argument overrides this (`None` means `notify_command()`). The implementation adds `task_notify` to `SETTING_KEYS`. Tests pass a fake command and never run the real script.
+
 ## Build rules (every block)
 
 - Tests first, then the code that makes them pass. Unittest, not pytest: `QT_QPA_PLATFORM=offscreen .venv/bin/python -m unittest discover -s tests -t .` (AGENTS.md). A logic change lives in `botwidget/` or `harness/`, not in `qt_ui/`, unless it is a bubble hook.
