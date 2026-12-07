@@ -190,6 +190,77 @@ class ThroughAgent(unittest.IsolatedAsyncioTestCase):
         await agent._use_tool(sid, store, run("mkdir d"))
         self.assertEqual(len(conn.permission_requests), 2)
 
+    def _write_rules(self, agent, data):
+        os.makedirs(os.path.dirname(agent.rules.path), exist_ok=True)
+        with open(agent.rules.path, "w") as fh:
+            json.dump(data, fh)
+
+    @staticmethod
+    def _shell(command, call_id="s"):
+        return {"id": call_id, "function": {"name": "shell", "arguments": json.dumps({"command": command})}}
+
+    async def test_a_star_rule_covers_each_part_of_a_chain(self):
+        """Should allow a chain when every part matches the global * rule, including a read-only part."""
+        conn = _Conn(auto_allow=False)
+        agent, sid, store = await self._agent(conn, mode="ask")
+        self._write_rules(agent, {"*": {"shell acli jira": True}})
+        commands = ("acli jira x && acli jira y", "acli jira x | acli jira y", "acli jira x ; acli jira y",
+                    "acli jira x && ls", "acli jira x | wc -l", "acli jira x ; pwd")
+        with mock.patch("harness.agent.workspace.shell_run", return_value="ok") as ran:
+            for command in commands:
+                await agent._use_tool(sid, store, self._shell(command))
+        self.assertEqual(conn.permission_requests, [])
+        self.assertEqual(ran.call_count, len(commands))
+
+    async def test_a_chain_asks_only_for_the_part_a_star_rule_does_not_cover(self):
+        """Should ask for the uncovered prefix and save it once, not again under * or the bot."""
+        conn = _Conn()
+        conn._responses.append(("selected", "allow_always"))
+        agent, sid, store = await self._agent(conn, mode="allow")
+        self._write_rules(agent, {"*": {"shell acli jira": True}})
+        with mock.patch("harness.agent.workspace.shell_run", return_value="ok"):
+            await agent._use_tool(sid, store, self._shell("acli jira x && touch z.txt"))
+        self.assertEqual(len(conn.permission_requests), 1)
+        always = [option for option in conn.permission_requests[0]["options"] if option.option_id == "allow_always"]
+        self.assertEqual([option.name for option in always], ["Always allow `touch z.txt`"])
+        data = json.loads(Path(agent.rules.path).read_text())
+        self.assertEqual(data.get("*"), {"shell acli jira": True})
+        self.assertFalse(data.get(agent.rules.bot))
+        self.assertEqual(agent.shell_allow.prefixes(agent.tools.workspace), ["touch z.txt"])
+        before = len(conn.permission_requests)
+        with mock.patch("harness.agent.workspace.shell_run", return_value="ok"):
+            await agent._use_tool(sid, store, self._shell("acli jira y && touch z.txt", "s2"))
+        self.assertEqual(len(conn.permission_requests), before)
+
+    async def test_always_saves_each_new_chain_prefix_in_one_scope(self):
+        """Should keep a new prefix from Always in the shell list and out of approvals.json."""
+        conn = _Conn()
+        conn._responses.append(("selected", "allow_always"))
+        agent, sid, store = await self._agent(conn, mode="allow")
+        with mock.patch("harness.agent.workspace.shell_run", return_value="ok"):
+            await agent._use_tool(sid, store, self._shell("touch a.txt && mkdir nest"))
+        self.assertEqual(agent.shell_allow.prefixes(agent.tools.workspace), ["touch a.txt", "mkdir nest"])
+        data = json.loads(Path(agent.rules.path).read_text()) if os.path.exists(agent.rules.path) else {}
+        self.assertFalse(data.get(agent.rules.bot))
+        self.assertNotIn("*", data)
+
+    async def test_a_prefix_stored_under_star_and_the_bot_still_allows_the_chain(self):
+        """Should keep working when a prefix was already saved under both * and the bot."""
+        conn = _Conn()
+        agent, sid, store = await self._agent(conn, mode="allow")
+        bot = agent.rules.bot
+        self._write_rules(agent, {"*": {"shell acli jira": True}, bot: {"shell acli jira": True}})
+        with mock.patch("harness.agent.workspace.shell_run", return_value="ok"):
+            await agent._use_tool(sid, store, self._shell("acli jira x && acli jira y"))
+        self.assertEqual(conn.permission_requests, [])
+        conn._responses.append(("selected", "allow_always"))
+        with mock.patch("harness.agent.workspace.shell_run", return_value="ok"):
+            await agent._use_tool(sid, store, self._shell("acli jira x && touch z.txt", "s2"))
+        data = json.loads(Path(agent.rules.path).read_text())
+        self.assertEqual(data["*"], {"shell acli jira": True})
+        self.assertEqual(data[bot], {"shell acli jira": True})
+        self.assertEqual(agent.shell_allow.prefixes(agent.tools.workspace), ["touch z.txt"])
+
 
 class VaultInCommands(unittest.IsolatedAsyncioTestCase):
     SECRET = "s3cr3t-value"

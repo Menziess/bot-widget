@@ -49,9 +49,12 @@ from harness.agent.turn import Governor, LoopDetector, Step, Turn, call_key
 from harness.agent.workspace import (
     _diff_text,
     _real_path,
+    _segment_read_only,
     compute_edit,
     outside_workspace,
+    prefix_matches,
     project_root,
+    shell_refused,
     shell_segments,
 )
 from harness.stream_text import fold_chunk, note_raw
@@ -1308,9 +1311,11 @@ class LeanAgent:
             return [f"{name} {_real_path(workspace, str(arguments.get('path') or ''))}"]
         return [name]
 
+    def _rule_session(self) -> bool:
+        return getattr(self.tools, "permission", "ask") in ("allow", "allow_session")
+
     def _verdict(self, name: str, arguments: dict) -> bool | None:
-        mode = getattr(self.tools, "permission", "ask")
-        return self.rules.decide(self._approve_texts(name, arguments), session=mode in ("allow", "allow_session"))
+        return self.rules.decide(self._approve_texts(name, arguments), session=self._rule_session())
 
     def _remember(self, name: str, arguments: dict) -> None:
         """An accepted call covers the same tool in the same folder (a shell command: the same command prefix)."""
@@ -1327,7 +1332,10 @@ class LeanAgent:
                 for prefix in extra:
                     if prefix not in prefixes:
                         prefixes.append(prefix)
+            # A prefix already in shell-allow stays there. Writing it here would copy it onto the bot as well.
             for prefix in prefixes:
+                if self._shell_allow_covers(prefix):
+                    continue
                 self.rules.remember(f"shell {prefix}", persist=mode == "allow")
             return
         if name in ("write_file", "edit", "delete_file"):
@@ -1415,12 +1423,34 @@ class LeanAgent:
         hook = str(arguments.get("hook_command") or "").strip()
         return not hook or self._shell_free(hook)
 
-    def _shell_free(self, command: str) -> bool:
-        """A shell command that needs no question: read-only, or covered by a saved prefix."""
+    def _shell_allow_covers(self, prefix: str) -> bool:
         workspace = getattr(self.tools, "workspace", "") or ""
-        if not workspace or not command:
+        tokens = prefix.split()
+        saved = self.shell_allow.prefixes(workspace) if workspace else []
+        return bool(tokens) and any(prefix_matches(known, tokens) for known in saved)
+
+    def _shell_rule_covers(self, prefix: str) -> bool:
+        """A prefix already in approvals.json (* or this bot) is not saved again."""
+        return self.rules.decide(["shell " + prefix], session=self._rule_session()) is True
+
+    def _shell_free(self, command: str) -> bool:
+        """A shell command that needs no question: every part is read-only, a saved prefix, or an approval rule."""
+        workspace = getattr(self.tools, "workspace", "") or ""
+        if not workspace or not command or shell_refused(command):
             return False
-        return self.shell_allow.allows(workspace, command, read_only=self.shell_readonly_free)
+        segments = shell_segments(command)
+        if not segments:
+            return False
+        saved = self.shell_allow.prefixes(workspace)
+        for segment in segments:
+            if self.rules.decide(["shell " + " ".join(segment)], session=self._rule_session()) is True:
+                continue
+            if self.shell_readonly_free and _segment_read_only(workspace, segment):
+                continue
+            if any(prefix_matches(known, segment) for known in saved):
+                continue
+            return False
+        return True
 
     @staticmethod
     def _window_rule(arguments: dict) -> str:
@@ -1433,7 +1463,8 @@ class LeanAgent:
 
     def _shell_prefixes(self, command: str) -> list[str]:
         from harness.agent.workspace import suggest_prefixes
-        return suggest_prefixes(command, getattr(self.tools, "workspace", "") or "", self.shell_readonly_free)
+        raw = suggest_prefixes(command, getattr(self.tools, "workspace", "") or "", self.shell_readonly_free)
+        return [prefix for prefix in raw if not self._shell_rule_covers(prefix)]
 
     async def _ask_choice(self, session_id: str, call_id: str, title: str, always_prefix: str = "") -> str:
         """'allow', 'allow_always' (only offered with a prefix to save) or '' for anything else."""

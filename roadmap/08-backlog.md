@@ -54,7 +54,7 @@ A chained command had to be approved even though a general rule existed. `shell 
 
 Source: Stefan, 2026-12-07 (t1352u).
 
-Status: open.
+Status: fixed. Each part of a chain is allowed when that part matches `*`, a saved prefix, or a read-only command. Always saves a new prefix once, in `shell-allow.json`. A prefix `*` already covers is not copied onto the bot. A file that already has the same prefix in both places still allows the chain.
 
 ### 5. Approvals often have no Always-approve option, and allow-all was never built
 
