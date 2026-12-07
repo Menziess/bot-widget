@@ -26,9 +26,6 @@ DONE_CLAIM = re.compile(r"\b(done|written|created|executed|ran)\b")
 # A claim that something was written needs a tool in this turn that can write; the others need any tool.
 WRITE_CLAIM = re.compile(r"\b(wrote|written|saved|created|now contains)\b")
 WRITERS = {"write_file", "edit", "shell", "delete_file"}
-# A place on this machine: a home path, a drive path, or an absolute path with at least two parts (`/demo` is a command).
-PATH = re.compile(r"(?<![\w/\\.])(?:~|[A-Za-z]:)?(?:[\\/][\w.\-~]+){2,}|(?<![\w/\\.])~(?:[\\/][\w.\-~]+)+")
-
 SEARCHES = {"search", "find_files"}
 CHANGERS = {"write_file", "edit", "delete_file", "memory_write", "memory_forget"}  # shell can change things too, but a shell call is also how a check runs
 
@@ -41,8 +38,6 @@ TOOL_NAME = re.compile(r"\b[a-z]+(?:_[a-z]+)+\b|\b[a-z]+(?= tool\b)", re.IGNOREC
 
 FAILED_NUDGE = ("A tool call just failed and your last message does not say so. Either call it again with a fix, or "
                 "say plainly that it failed. Do not answer from earlier messages as if it had worked.")
-GROUNDING_NUDGE = ("The user named {what} on this machine and this turn has not looked at anything. Look with a tool "
-                   "before you answer. Do not answer from memory.")
 NAMED_NUDGE = ("The user asked you to use {what}, and this turn did not call it. Call it now, before you answer. "
                "Do not answer from memory.")
 CHANGE_NUDGE = ("The user asked you to {what} something, and no tool that can change anything ran in this turn. Do it "
@@ -165,7 +160,6 @@ class Obligation(Guard):
 
 OBLIGATIONS = (
     Obligation("named_tool", "user", TOOL_NAME, "match", NAMED_NUDGE),
-    Obligation("grounding", "user", PATH, None, GROUNDING_NUDGE),
     Obligation("change", "user", CHANGE_ASK, WRITERS, CHANGE_NUDGE),
     Obligation("promise", "closing", PROMISE, frozenset(), CLAIM_NUDGE),
     Obligation("done", "closing", DONE_CLAIM, None, CLAIM_NUDGE),
