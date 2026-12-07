@@ -48,7 +48,7 @@ class ScriptModel:
 
     def __init__(self, scripts=()):
         self.model = "script"
-        self.context_size = 4096
+        self.context_size = 32768
         self.scripts = list(scripts)
         self.ready_calls = 0
         self.completed = []

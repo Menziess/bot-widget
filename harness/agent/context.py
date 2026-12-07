@@ -166,6 +166,43 @@ def _budget_chars(model_window: int = 0) -> int:
     return max(1024, (window - _COMPLETION_MARGIN) * 4)
 
 
+_FIT_CHARS_PER_TOKEN = 3  # code and JSON tokenize worse than the four of `estimate`; this errs on the safe side
+
+
+def _size(message: dict) -> int:
+    import json
+    return len(message.get("content") or "") + len(json.dumps(message.get("tool_calls") or ""))
+
+
+def fit(messages: list[dict], tools: list[dict] | None, model_window: int = 0) -> int:
+    """Shrink `messages` in place until prompt plus tool schemas leave room to answer. Returns how many
+    messages were stubbed or dropped.
+
+    Runs right before every request, so it also covers what `build` cannot see: the tool schemas and
+    the tool calls and results added during one turn. Oldest tool results shrink to a stub first, then
+    the oldest turns go, a tool call together with its results. The system prefix and the newest
+    group stay.
+    """
+    import json
+    budget = max(1024, (_token_window(model_window) - _COMPLETION_MARGIN) * _FIT_CHARS_PER_TOKEN)
+    budget = max(budget - len(json.dumps(tools or [])), budget // 2)  # a window the tools alone fill cannot be fixed here
+    changed = 0
+    for message in messages:
+        if sum(map(_size, messages)) <= budget:
+            return changed
+        if message["role"] == "tool" and len(message["content"]) > RESULT_STUB:
+            message["content"] = " ".join(message["content"][:RESULT_STUB].split()) + "… (shortened to fit)"
+            changed += 1
+    start = next((i for i, m in enumerate(messages) if m["role"] != "system"), len(messages))
+    while sum(map(_size, messages)) > budget and len(messages) - start > 1:
+        end = start + 1
+        while end < len(messages) - 1 and messages[end]["role"] == "tool":
+            end += 1
+        del messages[start:end]
+        changed += 1
+    return changed
+
+
 def fill_ratio(reported: int, *, counted: bool, store, bot: str, model, workspace: str | None = None) -> float:
     """How full the window was after this answer, from 0 to 1 and beyond.
 

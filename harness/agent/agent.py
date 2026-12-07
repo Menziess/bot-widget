@@ -1509,7 +1509,9 @@ class LeanAgent:
 
         def pump() -> None:
             try:
-                for event in self.model.stream(messages, tools=self.tools.specs(), stop=stop,
+                specs = self.tools.specs()
+                context.fit(messages, specs, getattr(self.model, "context_size", 0))
+                for event in self.model.stream(messages, tools=specs, stop=stop,
                                                opened=lambda reply: self._replies.__setitem__(session_id, reply),
                                                **({"tool": tool} if tool else {})):
                     loop.call_soon_threadsafe(queue.put_nowait, event)
