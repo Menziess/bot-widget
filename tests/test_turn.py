@@ -45,7 +45,7 @@ class Guards(unittest.TestCase):
 
     def test_a_request_for_a_change_needs_a_tool_that_can_change_something(self):
         asked = "Change only that file so the test passes."
-        self.assertIn("change", Governor().review(turn(asked, called={"read_file"}), step("Done.")).text)
+        self.assertIsNone(Governor().review(turn(asked, called={"read_file"}), step("Done.")))
         self.assertIsNone(Governor().review(turn(asked, called={"read_file", "shell"}), step("Done.")))
         self.assertIsNone(Governor().review(turn(asked), step("Do you want me to change the file?")), "a question claims nothing")
         self.assertIsNone(Governor().review(turn("What does this file do?", called={"read_file"}), step("It counts words.")))

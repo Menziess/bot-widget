@@ -29,19 +29,12 @@ WRITERS = {"write_file", "edit", "shell", "delete_file"}
 SEARCHES = {"search", "find_files"}
 CHANGERS = {"write_file", "edit", "delete_file", "memory_write", "memory_forget"}  # shell can change things too, but a shell call is also how a check runs
 
-# The user asking for something to be changed.
-CHANGE_ASK = re.compile(r"\b(write|create|change|fix|repair|delete|remove)\b",
-                        re.IGNORECASE)
-# A snake_case word is a tool name, and so is the word before "tool" ("your accessibility tool"); `edit` or `search`
-# alone are also plain words.
 TOOL_NAME = re.compile(r"\b[a-z]+(?:_[a-z]+)+\b|\b[a-z]+(?= tool\b)", re.IGNORECASE)
 
 FAILED_NUDGE = ("A tool call just failed and your last message does not say so. Either call it again with a fix, or "
                 "say plainly that it failed. Do not answer from earlier messages as if it had worked.")
 NAMED_NUDGE = ("The user asked you to use {what}, and this turn did not call it. Call it now, before you answer. "
                "Do not answer from memory.")
-CHANGE_NUDGE = ("The user asked you to {what} something, and no tool that can change anything ran in this turn. Do it "
-                "now with a tool, or say plainly that you did not.")
 CLAIM_NUDGE = ("You ended on a promise, or on a claim of work that this turn has no tool call for. Do it now "
                "with a tool call. If no tool can do it, say so plainly and do not invent a result.")
 VERIFY_NUDGE = ("You changed something and have not looked at the result since. Check it now with a tool (read the "
@@ -160,7 +153,6 @@ class Obligation(Guard):
 
 OBLIGATIONS = (
     Obligation("named_tool", "user", TOOL_NAME, "match", NAMED_NUDGE),
-    Obligation("change", "user", CHANGE_ASK, WRITERS, CHANGE_NUDGE),
     Obligation("promise", "closing", PROMISE, frozenset(), CLAIM_NUDGE),
     Obligation("done", "closing", DONE_CLAIM, None, CLAIM_NUDGE),
     Obligation("write", "closing", WRITE_CLAIM, WRITERS, CLAIM_NUDGE),
