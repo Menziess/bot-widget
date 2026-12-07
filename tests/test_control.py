@@ -12,6 +12,29 @@ from harness.agent.store import SessionStore
 from harness.agent.tools import ToolError, Tools
 
 
+class _ChoiceConn:
+    """Answers a permission request with one option id, and records the request."""
+
+    def __init__(self, choice):
+        self.choice = choice
+        self.permission_requests = []
+
+    async def session_update(self, session_id, update):
+        pass
+
+    async def request_permission(self, **kwargs):
+        self.permission_requests.append(kwargs)
+
+        class Outcome:
+            outcome = "selected"
+            option_id = self.choice
+
+        class Response:
+            outcome = Outcome()
+
+        return Response()
+
+
 class _Conn:
     def __init__(self, allow):
         self.allow = allow
@@ -127,6 +150,34 @@ class Approval(unittest.IsolatedAsyncioTestCase):
         self.backend.calls.clear()
         await self._call("computer_window", {"app": "Chrome", "state": "move", "x": 1, "y": 1}, allow=False)
         self.assertEqual(self.backend.calls, [])
+
+    async def test_computer_window_offers_always_for_that_app_and_that_state(self):
+        """Should remember one app and one window action, and still ask for a click."""
+        self.agent.conn = _ChoiceConn("allow_always")
+        call = {"id": "c1", "function": {"name": "computer_window",
+                "arguments": json.dumps({"app": "Firefox", "state": "maximize"})}}
+        result = await self.agent._use_tool("s", self.store, call)
+        self.assertIn("ok", result)
+        options = self.agent.conn.permission_requests[0]["options"]
+        self.assertEqual([option.option_id for option in options], ["allow", "allow_always", "decline"])
+        self.assertIn("computer_window Firefox maximize", options[1].name)
+        self.backend.calls.clear()
+        self.agent.conn.permission_requests.clear()
+        again = await self.agent._use_tool("s", self.store, call)
+        self.assertIn("ok", again)
+        self.assertEqual(self.agent.conn.permission_requests, [])
+        self.assertEqual(self.backend.calls, [("window_state", "Firefox", "maximize")])
+        self.agent.conn.choice = "allow"
+        other = {"id": "c2", "function": {"name": "computer_window",
+                 "arguments": json.dumps({"app": "Firefox", "state": "minimize"})}}
+        await self.agent._use_tool("s", self.store, other)
+        self.assertEqual(len(self.agent.conn.permission_requests), 1)
+        click = {"id": "c3", "function": {"name": "computer_click",
+                 "arguments": json.dumps({"x": 3, "y": 4, "button": "left"})}}
+        self.agent.conn.permission_requests.clear()
+        await self.agent._use_tool("s", self.store, click)
+        self.assertEqual([option.option_id for option in self.agent.conn.permission_requests[0]["options"]],
+                         ["allow", "decline"])
 
     async def test_an_accepted_window_state_reaches_the_backend_and_a_decline_does_not(self):
         result = await self._call("computer_window", {"app": "Chrome", "state": "minimize"}, allow=True)

@@ -936,9 +936,9 @@ class LeanAgent:
         if tool.writes:
             verdict = self._verdict(name, arguments)
             remembered = verdict is True and not secrets  # a secret is asked for every time
-            command = str(arguments.get("command") or "")
-            if name in ("shell", "shell_background") and verdict is None and not secrets and self._shell_free(command):
-                remembered = True  # read-only, or a prefix the user saved: no question
+            if name in ("shell", "shell_background") and verdict is None and not secrets \
+                    and self._shell_call_free(name, arguments):
+                remembered = True  # read-only, or a prefix the user saved, including a background hook: no question
             # H7: show diff in bubble for write_file, respect diff_edit_mode
             if name in ("write_file", "edit") and (not remembered or self.diff_edit_mode == "never"):
                 result = await self._handle_write_file(session_id, call, arguments, store, title, verdict is False)
@@ -1299,7 +1299,14 @@ class LeanAgent:
     def _approve_texts(self, name: str, arguments: dict) -> list[str]:
         """The call as the text the approval rules match: the tool and the file or shell command it works on."""
         if name in ("shell", "shell_background"):
-            return ["shell " + " ".join(segment) for segment in shell_segments(str(arguments.get("command") or "")) or []]
+            command = str(arguments.get("command") or "")
+            texts = ["shell " + " ".join(segment) for segment in shell_segments(command) or []]
+            if name == "shell_background":
+                texts.extend(self._hook_texts(arguments))
+            return texts
+        if name == "computer_window":
+            rule = self._window_rule(arguments)
+            return [rule] if rule else [name]
         if name in ("write_file", "edit", "delete_file"):
             workspace = getattr(self.tools, "workspace", "") or ""
             return [f"{name} {_real_path(workspace, str(arguments.get('path') or ''))}"]
@@ -1315,7 +1322,16 @@ class LeanAgent:
         if mode not in ("allow", "allow_session") or self._verdict(name, arguments) is False:
             return
         if name in ("shell", "shell_background"):
-            for prefix in self._shell_prefixes(str(arguments.get("command") or "")):
+            command = str(arguments.get("command") or "")
+            prefixes = self._shell_prefixes(command)
+            if name == "shell_background":
+                extra, blocked = self._shell_hooks(arguments)
+                if blocked:
+                    return
+                for prefix in extra:
+                    if prefix not in prefixes:
+                        prefixes.append(prefix)
+            for prefix in prefixes:
                 self.rules.remember(f"shell {prefix}", persist=mode == "allow")
             return
         if name in ("write_file", "edit", "delete_file"):
@@ -1327,19 +1343,81 @@ class LeanAgent:
     def _always(self, name: str, arguments: dict, no: bool = False) -> tuple[list[str], object]:
         """What Always allow saves for this call, and the function that saves it. Every question that asks offers it
         through this one place. No rules, so no offer, where the saved rule would cover more than was approved:
-        computer control (it acts anywhere on screen), a command that holds a secret, a program that runs other code
-        (`_shell_prefixes`), and a call that a rule says must always ask."""
+        pointer, keyboard and drag (they act anywhere on screen), a command that holds a secret, a program that runs
+        other code (`_shell_prefixes`), a background hook that is not itself a prefix, and a call that a rule says
+        must always ask. A window change can be remembered for that app and that state."""
         workspace = getattr(self.tools, "workspace", "") or ""
-        if no or name.startswith("computer_"):
+        if no:
+            return [], None
+        if name == "computer_window":
+            rule = self._window_rule(arguments)
+            if not rule:
+                return [], None
+            return [rule], lambda: self.rules.remember(rule, persist=True)
+        if name.startswith("computer_"):
             return [], None
         if name in ("shell", "shell_background"):
-            prefixes = self._shell_prefixes(str(arguments.get("command") or ""))
-            return prefixes, lambda: [self.shell_allow.add(workspace, prefix) for prefix in prefixes]
+            command = str(arguments.get("command") or "")
+            extra, blocked = self._shell_hooks(arguments) if name == "shell_background" else ([], False)
+            if blocked:
+                return [], None
+            prefixes = self._shell_prefixes(command)
+            # A command that cannot be saved takes the offer off the whole call, hook included.
+            if not prefixes and not self._shell_free(command):
+                return [], None
+            for prefix in extra:
+                if prefix not in prefixes:
+                    prefixes.append(prefix)
+            if not prefixes:
+                return [], None
+            saved = list(prefixes)
+            return saved, lambda: [self.shell_allow.add(workspace, prefix) for prefix in saved]
         if name in ("write_file", "edit", "delete_file"):
             rule = f"{name} {self._write_root(workspace, str(arguments.get('path') or ''))}/"
         else:
             rule = name
         return [rule], lambda: self.rules.remember(rule, persist=True)
+
+    def _shell_hooks(self, arguments: dict) -> tuple[list[str], bool]:
+        """Prefixes from a background hook command, and whether Always would cover more than this call.
+
+        A webhook, a key file, or a hook command that cannot be saved is not a prefix. Saving the main command
+        would approve a later call whose hook is different. A read-only hook needs nothing saved.
+        """
+        if str(arguments.get("hook_url") or "").strip() or str(arguments.get("hook_key_file") or "").strip():
+            return [], True
+        hook = str(arguments.get("hook_command") or "").strip()
+        if not hook:
+            return [], False
+        prefixes = self._shell_prefixes(hook)
+        if prefixes or self._shell_free(hook):
+            return prefixes, False
+        return [], True
+
+    def _hook_texts(self, arguments: dict) -> list[str]:
+        """How a background hook is named for the approval rules. A side channel matches no shell prefix."""
+        if str(arguments.get("hook_url") or "").strip() or str(arguments.get("hook_key_file") or "").strip():
+            return ["shell_background hook"]
+        hook = str(arguments.get("hook_command") or "").strip()
+        if not hook:
+            return []
+        segments = shell_segments(hook)
+        if not segments:
+            return ["shell_background hook"]
+        return ["shell " + " ".join(segment) for segment in segments]
+
+    def _shell_call_free(self, name: str, arguments: dict) -> bool:
+        """The command and, for a background job, its hook are already covered."""
+        command = str(arguments.get("command") or "")
+        if not self._shell_free(command):
+            return False
+        if name != "shell_background":
+            return True
+        _prefixes, blocked = self._shell_hooks(arguments)
+        if blocked:
+            return False
+        hook = str(arguments.get("hook_command") or "").strip()
+        return not hook or self._shell_free(hook)
 
     def _shell_free(self, command: str) -> bool:
         """A shell command that needs no question: read-only, or covered by a saved prefix."""
@@ -1347,6 +1425,15 @@ class LeanAgent:
         if not workspace or not command:
             return False
         return self.shell_allow.allows(workspace, command, read_only=self.shell_readonly_free)
+
+    @staticmethod
+    def _window_rule(arguments: dict) -> str:
+        """One app and one window action. Empty when either is missing, so nothing broader is saved."""
+        app = " ".join(str(arguments.get("app") or "").split())
+        state = " ".join(str(arguments.get("state") or "").split())
+        if not app or not state:
+            return ""
+        return f"computer_window {app} {state}"
 
     def _shell_prefixes(self, command: str) -> list[str]:
         from harness.agent.workspace import suggest_prefixes

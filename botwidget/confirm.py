@@ -2,8 +2,8 @@
 
 Toolkit-free logic. No PySide6 import.
 
-Kinds: feedback, action, vault, routine.
-feedback and vault never get Always allow.
+Kinds: feedback, action, vault, routine, money.
+feedback, vault and money never get Always allow. An action or a routine does, for that exact text.
 
 Usage::
 
@@ -22,8 +22,8 @@ import time
 
 from botwidget.markdown import actions_block, code_block, plain_block, text_block
 
-# The kinds that must never record always-allow.
-_NO_ALWAYS_KINDS = frozenset(("feedback", "vault"))
+# Exact-text sends, secret use and spending stay one-shot: a saved yes would send, read the secret, or pay again.
+_NO_ALWAYS_KINDS = frozenset(("feedback", "vault", "money"))
 
 
 def payload_hash(payload: str) -> str:
@@ -81,6 +81,8 @@ class ConfirmBoard:
         self._requests: dict[str, ConfirmRequest] = {}  # request_id -> request
         self._by_bot: dict[str, ConfirmRequest] = {}    # bot_id -> current request
         self.record_path = record_path  # if set, log here; otherwise harness.approvals
+        self._grants: set[tuple[str, str, str]] = set()
+        self._load_grants()
 
     # ── Public API ──────────────────────────────────────────────
 
@@ -89,7 +91,7 @@ class ConfirmBoard:
             now: float | None = None) -> ConfirmRequest:
         """Store a confirm request for *bot_id*, replacing any existing one.
 
-        *always* is silently ignored for *feedback* and *vault* kinds.
+        *always* is silently ignored for feedback, vault and money.
         """
         now_ts = now or time.monotonic()
         # Settle any existing request for this bot before replacing it.
@@ -98,7 +100,7 @@ class ConfirmBoard:
             self._settle(existing, "replaced")
             self._record(existing, "replaced", bot_id)
         h = payload_hash(payload)
-        # Determine always-allow: forbidden for feedback/vault.
+        # A caller flag is not the user's choice, and it is refused for a one-shot kind.
         allowed = always and kind not in _NO_ALWAYS_KINDS
         req = ConfirmRequest(
             id=_new_id(),
@@ -123,9 +125,9 @@ class ConfirmBoard:
                *, payload: str | None = None,
                request_id: str | None = None,
                now: float | None = None) -> Decision:
-        """Process a user decision: 'yes' or 'no'.
+        """Process a user decision: 'yes', 'no' or 'always'.
 
-        Returns a Decision with accepted/reason.
+        Returns a Decision with accepted/reason. 'always' on a one-shot kind does not settle the prompt.
         """
         now_ts = now or time.monotonic()
         req = self._by_bot.get(bot_id)
@@ -150,6 +152,17 @@ class ConfirmBoard:
             self._record(req, "declined", bot_id)
             return Decision(False, "declined", request=req)
 
+        if decision == "always":
+            if req.kind in _NO_ALWAYS_KINDS:
+                return Decision(False, "one_shot", request=req)
+            check_payload = payload if payload is not None else req.payload
+            if payload_hash(check_payload) != req.hash:
+                return Decision(False, "mismatch", request=req)
+            self._grant(req)
+            self._settle(req, "accepted")
+            self._record(req, "accepted", bot_id)
+            return Decision(True, "accepted", always_allowed=True, request=req)
+
         if decision != "yes":
             return Decision(False, "no_request")
 
@@ -171,17 +184,57 @@ class ConfirmBoard:
         lines = request.payload.split("\n")
         blocks.append(code_block(lines if lines else [""]))
         blocks.append(plain_block("gap"))
-        # Commands: confirm/<id>/yes and confirm/<id>/no
-        actions = [("Yes", f"confirm/{request.id}/yes"),
-                   ("No", f"confirm/{request.id}/no")]
+        actions = [("Yes", f"confirm/{request.id}/yes")]
+        if request.kind not in _NO_ALWAYS_KINDS:
+            actions.append(("Always allow", f"confirm/{request.id}/always"))
+        actions.append(("No", f"confirm/{request.id}/no"))
         blocks.append(actions_block(actions))
         return blocks
+
+    def skips(self, bot_id: str, kind: str, payload: str) -> bool:
+        """True when Always allow already covered this exact text for this bot and kind."""
+        if kind in _NO_ALWAYS_KINDS:
+            return False
+        return (bot_id, kind, payload_hash(payload)) in self._grants
 
     # ── Internal ────────────────────────────────────────────────
 
     @staticmethod
     def _settle(req: ConfirmRequest, reason: str) -> None:
         req.settled = True
+
+    def _grant_path(self) -> str:
+        if self.record_path:
+            folder = os.path.dirname(os.path.abspath(self.record_path)) or "."
+        else:
+            from harness import approvals
+            folder = os.path.dirname(approvals.PATH) or "."
+        return os.path.join(folder, "confirm-always.json")
+
+    def _load_grants(self) -> None:
+        try:
+            with open(self._grant_path()) as fh:
+                data = json.load(fh)
+        except (OSError, ValueError):
+            return
+        if not isinstance(data, list):
+            return
+        for item in data:
+            if isinstance(item, list) and len(item) == 3 and all(isinstance(part, str) for part in item):
+                self._grants.add((item[0], item[1], item[2]))
+
+    def _grant(self, req: ConfirmRequest) -> None:
+        """Remember the hash of this payload. The text itself stays out of the file."""
+        if req.kind in _NO_ALWAYS_KINDS:
+            return
+        self._grants.add((req.bot_id, req.kind, req.hash))
+        path = self._grant_path()
+        try:
+            os.makedirs(os.path.dirname(path) or ".", exist_ok=True)
+            with open(path, "w") as fh:
+                json.dump([list(item) for item in sorted(self._grants)], fh)
+        except OSError:
+            return
 
     def _record(self, req: ConfirmRequest, decision: str, by: str) -> None:
         path = self.record_path

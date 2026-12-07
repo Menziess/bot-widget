@@ -62,7 +62,7 @@ Stefan often has to press approve with no "Always allow" (or "Always approve") o
 
 Source: Stefan, 2026-12-07 (t1352u), and the bui24 queue from 2026-12-06 (t1336u).
 
-Status: open. bui24 stays queued behind bui25.
+Status: the missing Always allow choices are in. An action or a routine confirm offers Always allow for that exact text. Feedback, vault and money stay one yes or no: a saved yes would send that text, read the secret, or pay again. A window change offers Always allow for that app and that state. Pointer, keyboard and drag still ask every time. A background job does not treat a saved command as covering a webhook, a key file, or a different hook command. The general allow-all switch (bui24) was never built and stays queued behind bui25. It would sit in the gate that decides whether to ask at all (the lean agent's permission mode, before `_always`, and `AcpLink._ask` before the wait). OpenBot's local-scripts API only accepts or declines, so it cannot save an Always there.
 
 ### 6. `exceed_context_size_error`
 

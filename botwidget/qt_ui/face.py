@@ -1925,12 +1925,12 @@ class FaceWindow(QWidget):
         if open_question:
             self._give_answer(*open_question, [text])
             return
-        # Confirm primitive: typed yes/no while a confirm is open.
+        # Confirm primitive: typed yes/no/always while a confirm is open.
         if not files:
             stripped = text.strip()
             if stripped and self._confirm_pending and not self._confirm_pending.settled:
                 low = stripped.lower()
-                if low in ("yes", "no"):
+                if low in ("yes", "no", "always"):
                     self._handle_confirm_decision(low)
                     return
         asking = bool(self.acp and self._attention.get("approvals"))
@@ -2191,6 +2191,10 @@ class FaceWindow(QWidget):
 
         The *on_yes* callback is called once when the user accepts.
         """
+        if self.confirm_board.skips(self.agent_id, kind, payload):
+            if on_yes is not None:
+                on_yes()
+            return
         req = self.confirm_board.put(self.agent_id, kind, payload, ttl=ttl)
         self._confirm_pending = req
         self._confirm_on_yes = on_yes
@@ -2198,28 +2202,32 @@ class FaceWindow(QWidget):
         self._sync_bubble(self._latest(), force=True)
 
     def _handle_confirm_command(self, command: str):
-        """confirm/<id>/yes or confirm/<id>/no from a button click.
+        """confirm/<id>/yes, confirm/<id>/always or confirm/<id>/no from a button click.
 
-        *command* is the *rest* from _menu_command: id/yes or id/no.
+        *command* is the *rest* from _menu_command: id/yes, id/always or id/no.
         """
         parts = command.split("/", 2)
         if len(parts) != 2:
             return
         request_id, decision = parts
-        if decision not in ("yes", "no"):
+        if decision not in ("yes", "no", "always"):
             return
         req = self._confirm_pending
         if req is None or req.id != request_id or req.settled:
             return
         decision_obj = self.confirm_board.decide(self.agent_id, decision, request_id=request_id)
+        if decision_obj.reason == "one_shot":
+            return
         self._apply_confirm_decision(decision_obj)
 
     def _handle_confirm_decision(self, decision: str):
-        """Typed yes/no in the field while a confirm is open."""
+        """Typed yes, no or always in the field while a confirm is open."""
         req = self._confirm_pending
         if req is None or req.settled:
             return
         decision_obj = self.confirm_board.decide(self.agent_id, decision, request_id=req.id)
+        if decision_obj.reason == "one_shot":
+            return
         self._apply_confirm_decision(decision_obj)
 
     def _apply_confirm_decision(self, decision_obj):

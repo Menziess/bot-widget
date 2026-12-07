@@ -181,7 +181,8 @@ class BlocksTests(unittest.TestCase):
             labels = [a["label"] for a in action_block_found["actions"]]
             self.assertNotIn("Always allow", labels)
 
-    def test_action_and_routine_no_always_allow_in_this_block(self):
+    def test_action_and_routine_offer_always_allow(self):
+        """Should offer Always allow on an action or a routine."""
         from botwidget.confirm import ConfirmBoard
         board = ConfirmBoard()
         for kind in ("action", "routine"):
@@ -194,7 +195,48 @@ class BlocksTests(unittest.TestCase):
                     break
             self.assertIsNotNone(action_block_found, f"no actions for {kind}")
             labels = [a["label"] for a in action_block_found["actions"]]
-            self.assertNotIn("Always allow", labels)
+            self.assertIn("Always allow", labels)
+            cmds = {a["command"] for a in action_block_found["actions"]}
+            self.assertTrue(any(f"confirm/{req.id}/always" in c for c in cmds))
+
+    def test_money_feedback_and_vault_stay_one_shot(self):
+        """Should keep exact-text sends, secret use and spending as a single yes or no."""
+        from botwidget.confirm import ConfirmBoard
+        board = ConfirmBoard()
+        for kind in ("feedback", "vault", "money"):
+            payload = f"one shot {kind} 27"
+            req = board.put("bot1", kind, payload, now=100)
+            labels = []
+            for block in board.blocks(req):
+                if block.get("kind") == "control" and "actions" in block:
+                    labels = [a["label"] for a in block["actions"]]
+            self.assertNotIn("Always allow", labels, kind)
+            refused = board.decide("bot1", "always", payload=payload, request_id=req.id, now=101)
+            self.assertFalse(refused.accepted, kind)
+            self.assertFalse(board.skips("bot1", kind, payload), kind)
+            accepted = board.decide("bot1", "yes", payload=payload, request_id=req.id, now=102)
+            self.assertTrue(accepted.accepted, kind)
+
+    def test_always_remembers_that_payload_only(self):
+        """Should accept Always allow and skip only the same action text next time."""
+        from botwidget.confirm import ConfirmBoard
+        board = ConfirmBoard()
+        payload = "run the nightly tidy 27"
+        req = board.put("bot1", "action", payload, now=100)
+        decision = board.decide("bot1", "always", payload=payload, request_id=req.id, now=101)
+        self.assertTrue(decision.accepted)
+        self.assertTrue(decision.always_allowed)
+        self.assertTrue(board.skips("bot1", "action", payload))
+        self.assertFalse(board.skips("bot1", "action", "run the weekly tidy 27"))
+        self.assertFalse(board.skips("bot1", "routine", payload))
+        again = ConfirmBoard()
+        self.assertTrue(again.skips("bot1", "action", payload))
+        fresh = again.put("bot1", "action", "run the weekly tidy 27", now=200)
+        labels = []
+        for block in again.blocks(fresh):
+            if block.get("kind") == "control" and "actions" in block:
+                labels = [a["label"] for a in block["actions"]]
+        self.assertIn("Always allow", labels)
 
 
 class RecordTests(unittest.TestCase):
@@ -294,7 +336,7 @@ class ConfirmSmoke(unittest.TestCase):
         labels = action_labels(self.window.bubble._control_widgets)
         self.assertIn("Yes", labels)
         self.assertIn("No", labels)
-        self.assertNotIn("Always allow", labels)
+        self.assertIn("Always allow", labels)
 
     def test_ask_confirm_feedback_no_always_allow(self):
         from botwidget.confirm import ConfirmBoard
@@ -369,6 +411,42 @@ class ConfirmSmoke(unittest.TestCase):
         self.app.processEvents()
         self.assertTrue(self.window._has_attention())
         self.assertTrue(self.window.has_pending)
+
+    def test_always_allow_remembers_that_exact_payload(self):
+        """Should run the action and skip the same text the next time."""
+        from botwidget.confirm import ConfirmBoard
+        from tests import press
+        calls = []
+        self.window.confirm_board = ConfirmBoard()
+        self.window._confirm_pending = None
+        self.window.ask_confirm("routine", "sweep the logs 27", on_yes=lambda: calls.append("first"))
+        self.app.processEvents()
+        press(self.window.bubble._control_widgets, "Always allow")
+        self.app.processEvents()
+        self.assertEqual(calls, ["first"])
+        self.window.ask_confirm("routine", "sweep the logs 27", on_yes=lambda: calls.append("again"))
+        self.app.processEvents()
+        self.assertEqual(calls, ["first", "again"])
+        self.assertIsNone(self.window._confirm_pending)
+        self.window.ask_confirm("routine", "sweep the other logs 27", on_yes=lambda: calls.append("other"))
+        self.app.processEvents()
+        self.assertEqual(calls, ["first", "again"])
+        self.assertIsNotNone(self.window._confirm_pending)
+
+    def test_typed_always_on_feedback_does_not_send(self):
+        """Should leave an exact-text send waiting when the word always is typed."""
+        from botwidget.confirm import ConfirmBoard
+        calls = []
+        self.window.confirm_board = ConfirmBoard()
+        self.window._confirm_pending = None
+        self.window.ask_confirm("feedback", "send the exact note 27", on_yes=lambda: calls.append(1))
+        self.app.processEvents()
+        with mock.patch.object(self.window, "_pump_outbox") as pump:
+            self.window.on_user_message("always")
+        self.app.processEvents()
+        self.assertEqual(calls, [])
+        self.assertEqual(pump.call_count, 0)
+        self.assertIsNotNone(self.window._confirm_pending)
 
     def test_typed_no_does_not_call_on_yes(self):
         from botwidget.confirm import ConfirmBoard

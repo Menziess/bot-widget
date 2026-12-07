@@ -184,6 +184,13 @@ class H7DiffAsk(unittest.IsolatedAsyncioTestCase):
         agent = LeanAgent("test-no-always", ScriptModel(), folder=self.folder)
         agent.tools = Tools("", set(), workspace=self.workspace, permission="ask")
         self.assertEqual(agent._always("computer_click", {"x": 1, "y": 2})[0], [])
+        self.assertEqual(agent._always("computer_type", {"text": "hi"})[0], [])
+        self.assertEqual(agent._always("computer_drag", {"x": 1, "y": 2, "to_x": 3, "to_y": 4})[0], [])
+        self.assertEqual(agent._always("computer_window", {"app": "Firefox", "state": "maximize"})[0],
+                         ["computer_window Firefox maximize"])
+        self.assertEqual(agent._always("computer_window", {"app": "Google Chrome", "state": "move"})[0],
+                         ["computer_window Google Chrome move"])
+        self.assertEqual(agent._always("computer_window", {"state": "maximize"})[0], [])
         self.assertEqual(agent._always("memory_forget", {"target": "x"})[0], ["memory_forget"])
         self.assertEqual(agent._always("memory_forget", {"target": "x"}, no=True)[0], [])
 

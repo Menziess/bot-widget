@@ -202,6 +202,42 @@ class ShellThroughAgent(unittest.IsolatedAsyncioTestCase):
         await agent._use_tool(sid, store, self._call("cd . && touch two.txt"))
         self.assertEqual(len(conn.permission_requests), 1)
 
+    async def test_a_background_hook_is_part_of_what_always_saves(self):
+        """Should not treat a saved command as covering a different hook, and should save a hook that is safe."""
+        conn = _Conn(auto_allow=False)
+        agent, sid, store = await self._agent(conn)
+        agent._ensure_job_tools()
+        hooked = {"id": "s1", "function": {"name": "shell_background", "arguments": json.dumps({
+            "command": "touch one.txt", "hook_url": "http://127.0.0.1:9/hook"})}}
+        await agent._use_tool(sid, store, hooked)
+        self.assertEqual([o.option_id for o in conn.permission_requests[0]["options"]], ["allow", "decline"])
+        key = {"command": "touch one.txt", "hook_key_file": os.path.join(self.ws, "no-such-key")}
+        self.assertEqual(agent._always("shell_background", key)[0], [])
+        unsafe = {"command": "touch one.txt", "hook_command": "python3 -c 'print(1)'"}
+        self.assertEqual(agent._always("shell_background", unsafe)[0], [])
+        agent.shell_allow.add(self.ws, "touch one.txt")
+        before = len(conn.permission_requests)
+        await agent._use_tool(sid, store, {"id": "s2", "function": {"name": "shell_background",
+                                                                    "arguments": json.dumps(unsafe)}})
+        self.assertEqual(len(conn.permission_requests), before + 1)
+        self.assertEqual([o.option_id for o in conn.permission_requests[-1]["options"]], ["allow", "decline"])
+        both = {"command": "touch one.txt", "hook_command": "mkdir hookdir"}
+        self.assertEqual(agent._always("shell_background", both)[0], ["touch one.txt", "mkdir hookdir"])
+        read_hook = {"command": "touch one.txt", "hook_command": "echo hi"}
+        self.assertEqual(agent._always("shell_background", read_hook)[0], ["touch one.txt"])
+        redirected = {"command": "echo hi > f.txt", "hook_command": "mkdir hookdir"}
+        self.assertEqual(agent._always("shell_background", redirected)[0], [])
+        conn._responses.append(("selected", "allow_always"))
+        await agent._use_tool(sid, store, {"id": "s3", "function": {"name": "shell_background",
+                                                                    "arguments": json.dumps(both)}})
+        saved = agent.shell_allow.prefixes(self.ws)
+        self.assertIn("touch one.txt", saved)
+        self.assertIn("mkdir hookdir", saved)
+        asked = len(conn.permission_requests)
+        await agent._use_tool(sid, store, {"id": "s4", "function": {"name": "shell_background",
+                                                                    "arguments": json.dumps(both)}})
+        self.assertEqual(len(conn.permission_requests), asked)
+
     async def test_readonly_switch_off_asks_again(self):
         os.environ["HARNESS_SHELL_READONLY"] = "0"
         self.addCleanup(os.environ.pop, "HARNESS_SHELL_READONLY", None)
