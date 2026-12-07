@@ -24,6 +24,7 @@ async def serve() -> None:
         parent = os.getppid()
         while not stdin.at_eof() and os.getppid() == parent:
             await asyncio.sleep(0.5)
+            await agent.kick_tasks()
     finally:
         agent.shutdown()  # background jobs belong to this process, not to the bubble
     os._exit(0)  # a model call still in a thread would hold a normal exit for as long as the model takes

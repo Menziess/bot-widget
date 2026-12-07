@@ -24,7 +24,6 @@ class _Folder(unittest.TestCase):
 class Store(_Folder):
     """Should keep tasks in one JSON file and refuse illegal moves."""
 
-    @unittest.expectedFailure
     def test_add_assigns_keys_and_reload_keeps_them(self):
         """Should number T-1 then T-2, skip a deleted number, and survive a new store."""
         from harness.agent.tasks import TaskStore
@@ -47,7 +46,6 @@ class Store(_Folder):
         self.assertEqual([task["key"] for task in again.list()], ["T-1", "T-3"])
         self.assertIsNone(again.get("T-9"))
 
-    @unittest.expectedFailure
     def test_status_moves_are_checked_and_stop_fails_the_task(self):
         """Should allow only the legal status moves, and stop stores the reason."""
         from harness.agent.tasks import TaskStore
@@ -77,7 +75,6 @@ class Store(_Folder):
         with self.assertRaises(KeyError):
             store.stop("T-9", "x")
 
-    @unittest.expectedFailure
     def test_a_failed_replace_leaves_the_previous_file(self):
         """Should keep the last good JSON when os.replace raises."""
         from harness.agent import tasks as tasks_mod
@@ -102,7 +99,6 @@ class Store(_Folder):
 class Runner(_Folder):
     """Should run one queued task at a time and only finish it after a real pass."""
 
-    @unittest.expectedFailure
     def test_tick_takes_the_oldest_then_the_next(self):
         """Should finish T-1 before it starts T-2."""
         from harness.agent.tasks import GoalResult, TaskRunner, TaskStore
@@ -122,7 +118,6 @@ class Runner(_Folder):
         self.assertEqual(runner.tick(now=2), "T-2")
         self.assertEqual(seen, ["T-1", "T-2"])
 
-    @unittest.expectedFailure
     def test_one_task_at_a_time_and_done_only_after_a_check(self):
         """Should keep working T-1 until a non-blank pass, and leave T-2 queued."""
         from harness.agent.tasks import GoalResult, TaskRunner, TaskStore
@@ -148,7 +143,6 @@ class Runner(_Folder):
         self.assertEqual(store.get("T-1")["body"]["result"], "ready")
         self.assertEqual(store.get("T-2")["status"], "queued")
 
-    @unittest.expectedFailure
     def test_failed_after_n_checks_then_the_next_task_starts(self):
         """Should mark the task failed on the Nth bad check and then take the next one."""
         from harness.agent.tasks import GoalResult, TaskRunner, TaskStore
@@ -170,7 +164,6 @@ class Runner(_Folder):
         self.assertEqual(runner.tick(now=3), "T-2")
         self.assertEqual(store.get("T-2")["status"], "in_progress")
 
-    @unittest.expectedFailure
     def test_waiting_blocks_the_queue(self):
         """Should park the running task on Stefan and not start another."""
         from harness.agent.tasks import GoalResult, TaskRunner, TaskStore
@@ -192,7 +185,6 @@ class Runner(_Folder):
         self.assertEqual(calls, ["T-1"])
         self.assertEqual(store.get("T-2")["status"], "queued")
 
-    @unittest.expectedFailure
     def test_a_frozen_heartbeat_stalls_once_and_progress_clears_it(self):
         """Should emit one stall, ignore repeats, and arm again after progress."""
         from harness.agent.tasks import GoalResult, TaskRunner, TaskStore, format_task
@@ -221,7 +213,6 @@ class Runner(_Folder):
         self.assertIsNone(runner.stall_check(now=169))
         self.assertEqual(runner.stall_check(now=170), "T-1")
 
-    @unittest.expectedFailure
     def test_restart_adopts_the_same_in_progress_task(self):
         """Should resume the running key and not insert a second copy."""
         from harness.agent.tasks import GoalResult, TaskRunner, TaskStore
@@ -254,7 +245,6 @@ class Runner(_Folder):
 class Slash(_Folder):
     """Should let a person look, stop, and delete, and only the bot add."""
 
-    @unittest.expectedFailure
     def test_list_show_stop_and_delete(self):
         """Should print key, status, and title, and stop or delete one key."""
         from botwidget.tasks_cmd import tasks_command
@@ -276,7 +266,6 @@ class Slash(_Folder):
         self.assertIsNone(tasks_command("hello", store, actor="user"))
         self.assertEqual(tasks_command("/tasks", store, actor="user"), "T-1 failed Alpha")
 
-    @unittest.expectedFailure
     def test_only_the_bot_or_the_cli_can_add(self):
         """Should refuse a user add and accept the same line from the bot or the cli."""
         from botwidget.tasks_cmd import tasks_command
@@ -296,12 +285,10 @@ class Slash(_Folder):
 class GoalTurn(unittest.IsolatedAsyncioTestCase):
     """Should run a goal through the normal approval path."""
 
-    @unittest.expectedFailure
     async def test_a_write_still_asks_and_allow_all_stays_off(self):
         """Should ask before write_file, leave permission ask, and not mark the goal done."""
-        from harness.agent.tasks import TaskStore, run_task_turn
-
         from harness.agent.agent import LeanAgent
+        from harness.agent.tasks import TaskStore, run_task_turn
         from harness.agent.tools import Tools
         from tests.test_harness_direct import ScriptModel, call
 
@@ -328,7 +315,7 @@ class GoalTurn(unittest.IsolatedAsyncioTestCase):
             def __init__(self):
                 self.asks = []
 
-            async def session_update(self, _session_id, _update):
+            async def session_update(self, session_id, update):
                 return None
 
             async def request_permission(self, **kwargs):

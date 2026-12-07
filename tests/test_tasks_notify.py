@@ -31,7 +31,6 @@ class Notify(unittest.TestCase):
         with open(self.out, encoding="utf-8") as fh:
             return [line for line in fh.read().splitlines() if line]
 
-    @unittest.expectedFailure
     def test_message_shape_and_the_default_command(self):
         """Should format one line, disable on an empty setting, and point the default at the wake script."""
         from harness.agent.tasks import default_notify_command, notify_command, wake_message
@@ -46,14 +45,12 @@ class Notify(unittest.TestCase):
         self.assertEqual(len(command), 1)
         self.assertTrue(command[0].endswith("/dotfiles/agents/skills/gbot/scripts/wake-general"))
 
-    @unittest.expectedFailure
     def test_task_notify_is_a_setting(self):
         """Should accept task_notify in the widget settings keys."""
         from botwidget.config import SETTING_KEYS
 
         self.assertIn("task_notify", SETTING_KEYS)
 
-    @unittest.expectedFailure
     def test_a_failing_or_disabled_notifier_does_not_raise(self):
         """Should log a broken command and skip an empty one."""
         from harness.agent.tasks import send_wake
@@ -66,7 +63,6 @@ class Notify(unittest.TestCase):
             send_wake([], "T-1 done: x")
             run.assert_not_called()
 
-    @unittest.expectedFailure
     def test_one_wake_on_done_with_sha_and_none_on_progress(self):
         """Should send the done line once, and stay quiet when progress is appended."""
         from harness.agent.tasks import GoalResult, TaskRunner, TaskStore
@@ -82,7 +78,6 @@ class Notify(unittest.TestCase):
         self.assertEqual(self.wakes(), ["T-1 done: tests passed [sha abc]"])
         self.assertEqual(store.get("T-1")["sha"], "abc")
 
-    @unittest.expectedFailure
     def test_one_wake_on_failure_and_one_on_waiting(self):
         """Should wake when tries run out, and once when the task starts waiting."""
         from harness.agent.tasks import GoalResult, TaskRunner, TaskStore
@@ -115,7 +110,6 @@ class Notify(unittest.TestCase):
         self.assertEqual(calls, ["T-1"])
         self.assertEqual(self.wakes(), ["T-1 failed: nope", "T-1 waiting_on_stefan: need a yes"])
 
-    @unittest.expectedFailure
     def test_one_stall_wake_until_progress_and_then_one_more(self):
         """Should wake on a new stall only, not on the progress line that clears it."""
         from harness.agent.tasks import GoalResult, TaskRunner, TaskStore

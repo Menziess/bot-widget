@@ -44,7 +44,6 @@ class TaskCli(unittest.TestCase):
             [sys.executable, "-m", "botwidget", *args],
             cwd=ROOT, env=self.env, capture_output=True, text=True, timeout=30, check=False)
 
-    @unittest.expectedFailure
     def test_add_list_and_show_with_json_and_without_qt(self):
         """Should print the key, the list line, and JSON, and fail a missing key."""
         added = self.invoke(["task", "add", "--title", "Fix tests", "--body", "until green",

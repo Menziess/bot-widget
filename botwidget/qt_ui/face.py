@@ -1911,6 +1911,10 @@ class FaceWindow(QWidget):
         if not files and text.strip().lower() == "/feedback":
             self.open_feedback()
             return
+        stripped = text.strip()
+        if not files and (stripped.lower() == "/tasks" or stripped.lower().startswith("/tasks ")):
+            self._answer_tasks(stripped)
+            return
         if not files and text.strip().lower() == "/pin":
             # Toggle pin: pinned keeps the bubble open, unpinned lets it close naturally.
             self.toggle_pin()
@@ -1958,6 +1962,21 @@ class FaceWindow(QWidget):
         # The right-click list is all that is open when a skill row was picked: the cloud takes its place.
         self._sync_bubble(self._latest(), replace_menu=self.bubble.commands_held())
         self._poll_timer.start(300)
+
+    def _answer_tasks(self, text: str) -> None:
+        """/tasks stays in the bubble. It is not a turn, and a person cannot add a task from here."""
+        from botwidget.tasks_cmd import tasks_command
+        from harness.agent.store import agent_dir
+        from harness.agent.tasks import TaskStore
+
+        folder = self.acp.agent_dir() if self.acp is not None else agent_dir(self.bot_name)
+        reply = tasks_command(text, TaskStore(folder), actor="user")
+        if reply is None:
+            return
+        until = time.monotonic() + 120
+        self._local.append({"role": "user", "text": text, "until": until})
+        self._local.append({"role": "bot", "text": reply, "until": until})
+        self._sync_bubble(self._latest(), force=True)
 
     def _start_demo(self):
         """The chat demo. Hidden unless this process was started with --dev."""

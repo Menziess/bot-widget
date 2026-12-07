@@ -148,6 +148,8 @@ class LeanAgent:
         self._locks: dict[str, asyncio.Lock] = {}
         self._aio = None
         self._shutting = False
+        self._task_session = ""
+        self._task_runner = None
 
     # ── ACP ─────────────────────────────────────────────────────
 
@@ -162,6 +164,7 @@ class LeanAgent:
     async def new_session(self, cwd: str, additional_directories=None, mcp_servers=None, **kwargs):
         session_id = f"{self.bot}-{int(time.time())}"
         self._cwds[session_id] = cwd or ""
+        self._task_session = session_id
         self.stores[session_id] = SessionStore(self.folder)
         self._advertise_skills(session_id)
         return NewSessionResponse(session_id=session_id)
@@ -172,6 +175,8 @@ class LeanAgent:
         store = self.stores.setdefault(session_id, SessionStore(self.folder))
         store.sanitize()
         self._cwds[session_id] = cwd or ""
+        self._task_session = session_id
+        self._adopt_tasks()
         self._advertise_skills(session_id)
         # Jobs left by the agent before this one are picked up now, not at the next message: one that ends in the
         # meantime must still be reported to this session.
@@ -691,6 +696,43 @@ class LeanAgent:
         workspace = default_workspace(os.environ.get("HARNESS_WORKSPACE") or "", self._cwds.get(session_id, ""))
         self.tools.workspace = workspace
         return workspace
+
+    def _task_runner_for(self):
+        """The idle-task runner. notify=None reads task_notify; an empty list would turn wakes off."""
+        if self._task_runner is None:
+            from harness.agent.tasks import TaskRunner, TaskStore, notify_command
+
+            def unused(_task):
+                raise RuntimeError("queued tasks run through kick_tasks")
+
+            self._task_runner = TaskRunner(TaskStore(self.folder), unused, notify=notify_command())
+        return self._task_runner
+
+    def _adopt_tasks(self) -> None:
+        """A restart keeps the same in-progress task. It does not start a second copy."""
+        self._task_runner_for().adopt()
+
+    async def kick_tasks(self) -> None:
+        """When no turn is running, run the oldest queued task through the normal prompt and approval path."""
+        if self._shutting:
+            return
+        runner = self._task_runner_for()
+        if self._turns:
+            runner.stall_check()
+            return
+        runner.adopt()
+        runner.stall_check()
+        if not self._task_session:
+            return
+        task = runner.prepare()
+        if task is None:
+            return
+        from harness.agent.tasks import GoalResult, run_task_turn
+        try:
+            result = await run_task_turn(self, task, self._task_session)
+        except Exception as error:
+            result = GoalResult(ok=False, result=f"{type(error).__name__}: {error}")
+        runner.complete(task["key"], result)
 
     def shutdown(self) -> None:
         """Kill background jobs. The bubble closing does not call this; the agent process does."""
