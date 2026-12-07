@@ -45,7 +45,7 @@ from harness.agent.models import ModelError
 from harness.agent.procs import CANCEL
 from harness.agent.store import SessionStore, agent_dir
 from harness.agent.tools import TOOL_OUTPUT, Tool, ToolError, Tools
-from harness.agent.turn import CHANGERS, Governor, LoopDetector, Step, Turn, call_key
+from harness.agent.turn import Governor, LoopDetector, Step, Turn, call_key
 from harness.agent.workspace import (
     _diff_text,
     _real_path,
@@ -534,10 +534,6 @@ class LeanAgent:
                     messages.append({"role": "tool", "tool_call_id": call["id"],
                                      "content": TOOL_OUTPUT + "\n" + result})
                 turn.tool_failed = bool(results) and all(str(result).startswith("The tool failed") for result in results)
-                if step.tool_names & CHANGERS:
-                    turn.unverified = True
-                elif step.tool_names:
-                    turn.unverified = False
                 if failing := loop.failed(step, results):
                     notice = (f"I stopped: {failing} failed {loop.repeats} times in a row, with different arguments "
                               "each time. Tell me what to try instead.")

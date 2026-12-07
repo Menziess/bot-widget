@@ -37,9 +37,6 @@ NAMED_NUDGE = ("The user asked you to use {what}, and this turn did not call it.
                "Do not answer from memory.")
 CLAIM_NUDGE = ("You ended on a promise, or on a claim of work that this turn has no tool call for. Do it now "
                "with a tool call. If no tool can do it, say so plainly and do not invent a result.")
-VERIFY_NUDGE = ("You changed something and have not looked at the result since. Check it now with a tool (read the "
-                "file or the memories, run its test, or check the status). Then answer once, in one or two short sentences: what you did, "
-                "and that the check agreed or what it showed. Do not repeat the file's content.")
 SKILL_NUDGE = ("That message ended without a tool call. If the skill still has steps, do the next one now with a tool "
                "call. If you are finished call done, if you wait for the user's answer call wait_for_user, and if the "
                "user's message has nothing to do with this skill call not_for_me.")
@@ -72,7 +69,6 @@ class Turn:
     offered: set[str]
     skill_on: bool = False
     called: set[str] = field(default_factory=set)
-    unverified: bool = False  # something was changed and no later step looked at anything
     tool_failed: bool = False  # the step before this one called tools, and every one failed
 
 
@@ -159,15 +155,6 @@ OBLIGATIONS = (
 )
 
 
-class VerifyGuard(Guard):
-    """Something was changed and the closing words come before any check of the result."""
-
-    name = "verify"
-
-    def review(self, turn, step):
-        return Nudge(VERIFY_NUDGE) if turn.unverified and not turn.skill_on else None
-
-
 class SkillGuard(Guard):
     """A skill is over when it says so with a tool: a message that only talks gets sent back."""
 
@@ -187,7 +174,7 @@ class Governor:
     """
 
     def __init__(self, guards=None):
-        self.guards = guards or (FailedToolGuard(), *OBLIGATIONS, VerifyGuard(), SkillGuard())
+        self.guards = guards or (FailedToolGuard(), *OBLIGATIONS, SkillGuard())
         self.used = Counter()
 
     def review(self, turn: Turn, step: Step) -> Nudge | None:

@@ -159,19 +159,16 @@ class Loops(unittest.TestCase):
 
 
 class Verify(unittest.TestCase):
-    def test_closing_after_a_change_without_a_check_is_sent_back_once(self):
-        governor = Governor()
-        nudge = governor.review(turn(unverified=True), step("I changed it."))
-        self.assertIn("Check it now", nudge.text)
-        self.assertFalse(nudge.keeps_text, "the first closing words are not an answer: one summary comes after the check")
-        self.assertIsNone(governor.review(turn(unverified=True), step("I changed it.")))
+    """The VERIFY nudge was ablated: a change is no longer sent back for a check."""
 
-    def test_a_checked_change_or_no_change_ends_the_turn(self):
-        self.assertIsNone(Governor().review(turn(unverified=False), step("The file has three lines.")))
+    def test_a_change_ends_the_turn_without_a_nudge(self):
+        self.assertIsNone(Governor().review(turn(), step("I changed it.")))
 
-    def test_a_skill_is_not_asked_to_verify(self):
-        nudge = Governor().review(turn(unverified=True, skill_on=True), step("x"))
-        self.assertNotIn("Check it now", nudge.text)
+    def test_no_verify_guard_is_left(self):
+        from harness.agent import turn as turn_module
+
+        self.assertFalse(hasattr(turn_module, "VERIFY_NUDGE"))
+        self.assertFalse(hasattr(turn_module, "VerifyGuard"))
 
 
 class Messages(unittest.TestCase):
