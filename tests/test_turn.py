@@ -73,6 +73,18 @@ class Guards(unittest.TestCase):
         self.assertIn("failed", Governor().review(turn(tool_failed=True), step("It is in there.")).text)
         self.assertIsNone(Governor().review(turn(tool_failed=True), step("It failed: file not found.")))
 
+    def test_dutch_claims_and_promises_are_caught(self):
+        for text in ("De edit is geïmplementeerd.", "Alle tests slagen.", "Ik ga het nu doen."):
+            with self.subTest(text=text):
+                self.assertIsNotNone(Governor().review(turn(), step(text)), f"Dutch claim not caught: {text!r}")
+        self.assertIsNotNone(
+            Governor().review(turn(called={"list_dir"}), step("Het bestand is aangepast.")),
+            "a read-only call does not back a change claim")
+        self.assertIsNone(Governor().review(turn(), step("Het is 14 graden.")))
+        self.assertIsNone(
+            Governor().review(turn(), step("Wil je dat ik het aanpas?")),
+            "a question claims nothing")
+
     def test_a_skill_message_is_kept_even_when_it_is_sent_back(self):
         nudge = Governor().review(turn(skill_on=True), step("I looked."))
         self.assertTrue(nudge.keeps_text)

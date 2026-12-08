@@ -21,10 +21,10 @@ from harness.agent.tools import TOOL_OUTPUT
 # Words that own up to a failure: a closing message with one of them needs no second round.
 FAILURE_WORDS = re.compile(r"\b(fail|failed|error|unable|cannot|can't|could not|couldn't|not found)\b", re.IGNORECASE)
 # Closing words that promise work, or claim it was done. One list for every tool.
-PROMISE = re.compile(r"\b(let me|let's|i'll|i will|i'm going to|i am going to)\b")
-DONE_CLAIM = re.compile(r"\b(done|written|created|executed|ran)\b")
+PROMISE = re.compile(r"\b(let me|let's|i'll|i will|i'm going to|i am going to|ik ga|ik zal|laat me|laten we|ik doe het)\b")
+DONE_CLAIM = re.compile(r"\b(done|written|created|executed|ran|gedaan|uitgevoerd|geïmplementeerd|geslaagd|slagen|gelukt|verwijderd|toegevoegd)\b")
 # A claim that something was written needs a tool in this turn that can write; the others need any tool.
-WRITE_CLAIM = re.compile(r"\b(wrote|written|saved|created|now contains)\b")
+WRITE_CLAIM = re.compile(r"\b(wrote|written|saved|created|now contains|geschreven|opgeslagen|aangemaakt|aangepast|gewijzigd|toegevoegd|bevat nu)\b")
 WRITERS = {"write_file", "edit", "shell", "delete_file"}
 SEARCHES = {"search", "find_files"}
 CHANGERS = {"write_file", "edit", "delete_file", "memory_write", "memory_forget"}  # shell can change things too, but a shell call is also how a check runs
