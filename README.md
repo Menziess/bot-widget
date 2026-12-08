@@ -470,6 +470,15 @@ The release workflow builds the MSIX on tag pushes and publishes
 `dist/BotWidget-Windows.msix` as the `BotWidget-Windows.msix` artifact.
 Upload it in Partner Center as a new submission.
 
+A tag release that succeeds is sent to the Store by `.github/workflows/store.yml`, which downloads that release's MSIX and publishes it for certification. It can also be started by hand with a tag. It does nothing until the repository variable `MSIX_STORE_PRODUCT_ID` is set (here `9NHG0TJNJ6HG`).
+
+The first submission is made in Partner Center, not by this workflow: the Store CLI only updates an app whose first submission was published. After that, add these repository secrets, from the Azure AD application that has the Manager role in Partner Center (Account settings, Manage users):
+
+- `AZURE_AD_TENANT_ID` – the tenant of that application
+- `AZURE_AD_APPLICATION_CLIENT_ID` – its client ID
+- `AZURE_AD_APPLICATION_SECRET` – a key made for it
+- `SELLER_ID` – Account settings, Legal info
+
 The website keeps distributing the Inno Setup installer (or zip if Inno is
 missing) for direct download; the MSIX is a Store-only channel.
 

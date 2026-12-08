@@ -1,0 +1,39 @@
+name: store
+
+# After a tag release succeeds, the MSIX from that release goes to the Microsoft Store and is sent for certification.
+# By hand: run it with a tag to send that release again.
+# It does nothing until the repository variable MSIX_STORE_PRODUCT_ID is set, which can only be after the first
+# submission was published from Partner Center.
+on:
+  workflow_run:
+    workflows: [release]
+    types: [completed]
+  workflow_dispatch:
+    inputs:
+      tag:
+        description: Release tag to send, for example v0.2.16
+        required: true
+
+jobs:
+  submit:
+    if: >-
+      vars.MSIX_STORE_PRODUCT_ID != '' &&
+      (github.event_name == 'workflow_dispatch' ||
+       (github.event.workflow_run.conclusion == 'success' && github.event.workflow_run.event == 'push'))
+    runs-on: windows-latest
+    env:
+      GH_TOKEN: ${{ github.token }}
+      TAG: ${{ inputs.tag || github.event.workflow_run.head_branch }}
+    steps:
+      - name: Download the MSIX of the release
+        run: gh release download $env:TAG --repo $env:GITHUB_REPOSITORY --pattern BotWidget-Windows.msix --dir release
+      - uses: microsoft/microsoft-store-apppublisher@v1.4
+      - name: Store credentials
+        run: >
+          msstore reconfigure
+          --tenantId ${{ secrets.AZURE_AD_TENANT_ID }}
+          --sellerId ${{ secrets.SELLER_ID }}
+          --clientId ${{ secrets.AZURE_AD_APPLICATION_CLIENT_ID }}
+          --clientSecret ${{ secrets.AZURE_AD_APPLICATION_SECRET }}
+      - name: Publish to the Store
+        run: msstore publish "$env:GITHUB_WORKSPACE\release\BotWidget-Windows.msix" -id ${{ vars.MSIX_STORE_PRODUCT_ID }}
