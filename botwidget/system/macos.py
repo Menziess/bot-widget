@@ -367,7 +367,10 @@ def restart_login_item(command: list) -> None:
     app has no plist and restarts itself after an update."""
     if not os.path.exists(_launch_agent()):
         set_launch_at_login(command, True)
-    domain = f"gui/{os.getuid()}"
+    # os.getuid is missing on Windows. This command only runs on macOS; the domain is still built wherever the
+    # module is imported and the restart is called from a test.
+    getuid = getattr(os, "getuid", None)
+    domain = f"gui/{getuid() if getuid else 0}"
     if subprocess.run(["launchctl", "kickstart", "-k", f"{domain}/{BUNDLE_ID}"], capture_output=True).returncode:
         subprocess.run(["launchctl", "bootstrap", domain, _launch_agent()], check=True)
 

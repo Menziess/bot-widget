@@ -20,6 +20,29 @@ def group_kwargs() -> dict:
     return {"start_new_session": True}
 
 
+def _stop_windows(target: "subprocess.Popen | int", grace: float) -> None:
+    """Stop this process and every process it started.
+
+    TerminateProcess leaves the children running, and a child that still holds the pipes makes the caller wait
+    until that child exits. taskkill /T is the tree. A console process ignores taskkill without /F.
+    """
+    proc = target if isinstance(target, subprocess.Popen) else None
+    pid = proc.pid if proc else int(target)
+    if proc is not None and proc.poll() is not None:
+        return
+    try:
+        subprocess.run(["taskkill", "/F", "/T", "/PID", str(pid)], capture_output=True)
+    except OSError:
+        if proc is not None:
+            proc.kill()
+    if proc is None:
+        return
+    try:
+        proc.wait(grace)
+    except subprocess.TimeoutExpired:
+        proc.kill()
+
+
 def stop(target: "subprocess.Popen | int", grace: float = 1.0) -> None:
     """Stop a process and everything it started: ask first, kill once `grace` seconds have passed.
 
@@ -30,13 +53,7 @@ def stop(target: "subprocess.Popen | int", grace: float = 1.0) -> None:
     only then let go: each member ends the moment it runs again.
     """
     if os.name == "nt":
-        # No process groups to signal here: the process itself, then a kill when it does not go.
-        if isinstance(target, subprocess.Popen) and target.poll() is None:
-            target.terminate()
-            try:
-                target.wait(grace)
-            except subprocess.TimeoutExpired:
-                target.kill()
+        _stop_windows(target, grace)
         return
     proc = target if isinstance(target, subprocess.Popen) else None
     pid = proc.pid if proc else int(target)

@@ -7432,14 +7432,33 @@ class LaunchAtLogin(unittest.TestCase):
 
     def test_macos_restart_goes_through_launchd_and_loads_it_when_it_is_not(self):
         with unittest.mock.patch.object(macos.os.path, "exists", return_value=True), \
-                unittest.mock.patch.object(macos.subprocess, "run") as run:
+                unittest.mock.patch.object(macos.subprocess, "run") as run, \
+                unittest.mock.patch.object(macos.os, "getuid", return_value=501, create=True):
             run.return_value.returncode = 0
             macos.restart_login_item(self.COMMAND)
-            self.assertEqual(run.call_args[0][0][:3], ["launchctl", "kickstart", "-k"])
+            self.assertEqual(run.call_args[0][0],
+                             ["launchctl", "kickstart", "-k", f"gui/501/{macos.BUNDLE_ID}"])
             run.reset_mock()
             run.return_value.returncode = 113
             macos.restart_login_item(self.COMMAND)
             self.assertEqual(run.call_args[0][0][:2], ["launchctl", "bootstrap"])
+            self.assertEqual(run.call_args[0][0][2], "gui/501")
+
+    def test_macos_restart_does_not_need_os_getuid(self):
+        """Should still ask launchd when os.getuid is missing, as it is on Windows."""
+        with unittest.mock.patch.object(macos.os.path, "exists", return_value=True), \
+                unittest.mock.patch.object(macos.subprocess, "run") as run:
+            run.return_value.returncode = 0
+            getuid = getattr(macos.os, "getuid", None)
+            if getuid is not None:
+                del macos.os.getuid
+            try:
+                macos.restart_login_item(self.COMMAND)
+            finally:
+                if getuid is not None:
+                    macos.os.getuid = getuid
+            self.assertEqual(run.call_args[0][0][:3], ["launchctl", "kickstart", "-k"])
+            self.assertTrue(run.call_args[0][0][3].startswith("gui/"))
 
     def test_macos_does_not_let_qt_take_the_keyboard_at_start(self):
         with unittest.mock.patch.dict(os.environ):

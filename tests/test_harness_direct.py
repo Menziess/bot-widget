@@ -473,7 +473,10 @@ class DirectAgent(unittest.IsolatedAsyncioTestCase):
     async def test_a_cancel_stops_a_running_shell_command_and_the_turn_at_once(self):
         """Should not wait for the command to end, and should not ask the model again."""
         marker = os.path.join(self.folder, "after")
-        model = ScriptModel([[("tool_calls", [call("shell", {"command": f"sleep 20; touch {marker}"})])]])
+        # sleep and touch are not commands on Windows. One Python process waits, then writes the marker.
+        held = (f'"{sys.executable}" -c "import time, pathlib, sys; time.sleep(30); '
+                f'pathlib.Path(sys.argv[1]).touch()" "{marker}"')
+        model = ScriptModel([[("tool_calls", [call("shell", {"command": held})])]])
         agent = LeanAgent("Ada", model, folder=self.folder, tools=Tools("", workspace=self.folder))
         agent.conn = Conn(allow=True)
         session = (await agent.new_session(".")).session_id
