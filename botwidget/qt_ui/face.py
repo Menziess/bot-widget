@@ -1590,7 +1590,7 @@ class FaceWindow(QWidget):
         visible = self._with_local(stored)
         # A reply must still open the bubble when this is the first time the conversation is drawn.
         show_now = False
-        if (self._answer_pending and not self._working and visible
+        if (self._answer_pending and not self._turn_running() and visible
                 and visible[-1].get("role") == "bot"):
             # The reply is in. A pause while the question is still the latest line is not the end:
             # the cloud would otherwise flip to the chat and back.

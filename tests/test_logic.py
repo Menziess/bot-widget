@@ -1867,6 +1867,20 @@ class BubbleHover(unittest.TestCase):
             self.window._sync_bubble({"messages": step + [{"role": "bot", "text": "Ready."}], "activity": ""})
             self.assertEqual(sound.call_count, 1)
 
+    def test_no_beep_in_the_gap_between_two_steps_of_a_turn_the_link_still_runs(self):
+        from unittest import mock
+        self.window._sync_bubble({"messages": self.MESSAGES, "activity": ""})
+        running = mock.Mock(return_value=True)
+        self.window._turn_running = running
+        self.addCleanup(delattr, self.window, "_turn_running")
+        step = self.MESSAGES + [{"role": "bot", "text": "I am reading the file."}]
+        with mock.patch.object(self.face, "play_sound") as sound:
+            self.window._sync_bubble({"messages": step, "activity": ""})
+            self.assertEqual(sound.call_count, 0)
+            running.return_value = False
+            self.window._sync_bubble({"messages": step, "activity": ""})
+            self.assertEqual(sound.call_count, 1)
+
     def test_asking_shows_no_cloud_and_hover_brings_the_thought_back(self):
         """Should show no cloud before the bot is thinking, show the answer when it comes, and open the thought on hover."""
         import time
