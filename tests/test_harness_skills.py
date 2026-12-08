@@ -85,10 +85,10 @@ class Skills(unittest.IsolatedAsyncioTestCase):
         self.assertIn(f"Workspace (relative paths and search start here): {self.tmp}", await run("about_me", {"topic": "bot"}))
         self.assertEqual(asked, [])
         self.assertEqual(await run("about_me", {"topic": "settings", "key": "k"}), "widget says settings")
-        self.assertEqual(await run("run_command", {"name": "/demo"}), "widget says run")
+        self.assertEqual(await run("run_skill", {"name": "/demo"}), "widget says run")
         self.assertEqual(asked, [("settings", {"key": "k"}), ("run", {"name": "/demo"})])
         self.assertTrue(agent.tools.find("change_setting").writes)
-        self.assertTrue(agent.tools.find("run_command").writes)
+        self.assertTrue(agent.tools.find("run_skill").writes)
 
 
 class AskedByTheWidget(unittest.IsolatedAsyncioTestCase):

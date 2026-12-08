@@ -14,6 +14,7 @@ import hashlib
 import inspect
 import json
 import os
+import platform
 import sqlite3
 import threading
 import time
@@ -307,7 +308,13 @@ class LeanAgent:
     async def ext_method(self, method: str, params: dict) -> dict:
         """What the widget may ask of this agent: the output of a tool that only reads. The agent already holds the
         connections those tools use (Chrome asks the user to Allow for every new one), so the widget asks it
-        instead of opening its own."""
+        instead of opening its own. The widget may also leave a note in the conversation, for the model to read back."""
+        if method == "note":
+            store = self.stores.get(self._tool_session)
+            if store is None:
+                return {"error": "no conversation to add to"}
+            store.add("tool", str(params.get("text") or ""))
+            return {"text": "noted"}
         if method != "tool":
             return {"error": f"unknown question {method}"}
         tool = self.tools.find(str(params.get("name") or ""))
@@ -340,12 +347,15 @@ class LeanAgent:
                 return approvals.recent()
             if topic == "bot":
                 workspace = self._workspace_for(self._tool_session) or "none"
-                return f"{self.bot}. Workspace (relative paths and search start here): {workspace}. Tools: {', '.join(sorted(self.tools.tools))}"
+                lines = [f"- {name}{' (asks first)' if tool.writes else ''}: {tool.short_description.split('. ')[0].rstrip('.')}"
+                         for name, tool in sorted(self.tools.tools.items())]
+                return (f"{self.bot}, running on {platform.system()} {platform.release()}. Workspace (relative paths and search start here): {workspace}. "
+                        "What I can do, one tool per line:\n" + "\n".join(lines))
             if topic == "commands":
                 return await self._widget("commands")
             if topic == "settings":
                 return await self._widget("settings", key=str(args.get("key") or ""))
-            return ("Topics: skills (my skill commands), bot (my name and tools), commands (all slash commands), "
+            return ("Topics: skills (my skill commands), bot (my name and what each of my tools does), commands (all slash commands), "
                     "settings (the widget's settings), approvals (who accepted or declined what, lately). "
                     "Call about_me again with a topic.")
 
@@ -357,9 +367,9 @@ class LeanAgent:
                  "for the list of topics.",
                  {"type": "object", "properties": {"topic": string("skills, bot, commands, settings or approvals"),
                                                    "key": string("for settings: one setting's name")}}, about),
-            Tool("run_command", "Run a slash command only when the user asks for that command by name, for example /settings; "
-                 "never to carry out a task. The user is asked first. about_me topic commands lists them.",
-                 {"type": "object", "properties": {"name": string("the command, with the slash and any arguments")},
+            Tool("run_skill", "Run a skill or slash command, for example /settings or /parking, only when the user asks for it "
+                 "by name; never to carry out a task. The user is asked first. about_me topic commands lists them.",
+                 {"type": "object", "properties": {"name": string("the skill or command, with the slash and any arguments")},
                   "required": ["name"]}, lambda args: self._widget("run", name=str(args.get("name") or "")),
                  writes=True),
             Tool("move_me", "Move this widget to x, y or to a screen edge (left, right, top, bottom). The user is asked "

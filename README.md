@@ -46,7 +46,7 @@ botwidget
 - Drag over the words to select them, the selection is copied when you let go, and "Copied" shows over the message and its words fade behind it for a moment
 - Clicking in the bubble never opens or closes it
 - Clicking the face while its bubble is open pins the bubble. It stays when the pointer leaves or another window is clicked, and the face keeps looking straight at you. Clicking the face again lets it go, and it then closes the usual way
-- The answer sound is off by default, and when on it only plays while the face is out of view (covered or on another desktop)
+- The answer sound is off by default, and when on it plays on every new answer, except during the quiet hours when those are on
 - The eyes follow the pointer wherever it is, with a squint when it is near, and look at you when it is over the face
 - Every face is drawn as a 3D body, built the way Grok Bot builds its avatars (extruded, turned on a lathe, lofted or rounded), so when it turns, its outline and shading turn with it, and its eyes lie on its surface, so they curve and get narrower towards the edge.
 - Idle is calm: the face holds still and only now and then, after a random 8 to 30 seconds, blinks or looks around. When something happens it plays one of Grok Bot's own clips: a nod when your message goes out, an inspecting look while the bot thinks, a happy hop on the reply, surprise at a message nobody asked for, a sad face when a message is refused, confused and then sleepy when there is no route, a bounce when you click it, a finish hop when a background job ends, a head shake when you reset it, a nod and a wink when you accept what it asked, dazed eyes when you throw it, narrowed eyes while a tool runs, and sleepy eyes after five quiet minutes (anything wakes it). While it holds still it draws only ten frames a second.
@@ -147,7 +147,7 @@ You can add a bot from the widget instead of editing this file. `/bots`, then Ne
 
 The bot can leave a shell command running and keep talking. `shell_background` starts it (the same permission question as `shell`), `jobs` lists what is still running, and `job_cancel` stops one. When the command exits cleanly, the same session gets the exit code and a short tail of the output, and the bot answers that. When it fails, that text is not shown as your message: the bot is told and restates the error at the start of its reply. The job keeps running when the bubble closes, and when the agent restarts: its output goes to files in `jobs/` under the bot's folder, and the agent that starts next adopts it, tells the session in one line that it is still running (so the bot does not start it again), and delivers the result when it ends. A job that ended while the agent was away reports itself the same way. Only `job_cancel` or the job's own timeout stops one. While one is running, the line under the conversation says so.
 
-The bot can look itself up. `about_me` answers one topic at a time (skills, bot, commands, settings), so none of it sits in the prompt until the bot asks. `run_command` starts any slash command in the list, and `change_setting` changes one plain setting. Both ask for Accept in the bubble first. Keys never show. `remote_control`, and the lists on /bots and /connections, cannot be changed this way.
+The bot can look itself up. `about_me` answers one topic at a time (skills, bot, commands, settings), so none of it sits in the prompt until the bot asks. `run_skill` starts any skill or slash command in the list, and `change_setting` changes one plain setting. Both ask for Accept in the bubble first. Keys never show. `remote_control`, and the lists on /bots and /connections, cannot be changed this way.
 
 On macOS the bot can do what a user does with the OS: `accessibility` lists the running apps and their windows (title, place, size), and `computer_click`, `computer_type`, `computer_key`, `computer_scroll`, `computer_drag` and `computer_window` (the window of another app: move it to a place and a size, minimize, restore or maximize) act on them, each after Accept in the bubble. macOS has to allow it once: Accessibility for the app that runs the widget (a prompt shows the first time), and Automation for System Events. Until then the tool says what to allow. `move_me` moves this widget itself, and is asked of the widget, because only the widget may touch its own windows.
 
@@ -335,7 +335,7 @@ A widget that runs from a git checkout (the local version) does not look for rel
 The first start turns on starting at login and says so in a bubble. /settings, Start at login, turns it off, and the choice then stays off.
 
 - On macOS the app registers itself, so Login Items shows Bot Widget with its icon
-- From a checkout the item is named Bot Widget (dev) instead of python
+- From a checkout the item is named Bot Widget (dev) instead of python, and it is a small app of its own (compiled with `cc`, signed ad hoc): macOS asks for access to folders and the like in the name of Bot Widget (dev), not of python3
 - On macOS the switch in System Settings and the one in the widget stay in step
 
 ## Develop

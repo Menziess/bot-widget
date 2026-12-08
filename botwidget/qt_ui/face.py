@@ -1393,11 +1393,6 @@ class FaceWindow(QWidget):
         else:
             self.bubble.close_bubble("unpin")
 
-    def visible_to_user(self) -> bool:
-        """On the screen in front of you, not covered by other windows or on another desktop."""
-        handle = self.windowHandle()
-        return bool(handle and handle.isExposed())
-
     def awaiting(self) -> bool:
         """A message of yours is on its way or being answered: the bubble stays until the answer is in."""
         return self._working or self._sending or bool(self._outbox.items)
@@ -1599,8 +1594,7 @@ class FaceWindow(QWidget):
             self._answer_pending = False
             self.react("reply" if self._asked else "new_message")
             self._asked = False
-            if not self.visible_to_user():
-                play_sound()
+            play_sound()
         if self._drag_origin is not None or time.monotonic() < self._welcome_until:
             return
         self._drop_stale_page(time.monotonic())

@@ -223,6 +223,9 @@ def begin(face) -> None:
     """Feed the chat one task at a time; when the last one is checked, the checklist opens in the bubble."""
     from PySide6.QtCore import QTimer
 
+    running = getattr(face, "_demo_session", None)
+    if running is not None and not running.done():
+        return
     session = Session(ask=face.acp.ask_agent if face.acp else None)
     face._demo_session = session
 
@@ -231,12 +234,15 @@ def begin(face) -> None:
         return bots[-1] if bots else ""
 
     def step():
-        session.tick(not (face._working or face._sending or face._outbox.items), face.on_user_message,
+        busy = face._working or face._sending or face._outbox.items or (face.link is not None and face.link.active())
+        session.tick(not busy, face.on_user_message,
                      last_reply() if session.waiting else "")
         if not session.done():
             QTimer.singleShot(500, step)
             return
         # A line in the conversation, not blocks drawn straight on the bubble: pin() redraws the conversation over those.
+        if face.acp:
+            face.acp.ask_agent("note", {"text": "The /demo checklist, as the widget checked it:\n" + session.summary()})
         face._local.append({"role": "bot", "text": session.summary(), "until": time.monotonic() + 600, "demo": True})
         face.pin()
 

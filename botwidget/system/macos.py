@@ -9,9 +9,10 @@ import functools
 import os
 import platform
 import plistlib
-import shlex
+import shutil
 import subprocess
 import sys
+import time
 
 from botwidget.system import posix
 
@@ -294,7 +295,63 @@ def _launch_agent() -> str:
 
 
 def _dev_launcher() -> str:
-    return os.path.join(data_home(), "botwidget", DEV_LAUNCHER_NAME)
+    return os.path.join(data_home(), "botwidget", DEV_LAUNCHER_NAME + ".app", "Contents", "MacOS", DEV_LAUNCHER_NAME)
+
+
+STUB = r"""
+#include <signal.h>
+#include <spawn.h>
+#include <stdio.h>
+#include <stdlib.h>
+#include <string.h>
+#include <sys/wait.h>
+#include <unistd.h>
+extern char **environ;
+static pid_t child;
+static void relay(int sig) { if (child > 0) kill(child, sig); }
+int main(int argc, char **argv) {
+    char path[4096], *slash;
+    strncpy(path, argv[0], sizeof path - 32);
+    path[sizeof path - 32] = 0;
+    slash = strrchr(path, '/');
+    if (!slash) return 1;
+    strcpy(slash, "/../Resources/command");
+    FILE *fh = fopen(path, "r");
+    if (!fh) return 1;
+    char *args[64], line[4096];
+    int n = 0;
+    while (n < 63 && fgets(line, sizeof line, fh)) {
+        line[strcspn(line, "\n")] = 0;
+        args[n++] = strdup(line);
+    }
+    args[n] = NULL;
+    fclose(fh);
+    signal(SIGTERM, relay);
+    signal(SIGINT, relay);
+    if (posix_spawn(&child, args[0], NULL, NULL, args, environ)) return 1;
+    int status;
+    while (waitpid(child, &status, 0) < 0) {}
+    return WIFEXITED(status) ? WEXITSTATUS(status) : 1;
+}
+"""
+
+
+def _write_dev_app(command: list) -> None:
+    """The dev login item as a small app of its own. macOS asks for access to folders, the desktop and the like in
+    the name of the app that started a program: with a bare script that is Python itself, here it is Bot Widget."""
+    launcher = _dev_launcher()
+    bundle = os.path.dirname(os.path.dirname(os.path.dirname(launcher)))
+    contents = os.path.join(bundle, "Contents")
+    os.makedirs(os.path.dirname(launcher), exist_ok=True)
+    os.makedirs(os.path.join(contents, "Resources"), exist_ok=True)
+    with open(os.path.join(contents, "Resources", "command"), "w") as fh:
+        fh.write("\n".join(command) + "\n")
+    with open(os.path.join(contents, "Info.plist"), "wb") as fh:
+        plistlib.dump({"CFBundleIdentifier": BUNDLE_ID + ".dev", "CFBundleName": DEV_LAUNCHER_NAME,
+                       "CFBundleExecutable": DEV_LAUNCHER_NAME, "CFBundlePackageType": "APPL",
+                       "LSUIElement": True}, fh)
+    subprocess.run(["cc", "-x", "c", "-", "-o", launcher], input=STUB.encode(), check=True)
+    subprocess.run(["codesign", "--force", "--sign", "-", bundle], capture_output=True)
 
 
 def _send(objc, restype, *argtypes):
@@ -321,9 +378,11 @@ def _login_service():
 
 
 def _remove_launch_agent():
-    for path in (_launch_agent(), _dev_launcher()):
-        if os.path.exists(path):
-            os.remove(path)
+    if os.path.exists(_launch_agent()):
+        os.remove(_launch_agent())
+    bundle = os.path.dirname(os.path.dirname(os.path.dirname(_dev_launcher())))
+    if bundle.endswith(".app"):  # a path derived by dirname must never make this delete a plain folder
+        shutil.rmtree(bundle, ignore_errors=True)
 
 
 def launch_at_login() -> bool:
@@ -351,10 +410,7 @@ def set_launch_at_login(command: list, on: bool) -> None:
         _remove_launch_agent()
         return
     launcher = _dev_launcher()
-    os.makedirs(os.path.dirname(launcher), exist_ok=True)
-    with open(launcher, "w") as fh:
-        fh.write("#!/bin/sh\nexec " + shlex.join(command) + "\n")
-    os.chmod(launcher, 0o755)
+    _write_dev_app(command)
     os.makedirs(os.path.dirname(_launch_agent()), exist_ok=True)
     with open(_launch_agent(), "wb") as fh:
         # Without ProcessType launchd runs the agent at background priority, which stretches 16 ms frames to 60+.
@@ -371,8 +427,14 @@ def restart_login_item(command: list) -> None:
     # module is imported and the restart is called from a test.
     getuid = getattr(os, "getuid", None)
     domain = f"gui/{getuid() if getuid else 0}"
-    if subprocess.run(["launchctl", "kickstart", "-k", f"{domain}/{BUNDLE_ID}"], capture_output=True).returncode:
-        subprocess.run(["launchctl", "bootstrap", domain, _launch_agent()], check=True)
+    # kickstart would keep the plist that was loaded earlier: a changed launcher would never start.
+    subprocess.run(["launchctl", "bootout", f"{domain}/{BUNDLE_ID}"], capture_output=True)
+    # bootout returns before the job is gone, and bootstrap fails until it is.
+    for _ in range(20):
+        if not subprocess.run(["launchctl", "bootstrap", domain, _launch_agent()], capture_output=True).returncode:
+            return
+        time.sleep(0.5)
+    subprocess.run(["launchctl", "bootstrap", domain, _launch_agent()], check=True)
 
 
 UPDATE_ASSET = "BotWidget-macOS.zip"

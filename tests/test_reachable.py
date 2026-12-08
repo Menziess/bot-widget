@@ -811,7 +811,7 @@ class OtherSystems(unittest.TestCase):
                 mock.patch.object(macos.ctypes.cdll, "LoadLibrary", load), \
                 mock.patch.object(macos.ctypes.util, "find_library", side_effect=lambda name: name), \
                 mock.patch.object(macos, "_launch_agent", return_value=os.path.join(home, "agent.plist")), \
-                mock.patch.object(macos, "_dev_launcher", return_value=os.path.join(home, "launcher")):
+                mock.patch.object(macos, "_dev_launcher", return_value=os.path.join(home, "Dev.app", "Contents", "MacOS", "launcher")):
             macos.hide_from_dock()
             macos.activate_app()
             called = []

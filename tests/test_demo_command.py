@@ -62,6 +62,16 @@ class DemoCommand(unittest.TestCase):
         session.tick(False, sent.append)
         self.assertEqual(len(sent), 1, "a busy chat does not take the next task")
 
+    def test_a_running_turn_on_the_link_is_busy_even_before_the_face_shows_activity(self):
+        from botwidget import demo_chat
+        face = mock.Mock(_working=False, _sending=False)
+        face._outbox.items = []
+        face.link.active.return_value = True
+        with mock.patch("PySide6.QtCore.QTimer.singleShot") as timer:
+            demo_chat.begin(face)
+        timer.call_args[0][1]()
+        face.on_user_message.assert_not_called()
+
     def test_the_checklist_is_text_for_the_bubble_with_one_line_per_chat_task(self):
         from botwidget.demo_chat import LABELS, Session
         session = Session()
@@ -78,6 +88,7 @@ class DemoCommand(unittest.TestCase):
         from botwidget import demo_chat
         face = mock.Mock(_working=False, _sending=False)
         face._outbox.items = []
+        face.link.active.return_value = False
         face._latest.return_value = {"messages": []}
         face._local = []
         with mock.patch("PySide6.QtCore.QTimer.singleShot", side_effect=lambda _ms, call: call()), \

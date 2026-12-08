@@ -1827,19 +1827,15 @@ class BubbleHover(unittest.TestCase):
         self.window.bubble._entry.returnPressed.emit()
         self.assertEqual(self.window.bubble.kind, "", "your text leaves with the send")
 
-    def answer_sounds(self, visible):
+    def answer_sounds(self):
         from unittest import mock
-        self.window.visible_to_user = lambda: visible
         self.window._sync_bubble({"messages": self.MESSAGES, "activity": ""})
         with mock.patch.object(self.face, "play_sound") as sound:
             self.window._sync_bubble({"messages": self.MESSAGES + [{"role": "bot", "text": "Nieuw."}], "activity": ""})
         return sound.call_count
 
-    def test_a_new_answer_makes_no_sound_while_the_face_is_in_view(self):
-        self.assertEqual(self.answer_sounds(visible=True), 0)
-
-    def test_a_new_answer_sounds_when_the_face_is_out_of_view(self):
-        self.assertEqual(self.answer_sounds(visible=False), 1)
+    def test_a_new_answer_sounds_also_while_the_face_is_in_view(self):
+        self.assertEqual(self.answer_sounds(), 1)
 
     def test_a_reply_opens_even_when_those_words_were_already_prepared(self):
         """Should open the answer by itself when the face already knows the words."""
@@ -1861,7 +1857,6 @@ class BubbleHover(unittest.TestCase):
 
     def test_nothing_sounds_while_the_bot_is_still_working_and_one_beep_when_it_is_done(self):
         from unittest import mock
-        self.window.visible_to_user = lambda: False
         self.window._sync_bubble({"messages": self.MESSAGES, "activity": ""})
         with mock.patch.object(self.face, "play_sound") as sound:
             step = self.MESSAGES + [{"role": "bot", "text": "I am reading the file."}]
@@ -1871,13 +1866,6 @@ class BubbleHover(unittest.TestCase):
             self.assertEqual(sound.call_count, 1)
             self.window._sync_bubble({"messages": step + [{"role": "bot", "text": "Ready."}], "activity": ""})
             self.assertEqual(sound.call_count, 1)
-
-    def test_a_window_that_is_not_shown_is_not_in_view(self):
-        self.assertFalse(self.window.visible_to_user())
-        self.window.show()
-        self.app.processEvents()
-        self.assertTrue(self.window.visible_to_user())
-        self.window.hide()
 
     def test_asking_shows_no_cloud_and_hover_brings_the_thought_back(self):
         """Should show no cloud before the bot is thinking, show the answer when it comes, and open the thought on hover."""
@@ -7412,11 +7400,12 @@ class LaunchAtLogin(unittest.TestCase):
         with tempfile.TemporaryDirectory() as home:
             path = os.path.join(home, "LaunchAgents", "agent.plist")
             for name, value in (("_launch_agent", lambda: path),
-                                ("_dev_launcher", lambda: os.path.join(home, macos.DEV_LAUNCHER_NAME))):
+                                ("_dev_launcher", lambda: os.path.join(home, "Dev.app", "Contents", "MacOS", macos.DEV_LAUNCHER_NAME))):
                 old = getattr(macos, name)
                 self.addCleanup(setattr, macos, name, old)
                 setattr(macos, name, value)
-            macos.set_launch_at_login(self.COMMAND, True)
+            with unittest.mock.patch.object(macos.subprocess, "run"):
+                macos.set_launch_at_login(self.COMMAND, True)
             self.assertTrue(macos.launch_at_login())
             with open(path, "rb") as fh:
                 agent = plistlib.load(fh)
@@ -7424,25 +7413,21 @@ class LaunchAtLogin(unittest.TestCase):
             self.assertEqual(agent["ProcessType"], "Interactive", "else launchd throttles the animation")
             launcher = agent["ProgramArguments"][0]
             self.assertEqual(os.path.basename(launcher), macos.DEV_LAUNCHER_NAME, "not shown as 'python'")
-            with open(launcher) as fh:
-                self.assertIn(self.COMMAND[0], fh.read())
-            self.assertTrue(os.access(launcher, os.X_OK))
+            self.assertIn(".app/Contents/MacOS/", launcher, "an app of its own: access prompts name it, not python")
+            with open(os.path.join(os.path.dirname(launcher), "..", "Resources", "command")) as fh:
+                self.assertEqual(fh.read(), self.COMMAND[0] + "\n")
             macos.set_launch_at_login(self.COMMAND, False)
             self.assertFalse(macos.launch_at_login())
 
-    def test_macos_restart_goes_through_launchd_and_loads_it_when_it_is_not(self):
+    def test_macos_restart_unloads_and_loads_the_plist_again(self):
         with unittest.mock.patch.object(macos.os.path, "exists", return_value=True), \
                 unittest.mock.patch.object(macos.subprocess, "run") as run, \
                 unittest.mock.patch.object(macos.os, "getuid", return_value=501, create=True):
             run.return_value.returncode = 0
             macos.restart_login_item(self.COMMAND)
-            self.assertEqual(run.call_args[0][0],
-                             ["launchctl", "kickstart", "-k", f"gui/501/{macos.BUNDLE_ID}"])
-            run.reset_mock()
-            run.return_value.returncode = 113
-            macos.restart_login_item(self.COMMAND)
-            self.assertEqual(run.call_args[0][0][:2], ["launchctl", "bootstrap"])
-            self.assertEqual(run.call_args[0][0][2], "gui/501")
+            self.assertEqual([call[0][0][:3] for call in run.call_args_list],
+                             [["launchctl", "bootout", f"gui/501/{macos.BUNDLE_ID}"],
+                              ["launchctl", "bootstrap", "gui/501"]])
 
     def test_macos_restart_does_not_need_os_getuid(self):
         """Should still ask launchd when os.getuid is missing, as it is on Windows."""
@@ -7457,8 +7442,8 @@ class LaunchAtLogin(unittest.TestCase):
             finally:
                 if getuid is not None:
                     macos.os.getuid = getuid
-            self.assertEqual(run.call_args[0][0][:3], ["launchctl", "kickstart", "-k"])
-            self.assertTrue(run.call_args[0][0][3].startswith("gui/"))
+            self.assertEqual(run.call_args[0][0][:2], ["launchctl", "bootstrap"])
+            self.assertTrue(run.call_args[0][0][2].startswith("gui/"))
 
     def test_macos_does_not_let_qt_take_the_keyboard_at_start(self):
         with unittest.mock.patch.dict(os.environ):

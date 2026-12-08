@@ -217,7 +217,7 @@ The turn, as data (`harness/agent/turn.py`):
 - Measured and left alone: moving the changing context blocks after the history, to help the cache. On the local llama.cpp it was worse (680 new tokens against 112).
 
 The bot knows itself, lazily:
-- `about_me` answers one topic at a time (skills, bot, commands, settings, approvals); `run_command` runs any slash command and `change_setting` and `move_me` change a setting or the widget, each after Accept. The widget answers over an ACP extension method; the agent asks the widget for none of this up front.
+- `about_me` answers one topic at a time (skills, bot, commands, settings, approvals); `run_skill` runs any skill or slash command and `change_setting` and `move_me` change a setting or the widget, each after Accept. The widget answers over an ACP extension method; the agent asks the widget for none of this up front.
 - An approval reads `shell: ls -la`, not a dict. `search` takes a path. `write_file` says how the file ends. The tab list is numbered and counted.
 
 Chrome:
