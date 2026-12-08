@@ -401,6 +401,8 @@ class LeanAgent:
             queue.put_nowait(("cancelled", ""))
 
     async def prompt(self, session_id: str, prompt, **kwargs) -> PromptResponse:
+        from harness.agent import read_stub
+
         main = self.stores.setdefault(session_id, SessionStore(self.folder))
         # Skills run in their own session; a skill an older version left in the conversation would ride along forever.
         main.set("skill", "")
@@ -415,6 +417,7 @@ class LeanAgent:
         main.set("open_turn", "1")
         self._cancelled.discard(session_id)
         self._aio = asyncio.get_running_loop()
+        read_stub.reset(self)  # a new turn: the per-turn read-count starts at zero
         # The lock keeps a job result out of this turn. It is delivered after the lock drops.
         async with self._session_lock(session_id):
             self._turns.add(session_id)
@@ -911,9 +914,26 @@ class LeanAgent:
                              field_meta={"compacted": True} if compacted else None)
         await self.conn.session_update(session_id=session_id, update=update)
 
+    async def _unchanged_read(self, session_id: str, store: SessionStore, name: str, arguments: dict) -> str | None:
+        """The stub text for a repeat read whose earlier result the model still sees, or None.
+
+        Also caps identical reads within one turn: the third and later get a hint. Counts are per turn,
+        reset by prompt() through read_stub.reset()."""
+        from harness.agent import read_stub
+
+        key = read_stub.read_key(name, arguments)
+        if read_stub.note(self, key) > read_stub.REPEAT_LIMIT:
+            return read_stub.repeat_hint()
+        stub = read_stub.unchanged(store, key)
+        if stub is None:
+            return None  # a new key or a changed file: read the file again
+        return stub
+
     async def _use_tool(self, session_id: str, store: SessionStore, call: dict) -> str:
         """Run one tool the model asked for; a write waits for the bubble's Accept first."""
         import json
+
+        from harness.agent import read_stub
 
         name = (call.get("function") or {}).get("name") or ""
         try:
@@ -924,6 +944,11 @@ class LeanAgent:
         tool = self.tools.find(name)
         if tool is None:
             return f"There is no tool called {name}."
+        if name == "read_file":
+            stubbed = await self._unchanged_read(session_id, store, name, arguments)
+            if stubbed is not None:
+                await self._tool_call(session_id, call["id"], tool_title(name, arguments), "completed", "completed")
+                return stubbed
         title = tool_title(name, arguments)
         secrets = self._vault_refs(str(arguments.get("command") or "")) if name == "shell" else []
         if secrets:
@@ -971,7 +996,10 @@ class LeanAgent:
             return self._note_tool(store, name, f"failed: {error}", f"The tool failed: {error}")
         result = self._redact(result, values)
         await self._tool_call(session_id, call["id"], title, "completed", "completed")
-        return self._note_tool(store, name, "ok", result)
+        shown = self._note_tool(store, name, "ok", result)
+        if name == "read_file":
+            read_stub.remember(store, read_stub.read_key(name, arguments), result)
+        return shown
 
     async def _run_tool(self, session_id: str, tool: Tool, arguments: dict):
         """The tool runs in a thread of its own so the loop can hear a cancel while it works. A cancel gives up the
