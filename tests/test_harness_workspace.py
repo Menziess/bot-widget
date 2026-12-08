@@ -621,6 +621,14 @@ class ExistingTestsStillPass(unittest.TestCase):
         with self.assertRaises(ToolError):
             raise ToolError("test")
 
+    def test_write_file_description_says_content_is_written_exactly(self):
+        folder = tempfile.mkdtemp()
+        self.addCleanup(shutil.rmtree, folder, True)
+        tools = workspace_builtins(folder, EditStore())
+        write_tool = next(t for t in tools if t.name == "write_file")
+        self.assertIn("exactly", write_tool.description.lower())
+        self.assertIn("newline", write_tool.description.lower())
+
 
 if __name__ == "__main__":
     unittest.main()

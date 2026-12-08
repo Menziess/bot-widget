@@ -1171,7 +1171,7 @@ def workspace_builtins(workspace: str, edit: EditStore) -> list[Tool]:
              lambda a: find_files(workspace, a["name"], int(a.get("limit") or 50), str(a.get("path") or "")),
              short_description="Find files by name across the home folder. Read-only."),
         Tool("write_file",
-             "Write a text file in any folder; outside the working folder it says so when it asks. Needs user permission.",
+             "Write a text file in any folder; outside the working folder it says so when it asks. Needs user permission. The content is written exactly as given: end it with a newline character when the file should end with a line break.",
              {"type": "object",
               "properties": {
                   "path": {"type": "string"},
