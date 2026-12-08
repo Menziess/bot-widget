@@ -3,6 +3,7 @@
 import random
 import re
 import unittest
+from unittest import mock
 
 from harness import stream_text
 from harness.stream_text import _LEAK, _strip_leak, _tail_cut, collapse_repeats, fold_chunk
@@ -60,6 +61,25 @@ class CJKGlue(unittest.TestCase):
         self.assertEqual(fold_chunk('', "Ik zie geen '指令' hier"), "Ik zie geen '指令' hier")
         self.assertEqual(fold_chunk('', '你好，世界'), '你好，世界')
         self.assertEqual(fold_chunk(fold_chunk('', 'jouw'), '指令'), 'jouw')
+        for text in ("使用Python处理数据", "Python的列表", "API接口", "de API接口 werkt"):
+            with self.subTest(text=text):
+                self.assertEqual(fold_chunk('', text), text, "a name or a Chinese phrase stays")
+
+    def test_only_the_new_end_is_scanned_for_glued_cjk(self):
+        seen = []
+        real = stream_text._drop_stray_cjk
+
+        def spy(text):
+            seen.append(len(text))
+            return real(text)
+
+        piece = "woord " * 20_000
+        with mock.patch.object(stream_text, "_drop_stray_cjk", spy):
+            shown = ""
+            for end in range(0, len(piece) + 64, 64):
+                shown = fold_chunk(shown, piece[:end])
+        self.assertEqual(shown, piece)
+        self.assertLessEqual(max(seen), stream_text._CJK_OVERLAP + 64)
 
 
 class Repeats(unittest.TestCase):

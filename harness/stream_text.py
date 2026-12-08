@@ -22,8 +22,13 @@ _LEAK = re.compile(
     r"(?:not_for(?:_me)?|NOT_FOR(?:_ME)?|notforme|wait_for(?:_user)?|WAIT_FOR(?:_USER)?|waitforuser)+$"
 )
 
-# CJK characters glued to a Latin letter on either side (no space between).
-_STRAY_CJK = re.compile(r'(?<=[A-Za-z\u00c0-\u024f])[\u3000-\u303f\u3400-\u9fff\uff00-\uffef]+|[\u3400-\u9fff]+(?=[A-Za-z\u00c0-\u024f])')
+# A short ideograph run glued to a lowercase word: "wacht op jouw指令". A name keeps its
+# CJK ("Python的", "使用Python", "API接口"), and so does CJK set off by a space or a quote.
+# shortcut: a lowercase word longer than the overlap, glued to CJK, is kept; raise the overlap if that shows up.
+_CJK_OVERLAP = 64
+_STRAY_CJK = re.compile(
+    r"(?<![A-Za-z\u00c0-\u024f])([a-z\u00e0-\u00ff]{2,})[\u3400-\u9fff]{1,8}(?![A-Za-z\u00c0-\u024f])"
+)
 
 
 # A run of leaked names is a few dozen characters at most; only the end of a text is ever looked at.
@@ -80,6 +85,18 @@ def silent_nudge(tool_names: set[str] | None) -> bool:
     return tool_names == {"not_for_me"}
 
 
+def _drop_stray_cjk(text: str) -> str:
+    return _STRAY_CJK.sub(r"\1", text)
+
+
+def _clean_cjk(already: str, merged: str) -> str:
+    """Drop stray CJK on the new end. `already` is the clean prefix, so a long answer is not rescanned."""
+    if already and merged.startswith(already):
+        start = max(0, len(already) - _CJK_OVERLAP)
+        return merged[:start] + _drop_stray_cjk(merged[start:])
+    return _drop_stray_cjk(merged)
+
+
 def fold_chunk(current: str, chunk: str, tool_names: set[str] | None = None, endings=(),
                new_step: bool = False) -> str:
     """The bubble text after one more piece.
@@ -94,11 +111,13 @@ def fold_chunk(current: str, chunk: str, tool_names: set[str] | None = None, end
         return current
     if not current or chunk.startswith(current):
         merged = chunk
+        already = current if current and chunk.startswith(current) else ""
     else:
         # The first words of another model call are another paragraph: "Ok.Next" is two sentences glued.
         glue = "\n\n" if new_step and not current[-1].isspace() and not chunk[0].isspace() else ""
         merged = current + glue + chunk
-    cleaned = _STRAY_CJK.sub('', _strip_leak(merged, endings))
+        already = current
+    cleaned = _strip_leak(_clean_cjk(already, merged), endings)
     # A step that was only a leaked name leaves no paragraph break behind.
     return cleaned.rstrip() if cleaned != merged else cleaned
 
