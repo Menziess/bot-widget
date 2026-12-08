@@ -981,6 +981,8 @@ class LeanAgent:
         if tool.writes:
             verdict = self._verdict(name, arguments)
             remembered = verdict is True and not secrets  # a secret is asked for every time
+            if getattr(self.tools, "permission", "ask") == "allow_all":
+                remembered = not secrets  # allow-all approves every call, but a secret still asks
             if name in ("shell", "shell_background") and verdict is None and not secrets \
                     and self._shell_call_free(name, arguments):
                 remembered = True  # read-only, or a prefix the user saved, including a background hook: no question

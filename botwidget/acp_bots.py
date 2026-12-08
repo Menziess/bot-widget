@@ -63,9 +63,9 @@ def fields_of(bot: dict) -> dict:
             "workspace": ws, "workspace_permissions": ws_perm}
 
 
-WS_PERMISSIONS = ("ask", "allow", "allow_session")
+WS_PERMISSIONS = ("ask", "allow", "allow_session", "allow_all")
 # "ask" asks every time, "allow_session" remembers an accepted action until the agent stops,
-# "allow" remembers it for good.
+# "allow" remembers it for good, "allow_all" asks nothing: every call is approved (a secret still asks).
 WS_PERMISSION_ALIASES = {"allowlist": "allow", "allow-for-session": "allow_session"}
 
 

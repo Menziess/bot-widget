@@ -148,6 +148,9 @@ class ThroughAgent(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(await self.asked("allow_session"), (1, 1))
         self.assertEqual(await self.asked("allow"), (1, 0))
 
+    async def test_allow_all_asks_nothing_and_not_even_after_a_restart(self):
+        self.assertEqual(await self.asked("allow_all"), (0, 0))
+
     async def test_an_accept_covers_the_tool_in_that_folder_and_below(self):
         conn = _Conn(auto_allow=True)
         agent, sid, store = await self._agent(conn, mode="allow_session")
@@ -276,12 +279,12 @@ class VaultInCommands(unittest.IsolatedAsyncioTestCase):
         self.addCleanup(ids.stop)
         vault.set_secret("my-token", self.SECRET)
 
-    async def _agent(self, conn):
+    async def _agent(self, conn, mode="allow_session"):
         folder = tempfile.mkdtemp()
         self.addCleanup(shutil.rmtree, folder, True)
         agent = LeanAgent("ap", ScriptModel(), folder=folder)
         agent.on_connect(conn)
-        agent.tools = Tools("", set(), workspace=folder, permission="allow_session")
+        agent.tools = Tools("", set(), workspace=folder, permission=mode)
         for tool in workspace_builtins(folder, EditStore()):
             agent.tools.add(tool)
         opened = await agent.new_session(cwd=folder)
@@ -311,6 +314,17 @@ class VaultInCommands(unittest.IsolatedAsyncioTestCase):
         for request in conn.permission_requests:
             self.assertIn("uses secret my-token", request["tool_call"].title)
             self.assertNotIn("allow_always", [option.option_id for option in request["options"]])
+
+    @unittest.skipIf(os.name == "nt", "the commands use $VAR and sh quoting")
+    async def test_allow_all_still_asks_for_a_secret_but_not_for_a_plain_command(self):
+        secret = _Conn(auto_allow=True)
+        agent, sid, store = await self._agent(secret, mode="allow_all")
+        await agent._use_tool(sid, store, self.shell("echo $VAULT_MY_TOKEN"))
+        self.assertEqual(len(secret.permission_requests), 1, "a secret is asked for even in allow-all")
+        plain = _Conn(auto_allow=True)
+        agent2, sid2, store2 = await self._agent(plain, mode="allow_all")
+        await agent2._use_tool(sid2, store2, self.shell("touch allowall-made-this"))
+        self.assertEqual(len(plain.permission_requests), 0, "a plain command asks nothing in allow-all")
 
     async def test_a_decline_runs_nothing(self):
         conn = _Conn()

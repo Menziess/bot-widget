@@ -624,7 +624,7 @@ class NoUserPaths(unittest.TestCase):
 
 class PermissionModes(unittest.TestCase):
     def test_modes_tuple_contains_expected_values(self):
-        self.assertEqual(PERMISSION_MODES, ("ask", "allow", "allow_session"))
+        self.assertEqual(PERMISSION_MODES, ("ask", "allow", "allow_session", "allow_all"))
 
 
 # ── Existing tests compatibility ──────────────────────────────────────

@@ -16,6 +16,7 @@ delete_file) and shell commands ask, except read-only shell commands and saved p
 ask       – the default everywhere (form, config and agent): every one asks.
 allow_session – an approved action is remembered until the process exits.
 allow     – an approved action is remembered for good (write-allow.json in the bot's folder).
+allow_all – nothing asks: every call is approved, except a command that uses a secret.
 
 Secret filtering
 ----------------
@@ -67,7 +68,7 @@ MAX_RULE_CHARS = 8000  # size cap for rules injected into context
 
 # ── Permission mode aliases ──────────────────────────────────────────
 
-PERMISSION_MODES = ("ask", "allow", "allow_session")
+PERMISSION_MODES = ("ask", "allow", "allow_session", "allow_all")
 
 # ── Diff mode aliases ────────────────────────────────────────────────
 
@@ -1279,11 +1280,6 @@ def _ws_diff(workspace: str, path: str, content: str) -> str:
     new_lines = content.splitlines(keepends=True)
     diff = unified_diff(old_lines, new_lines, fromfile=path, tofile=path, lineterm="")
     return "\n".join(diff) or "(no diff)"
-
-
-def _edit_before(edit: EditStore, real_path: str, content: str) -> None:
-    """Record bytes before a write so undo can restore them."""
-    edit.before(real_path, content)
 
 
 def _undo_last(edit: EditStore) -> str:

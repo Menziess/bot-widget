@@ -318,7 +318,8 @@ class BotForm(unittest.TestCase):
         env = cleared[0].get("env") or {}
         self.assertNotIn("HARNESS_WORKSPACE", env)
         self.assertEqual(acp_bots.cycle("workspace_permission", "ask"), "allow")
-        self.assertEqual(acp_bots.cycle("workspace_permission", "allow-for-session"), "ask")
+        self.assertEqual(acp_bots.cycle("workspace_permission", "allow-for-session"), "allow_all")
+        self.assertEqual(acp_bots.cycle("workspace_permission", "allow_all"), "ask")
         self.assertEqual(acp_bots.normalise_workspace_permission("allowlist"), "allow")
 
 
