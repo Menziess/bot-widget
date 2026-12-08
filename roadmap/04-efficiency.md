@@ -582,3 +582,4 @@ Loop log (one line per cycle):
 - 2026-12-08 12:10 Batched eviction of old tool results (efficiency): dropped; cause: suite or ruff not green after the run: tests: Ran 1750 tests in 142.904s OK (skipped=2) | ruff: Found 1 error. [ba3aa4e]
 - 2026-12-08 12:34 Slim fixed toolset, pi-style (efficiency): dropped; cause: suite or ruff not green after the run: tests: Ran 1754 tests in 140.790s FAILED (failures=2, skipped=2) | ruff: All checks passed! [849c63d]
 - 2026-12-08 12:58 Slim fixed toolset, pi-style (efficiency): dropped; cause: suite or ruff not green after the run: tests: Ran 1745 tests in 139.139s FAILED (failures=3, skipped=2) | ruff: All checks passed! [06a979f]
+- 2026-12-08 13:55 Slim fixed toolset, pi-style (efficiency): dropped; cause: suite or ruff not green after the run: tests: Ran 1741 tests in 155.562s FAILED (failures=1, errors=1, skipped=2) | ruff: All checks passed! [20ffdb8]
