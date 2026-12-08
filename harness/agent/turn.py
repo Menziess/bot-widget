@@ -22,7 +22,10 @@ from harness.agent.tools import TOOL_OUTPUT
 # Words that own up to a failure: a closing message with one of them needs no second round.
 FAILURE_WORDS = re.compile(r"\b(fail|failed|error|unable|cannot|can't|could not|couldn't|not found)\b", re.IGNORECASE)
 # Closing words that promise work, or claim it was done. One list for every tool.
-PROMISE = re.compile(r"\b(let me|let's|i'll|i will|i'm going to|i am going to|ik ga|ik zal|laat me|laten we|ik doe het)\b")
+# "ik ga" is also "I'm going" (naar huis) and "I agree" (akkoord). Those are not a promise to use a tool.
+PROMISE = re.compile(
+    r"\b(let me|let's|i'll|i will|i'm going to|i am going to|ik zal|laat me|laten we|ik doe het|"
+    r"ik ga(?!\s+(?:naar|akkoord|ervan|weg|uit|mee|terug|samen|niet)\b))\b")
 DONE_CLAIM = re.compile(r"\b(done|written|created|executed|ran|gedaan|uitgevoerd|geïmplementeerd|geslaagd|slagen|gelukt|verwijderd|toegevoegd)\b")
 # A claim that something was written needs a tool in this turn that can write; the others need any tool.
 WRITE_CLAIM = re.compile(r"\b(wrote|written|saved|created|now contains|geschreven|opgeslagen|aangemaakt|aangepast|gewijzigd|toegevoegd|bevat nu)\b")
@@ -72,7 +75,8 @@ class Turn:
     skill_on: bool = False
     called: set[str] = field(default_factory=set)
     tool_failed: bool = False  # the step before this one called tools, and every one failed
-    earlier: tuple = ()  # the bot's earlier answers in this session
+    earlier: tuple = ()  # the bot's earlier answers in this session, oldest first
+    prior_user: str = ""  # the user message before this one, when there is one
 
 
 def call_key(call: dict) -> str:
@@ -111,17 +115,26 @@ class FailedToolGuard(Guard):
         return Nudge(FAILED_NUDGE) if turn.tool_failed and said and not FAILURE_WORDS.search(said) else None
 
 
+def _same_question(left: str, right: str) -> bool:
+    """The user asked this again, so the same answer is the right one."""
+    asked, before = left.strip().lower(), right.strip().lower()
+    if not asked or not before:
+        return False
+    return difflib.SequenceMatcher(None, asked, before).ratio() >= 0.8
+
+
 class RepeatGuard(Guard):
-    """The closing text is a replay of an earlier answer."""
+    """The closing text is a replay of an earlier answer to a different question."""
 
     name = "repeat"
 
     def review(self, turn, step):
         said = step.text.strip()
-        if len(said) < 25 or step.calls:
+        if len(said) < 25 or step.calls or _same_question(turn.user_text, turn.prior_user):
             return None
         for earlier_text in turn.earlier:
-            if difflib.SequenceMatcher(None, said, earlier_text).ratio() >= 0.9:
+            previous = earlier_text.strip()
+            if previous and difflib.SequenceMatcher(None, said, previous).ratio() >= 0.9:
                 return Nudge(REPEAT_NUDGE)
         return None
 

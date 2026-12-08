@@ -84,6 +84,11 @@ class Guards(unittest.TestCase):
         self.assertIsNone(
             Governor().review(turn(), step("Wil je dat ik het aanpas?")),
             "a question claims nothing")
+        for text in ("Ik ga naar huis.", "Ik ga ervan uit dat dit klopt.", "Ik ga akkoord.",
+                     "Ik ga niet wachten."):
+            with self.subTest(text=text):
+                self.assertIsNone(Governor().review(turn(), step(text)),
+                                  "movement, agreement, or a refusal is not a promise to use a tool")
 
     def test_a_skill_message_is_kept_even_when_it_is_sent_back(self):
         nudge = Governor().review(turn(skill_on=True), step("I looked."))
@@ -107,6 +112,16 @@ class Guards(unittest.TestCase):
 
         self.assertIsNone(Governor().review(turn("What is the temperature?"), step("It is 14 degrees.")),
                           "different text is not a replay")
+
+        status = "Nothing has changed since last time."
+        self.assertGreaterEqual(len(status), 25)
+        self.assertIsNone(
+            Governor().review(turn("Anything new?", earlier=(status,), prior_user="Anything new?"), step(status)),
+            "the same answer to the same question is not a replay")
+        self.assertIsNotNone(
+            Governor().review(turn("What did you change?", earlier=(status,), prior_user="Anything new?"),
+                              step(status)),
+            "the same answer after a new question is a replay")
 
     def test_each_guard_speaks_within_its_limit_so_a_turn_always_ends(self):
         governor = Governor()

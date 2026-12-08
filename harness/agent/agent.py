@@ -464,9 +464,12 @@ class LeanAgent:
     async def _answer(self, session_id: str, store: SessionStore) -> PromptResponse:
         skill_on = await self._offer_tools(session_id, store)
         offered = {name for name in self.tools.tools if self.tools.find(name) is not None}
+        history = store.messages(limit=12)
+        earlier_users = [m["text"] for m in history if m["role"] == "user"]
         turn = Turn(user_text=next(
             (m["text"] for m in reversed(store.messages()) if m["role"] in ("user", "notice")), ""),
-                    earlier=tuple(m["text"] for m in store.messages(limit=12) if m["role"] == "bot"),
+                    earlier=tuple(m["text"] for m in history if m["role"] == "bot"),
+                    prior_user=earlier_users[-2] if len(earlier_users) >= 2 else "",
                     offered=offered, skill_on=skill_on)
         governor = Governor()
         required = ""
