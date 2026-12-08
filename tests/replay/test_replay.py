@@ -90,9 +90,11 @@ class Replay(unittest.IsolatedAsyncioTestCase):
                     fixture = json.load(fh)
                 bubble = fixture["bubble"]
                 self.assertEqual(play(fixture["steps"], ("done",) if fixture.get("skill") else ()), bubble)
+                # Progress before a tool call is not the answer. `agent` is that closing text when it differs.
+                shown = fixture.get("agent", bubble)
                 text, chunks = await self._run(fixture)
-                self.assertEqual(text, bubble)
-                self.assertEqual(widget_text(chunks), bubble)
+                self.assertEqual(text, shown)
+                self.assertEqual(widget_text(chunks), shown)
                 if len(fixture["steps"]) == 1 and not fixture.get("skill") and not any(event.get("kind") == "nudge" for step in fixture["steps"] for event in step):
                     raw = [event["text"] for step in fixture["steps"] for event in step
                            if event.get("kind") in ("text", "final")]
