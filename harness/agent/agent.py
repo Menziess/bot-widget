@@ -509,7 +509,7 @@ class LeanAgent:
             await self._usage(session_id, store)
             for _step in range(max_steps):
                 steps += 1
-                step = await self._step(session_id, messages, usage, governor.nudged, required)
+                step = await self._step_or_retry_stall(session_id, messages, usage, governor.nudged, required)
                 required = ""
                 cancelled = cancelled or step.cancelled
                 last = {"finish": step.finish, "calls": len(step.calls), "thought_chars": step.thought_chars,
@@ -579,6 +579,13 @@ class LeanAgent:
             # and retry once. If the retry also fails, fall through to the refusal path below.
             err_text = str(error)
             retryable = err_text.startswith(("HTTP 429:", "HTTP 400:", "HTTP 422:", "HTTP 5"))
+
+            if err_text.startswith("The model sent no data"):
+                stalled = f"The model stopped answering ({err_text}). I stopped this turn; say continue to try again."
+                await self._chunk(session_id, "agent", stalled, uuid.uuid4().hex)
+                store.add("bot", stalled)
+                return PromptResponse(stop_reason="end_turn")
+
             if retryable and store.count() >= 4:
                 older = store.messages()[:4]  # oldest two turns (user+bot pairs = 4 messages)
                 if len(older) == 4:
@@ -600,7 +607,7 @@ class LeanAgent:
                         # Rebuild the message list with the condensed history.
                         messages = context.build(store, self.bot, model=self.model, workspace=self._workspace)
                         # Retry once.
-                        step = await self._step(session_id, messages, usage, governor.nudged, required)
+                        step = await self._step_or_retry_stall(session_id, messages, usage, governor.nudged, required)
                         cancelled = cancelled or step.cancelled
                         last = {"finish": step.finish, "calls": len(step.calls), "thought_chars": step.thought_chars,
                                 "text_tail": step.text[-200:], "condensed": True}
@@ -1590,6 +1597,15 @@ class LeanAgent:
             self._stops.pop(session_id, None)
             self._queues.pop(session_id, None)
             self._replies.pop(session_id, None)
+
+    async def _step_or_retry_stall(self, session_id: str, messages: list, usage: dict, nudged: bool, tool: str = "") -> Step:
+        """One step; a silent model gets exactly one more try before the error goes on."""
+        try:
+            return await self._step(session_id, messages, usage, nudged, tool)
+        except ModelError as error:
+            if not str(error).startswith("The model sent no data"):
+                raise
+        return await self._step(session_id, messages, usage, nudged, tool)
 
     async def _step(self, session_id: str, messages: list, usage: dict, nudged: bool, tool: str = "") -> Step:
         """One request to the model, read to its end. The reasoning goes out as it comes; the rest is kept, because
