@@ -60,7 +60,7 @@ from harness.agent.workspace import (
 )
 from harness.stream_text import fold_chunk, note_raw
 
-MAX_STEPS = 30  # default for HARNESS_MAX_STEPS: a tool loop that never settles must still end the turn
+MAX_STEPS = 100  # default for HARNESS_MAX_STEPS: a tool loop that never settles must still end the turn
 SEARCH_STEPS = 10  # default for HARNESS_SEARCH_STEPS: this many steps of only searches in a row end the turn; 0 is off
 LOOP_REPEATS = 3  # default for HARNESS_LOOP_REPEATS: the same call with the same arguments this many times in a row
 # A skill is over when the model calls one of these. A message that ends without a call (a bare "let me look") gets

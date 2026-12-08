@@ -40,8 +40,8 @@ class Steps(unittest.IsolatedAsyncioTestCase):
         text = "".join(u.content.text for _s, u in conn.updates if isinstance(u, AgentMessageChunk))
         return agent, model, text
 
-    def test_default_is_thirty_and_not_six(self):
-        self.assertEqual(agent_module.MAX_STEPS, 30)
+    def test_default_is_one_hundred(self):
+        self.assertEqual(agent_module.MAX_STEPS, 100)
 
     async def test_a_long_task_of_different_calls_runs_past_six_steps(self):
         scripts = [[("tool_calls", [_call(i, n=i)]), ("finish", "tool_calls")] for i in range(10)]
