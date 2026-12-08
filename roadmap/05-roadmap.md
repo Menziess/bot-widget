@@ -41,7 +41,7 @@ Rather than touching the face code, the adapter should hide behind the calls lis
 
 ### 2. Lean agent v0, two to three days
 
-**Status: Done 2026-10-30. Sqlite store per bot, `usage.jsonl`. The default model is now a local llama.cpp on :8081.**
+**Status: Done 2026-10-30. Sqlite store per bot, `usage.jsonl`. The default model is now a local llama.cpp on :8080.**
 
 An ACP agent with the chat completions adapter, no tools, a sqlite session store and a usage log.
 

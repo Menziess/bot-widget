@@ -1,5 +1,7 @@
 # Open backlog, 2026-12-07
 
+Audited against the code on 2026-12-08; statuses below are updated where the code shows otherwise.
+
 This is the single list of open bot-widget items as of 2026-12-07, collected from General's history (memory, earlier conversations with Stefan, and the roadmap already on `main`). Items already written up in another roadmap file are linked, not rewritten. Only items with a source are listed.
 
 ## In progress
@@ -10,7 +12,7 @@ The local lean agent should work through a task list on its own, one task at a t
 
 Source: Stefan, 2026-12-07 (t1354u). `/tasks` was earlier queued on its own as bui23 under t1336u, and was folded into this block.
 
-Status: in progress. Builder is writing the design into [07-autonomy.md](07-autonomy.md) (a new section 6) plus failing tests. Do not edit that file while this block runs.
+Status: built on `main` (checked 2026-12-08). The design is section 6 of [07-autonomy.md](07-autonomy.md); `harness/agent/tasks.py` (TaskRunner, TaskStore, notify_command) is wired into the agent (`_adopt_tasks`, `kick_tasks`), `/tasks` lives in `botwidget/tasks_cmd.py`, the PC CLI in `botwidget/task_cli.py`; 19 tests pass (`tests/test_tasks.py`, `test_tasks_cli.py`, `test_tasks_notify.py`). The old warning not to edit 07-autonomy.md applied while the Builder block ran; it is stale now the code is on `main`.
 
 ### Lean-loop nudge ablation
 
@@ -78,7 +80,7 @@ The lean agent can only list and read already-open Chrome tabs (`browser_tabs`, 
 
 Source: Stefan, 2026-12-07 (t1351u). He asked whether the bot can already drive the browser; this was the lowest-priority point of the seven.
 
-Status: open. Already specified, in his earlier order, under "Feature requests, 2026-11-17" in [05-roadmap.md](05-roadmap.md) and in [browser-choice.md](browser-choice.md).
+Status: open, with groundwork. `harness/browser_local.py` already has a CDP layer with `click_text`, `goto_url`, `screenshot` and `page_fetch`; what is missing is exposing them as agent tools — `harness/agent/tools.py` offers only `browser_tabs` and `browser_read`. Already specified, in his earlier order, under "Feature requests, 2026-11-17" in [05-roadmap.md](05-roadmap.md) and in [browser-choice.md](browser-choice.md).
 
 ## Other open items
 
@@ -88,8 +90,8 @@ These stay in their own files. Status reflects what General's history and `main`
 
 - Remaining 07-autonomy wishes after confirm (`3fb6f41`), feedback (`076caae`) and vault (`4ad9f7a`): suggest a widget action (wish 3); long-running goals without slash commands, stall detection and a report (wish 4, overlaps bui25); self-wake routines and a watchdog (wish 2). The intro line in [07-autonomy.md](07-autonomy.md) still says nothing in that file is built, which is stale. Source: Stefan, 2026-11-24 (t1141u); status as of 2026-11-27 in General's notes. Status: open, except the three blocks already on `main`.
 - Open items in [05-roadmap.md](05-roadmap.md), including: other browsers; open points on browser-use over MCP; a permanent Chrome Allow; a bot that repeats a stale failed tool result; Linux and Windows Chrome port lookup (tried on macOS only); bringing a window to the front; doing what a user does (controls by name, menus, Spaces and displays, an app allow/refuse list); Windows and Linux computer use (Wayland still waits on `ydotool`); the in-widget PolicyKit consent dialog (`CONSENT`); a write inside an already-allowed student tree that still raises the approval bubble; eyes for love; macOS naming a checkout run as `python3.xx`; `start_stack` still asking whether to start OrbStack; `ask_before_irreversible` not holding in the prompt; the first-run face still showing install instructions after a connection already exists; a hosted model not yet measured behind both OpenBot and the lean agent; Claude Code and Codex not tried; phase 6 self-modify (not started); and the open decisions at the end of that file. Source: the dated sections in that file, and Stefan's asks on 2026-11-17, 2026-11-21, 2026-11-26, 2026-11-30 and 2026-12-04. Status: open, as written there.
-- Model providers and a subscription login (Copilot device flow) are still described as open in [05-roadmap.md](05-roadmap.md) (2026-11-23). `botwidget/acp_bots.py` now lists Anthropic and GitHub Models, so that part of the note may have landed. Status: unclear for the connection form; the Copilot device flow is still open as written there.
-- Seed leftovers and later research in [04-efficiency.md](04-efficiency.md): `Tools.hide` per turn is still not built; the Qwen4 OpenCode/Hermes adapter re-measure waits for a finetune release (Stefan, 2026-12-04); after the current ablation come the later gated items in that file (empty `new_string` edit, unchanged-read stub, sampler params, batched eviction, slim toolset, whitespace-tolerant edit, failure-feedback descriptions) and the server tests in a held window. Compress tool output, raw transcript next to condensation, and the coding-fix suite were tried and given up; they are not open. Source: Stefan via General, 2026-12-04 and 2026-12-06, and the loop log in that file. Status: open or waiting, as written there.
+- Model providers and a subscription login (Copilot device flow) are still described as open in [05-roadmap.md](05-roadmap.md) (2026-11-23). Checked 2026-12-08: GitHub Models and Anthropic are in the connection form (`botwidget/acp_bots.py:213-214`), so that part has landed. Status: the Copilot device flow is still open as written there.
+- Seed leftovers and later research in [04-efficiency.md](04-efficiency.md): the `Tools.hide` mechanism exists (`harness/agent/tools.py:381`, called every turn for `skill_deny` in `harness/agent/agent.py:455`) but the efficiency use from 04-efficiency item 11 — hiding tools the turn cannot need — is still not built; the Qwen4 OpenCode/Hermes adapter re-measure waits for a finetune release (Stefan, 2026-12-04); after the current ablation come the later gated items in that file (empty `new_string` edit, unchanged-read stub, sampler params, batched eviction, slim toolset, whitespace-tolerant edit, failure-feedback descriptions) and the server tests in a held window. Compress tool output, raw transcript next to condensation, and the coding-fix suite were tried and given up; they are not open. Source: Stefan via General, 2026-12-04 and 2026-12-06, and the loop log in that file. Status: open or waiting, as written there.
 
 ### Not yet written up elsewhere
 
