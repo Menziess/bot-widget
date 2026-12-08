@@ -133,7 +133,8 @@ class Approval(unittest.IsolatedAsyncioTestCase):
         self.assertIn("declined", result)
         self.assertEqual(self.backend.calls, [])
         options = self.agent.conn.permission_requests[0]["options"]
-        self.assertEqual([option.option_id for option in options], ["allow", "decline"])
+        self.assertEqual([(option.option_id, option.name) for option in options],
+                         [("allow", "Allow"), ("allow_always", "Session"), ("decline", "Decline")])
 
     async def test_the_bubble_accept_calls_the_backend(self):
         """Should call the backend after Accept."""
@@ -176,8 +177,20 @@ class Approval(unittest.IsolatedAsyncioTestCase):
                  "arguments": json.dumps({"x": 3, "y": 4, "button": "left"})}}
         self.agent.conn.permission_requests.clear()
         await self.agent._use_tool("s", self.store, click)
-        self.assertEqual([option.option_id for option in self.agent.conn.permission_requests[0]["options"]],
-                         ["allow", "decline"])
+        self.assertEqual([(option.option_id, option.name) for option in self.agent.conn.permission_requests[0]["options"]],
+                         [("allow", "Allow"), ("allow_always", "Session"), ("decline", "Decline")])
+
+    async def test_session_covers_a_tool_until_an_hour_passes_without_it(self):
+        from unittest import mock
+
+        from harness.agent import workspace
+        self.agent.rules.allow_for_session("computer_click")
+        self.assertTrue(self.agent.rules.decide(["computer_click"], session=False))
+        later = workspace.time.monotonic() + workspace.SESSION_IDLE_S - 1
+        with mock.patch.object(workspace.time, "monotonic", return_value=later):
+            self.assertTrue(self.agent.rules.decide(["computer_click"], session=False), "use renews it")
+        with mock.patch.object(workspace.time, "monotonic", return_value=later + workspace.SESSION_IDLE_S + 1):
+            self.assertIsNone(self.agent.rules.decide(["computer_click"], session=False))
 
     async def test_an_accepted_window_state_reaches_the_backend_and_a_decline_does_not(self):
         result = await self._call("computer_window", {"app": "Chrome", "state": "minimize"}, allow=True)

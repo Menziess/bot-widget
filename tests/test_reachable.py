@@ -2297,13 +2297,20 @@ class OffscreenCalls(unittest.TestCase):
         home._working = False
         home.acp = link
         link.stopped = False
-        link._active = True
+        link._active = False
         link.sent.clear()
         home._poll_timer.stop()
         with mock.patch("botwidget.qt_ui.face.threading.Thread", Now):
             home.on_user_message("hello")
         self.assertTrue(link.resumed)
         self.assertEqual(link.sent, ["hello"])
+        home._outbox.items.clear()
+        home._sending = False
+        link._active = True
+        home.on_user_message("second")
+        self.assertEqual(link.sent, ["hello"], "a turn still runs on the link: the message waits")
+        self.assertEqual([item["text"] for item in home._queue], ["second"])
+        home._queue.clear()
         self.assertTrue(any(item.get("role") == "user" and item.get("text") == "hello" for item in home._local))
         self.assertTrue(home._poll_timer.isActive())
         home._poll_timer.stop()

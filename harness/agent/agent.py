@@ -979,7 +979,8 @@ class LeanAgent:
                 return result
             if not remembered:
                 rules, save = self._always(name, arguments, no=bool(secrets) or verdict is False)
-                choice = await self._ask_choice(session_id, call["id"], title, ", ".join(rules))
+                choice = await self._ask_choice(session_id, call["id"], title, ", ".join(rules),
+                                                session=name.startswith("computer_") and name != "computer_window")
                 if not choice:
                     await self._tool_call(session_id, call["id"], title, "completed", "failed")
                     return self._note_tool(store, name, "declined by the user; nothing was done",
@@ -1397,7 +1398,7 @@ class LeanAgent:
                 return [], None
             return [rule], lambda: self.rules.remember(rule, persist=True)
         if name.startswith("computer_"):
-            return [], None
+            return [name], lambda: self.rules.allow_for_session(name)
         if name in ("shell", "shell_background"):
             command = str(arguments.get("command") or "")
             extra, blocked = self._shell_hooks(arguments) if name == "shell_background" else ([], False)
@@ -1504,14 +1505,16 @@ class LeanAgent:
         raw = suggest_prefixes(command, getattr(self.tools, "workspace", "") or "", self.shell_readonly_free)
         return [prefix for prefix in raw if not self._shell_rule_covers(prefix)]
 
-    async def _ask_choice(self, session_id: str, call_id: str, title: str, always_prefix: str = "") -> str:
-        """'allow', 'allow_always' (only offered with a prefix to save) or '' for anything else."""
+    async def _ask_choice(self, session_id: str, call_id: str, title: str, always_prefix: str = "",
+                          session: bool = False) -> str:
+        """'allow', 'allow_always' (only offered with a prefix to save) or '' for anything else. With session the
+        saved choice lasts for the session (SESSION_IDLE_S), and the button says so."""
         if self.conn is None:
             return ""
         options = [PermissionOption(option_id="allow", name="Allow", kind="allow_once")]
         if always_prefix:
-            options.append(PermissionOption(option_id="allow_always", name=f"Always allow `{always_prefix}`",
-                                            kind="allow_always"))
+            options.append(PermissionOption(option_id="allow_always", kind="allow_always",
+                                            name="Session" if session else f"Always allow `{always_prefix}`"))
         options.append(PermissionOption(option_id="decline", name="Decline", kind="reject_once"))
         response = await self.conn.request_permission(
             session_id=session_id,

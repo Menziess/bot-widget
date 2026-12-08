@@ -180,12 +180,13 @@ class H7DiffAsk(unittest.IsolatedAsyncioTestCase):
             await agent._use_tool(session_id, store, call(name, **make(2)))
             self.assertEqual(len(conn.permission_requests), before + 1, f"{name}: the repository is allowed for it")
 
-    async def test_computer_control_and_a_call_a_rule_forbids_never_offer_always_allow(self):
+    async def test_computer_control_offers_session_and_a_call_a_rule_forbids_never_offers_always_allow(self):
         agent = LeanAgent("test-no-always", ScriptModel(), folder=self.folder)
         agent.tools = Tools("", set(), workspace=self.workspace, permission="ask")
-        self.assertEqual(agent._always("computer_click", {"x": 1, "y": 2})[0], [])
-        self.assertEqual(agent._always("computer_type", {"text": "hi"})[0], [])
-        self.assertEqual(agent._always("computer_drag", {"x": 1, "y": 2, "to_x": 3, "to_y": 4})[0], [])
+        self.assertEqual(agent._always("computer_click", {"x": 1, "y": 2})[0], ["computer_click"])
+        self.assertEqual(agent._always("computer_type", {"text": "hi"})[0], ["computer_type"])
+        self.assertEqual(agent._always("computer_drag", {"x": 1, "y": 2, "to_x": 3, "to_y": 4})[0], ["computer_drag"])
+        self.assertEqual(agent._always("computer_click", {"x": 1, "y": 2}, no=True)[0], [])
         self.assertEqual(agent._always("computer_window", {"app": "Firefox", "state": "maximize"})[0],
                          ["computer_window Firefox maximize"])
         self.assertEqual(agent._always("computer_window", {"app": "Google Chrome", "state": "move"})[0],

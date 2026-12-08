@@ -4178,7 +4178,7 @@ class BubbleHover(unittest.TestCase):
         self.window._set_attention(self.attention(approvals=[plain]))
         self.window._sync_bubble(self.face.latest_chat("t"), force=True)
         self.assertEqual(action_labels(self.window.bubble._control_widgets), ["Accept", "Decline"])
-        offered = {"requestId": "p2", "reason": "shell git status", "always": True}
+        offered = {"requestId": "p2", "reason": "shell git status", "always": "Always allow"}
         self.window._set_attention(self.attention(approvals=[offered]))
         self.window._sync_bubble(self.face.latest_chat("t"), force=True)
         buttons = self.window.bubble._control_widgets

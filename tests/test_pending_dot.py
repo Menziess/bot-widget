@@ -111,7 +111,7 @@ class PendingDot(unittest.TestCase):
         self.window._sync_bubble({"messages": [], "activity": "reading"}, force=True)
         self.app.processEvents()
         self.assertEqual(action_labels(self.window.bubble._control_widgets), ["Accept", "Decline"])
-        offered = {"requestId": "p2", "reason": "shell git status", "always": True}
+        offered = {"requestId": "p2", "reason": "shell git status", "always": "Always allow"}
         self.window._set_attention({"prompts": [], "approvals": [offered], "browserTakeovers": []})
         self.window._sync_bubble({"messages": [], "activity": "reading"}, force=True)
         self.app.processEvents()

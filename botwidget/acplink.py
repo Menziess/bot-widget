@@ -199,7 +199,7 @@ class AcpLink:
         self._history: list[dict] = []
         self._asks = 0
         self._approvals = {}
-        self._always = set()  # request ids whose prompt offered allow_always
+        self._always = {}  # request id -> label of the allow_always button the prompt offered
         self._decisions = {}  # request id -> (future on the agent's loop, title)
         self._commands = ()  # (name, description) from available_commands_update
         self._client = None
@@ -297,7 +297,7 @@ class AcpLink:
 
     def _approval_rows(self) -> list:
         """Caller holds the lock. always is true only when the agent offered to remember the command."""
-        return [{"requestId": rid, "reason": title, "always": rid in self._always}
+        return [{"requestId": rid, "reason": title, "always": self._always.get(rid, "")}
                 for rid, title in self._approvals.items()]
 
     def _changed(self) -> None:
@@ -314,7 +314,7 @@ class AcpLink:
             if pending is None:
                 return False
             self._approvals.pop(request_id, None)
-            self._always.discard(request_id)
+            self._always.pop(request_id, None)
         future, title = pending
         if accept == "allow_always":
             decision, result = "allow_always", "allow_always"
@@ -611,11 +611,11 @@ class AcpLink:
         request_id = f"acp-{self._asks}-{round(time.time() * 1000)}"
         self._asks += 1
         future = self._loop.create_future()
-        offered = any(getattr(option, "kind", "") == "allow_always" for option in options or ())
+        offered = next((option for option in options or () if getattr(option, "kind", "") == "allow_always"), None)
         with self._lock:
             self._approvals[request_id] = title
-            if offered:
-                self._always.add(request_id)
+            if offered is not None:
+                self._always[request_id] = "Session" if getattr(offered, "name", "") == "Session" else "Always allow"
             self._decisions[request_id] = (future, title)
         self._changed()
         try:
@@ -624,7 +624,7 @@ class AcpLink:
             with self._lock:
                 self._decisions.pop(request_id, None)
                 self._approvals.pop(request_id, None)
-                self._always.discard(request_id)
+                self._always.pop(request_id, None)
                 self._note = "No answer in time, so the action was declined."
             approvals.record(title, "declined", "timeout", "")
             return False

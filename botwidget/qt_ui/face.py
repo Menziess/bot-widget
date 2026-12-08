@@ -111,8 +111,7 @@ CLICK_SLOP = 5
 CUSTOM_SUFFIX = "_custom"
 RETRY_NOTE = "No connection to OpenBot — retrying…"
 REFUSED_NOTE = "I couldn't send that. OpenBot answered: {why}."
-GROK_REFUSED_NOTE = "I couldn't send that. {why}."
-HERMES_REFUSED_NOTE = "I couldn't send that. {why}."
+PLAIN_REFUSED_NOTE = "I couldn't send that. {why}."
 # OpenBot only opens its local API once this switch is on, per bot.
 AUTOMATION_NOTE = ("OpenBot's local API is off for {name}. In OpenBot open {name}'s settings and turn on "
                    '"Local scripts"; messages wait here until then.')
@@ -1393,6 +1392,11 @@ class FaceWindow(QWidget):
         else:
             self.bubble.close_bubble("unpin")
 
+    def _turn_running(self) -> bool:
+        """The bot is busy: it shows activity, or its link still has a turn that shows none yet. A message sent in that
+        gap would be refused, so it waits in the queue."""
+        return self._working or bool(self.link and self.link.active())
+
     def awaiting(self) -> bool:
         """A message of yours is on its way or being answered: the bubble stays until the answer is in."""
         return self._working or self._sending or bool(self._outbox.items)
@@ -1933,7 +1937,7 @@ class FaceWindow(QWidget):
         if not files and text.strip().lower() == "/demo":
             self._start_demo()
             return
-        if self._working:
+        if self._turn_running():
             self._queue.insert(0 if asking else len(self._queue),
                                {"text": text, "files": files, "id": uuid.uuid4().hex[:8]})
             self._sync_bubble(self._latest(), force=True, replace_menu=self.bubble.commands_held())
@@ -1983,11 +1987,11 @@ class FaceWindow(QWidget):
 
     def _next_queued(self):
         """The turn is over: the oldest queued message goes out, and the next waits for that turn to finish."""
-        if self._working:
+        if self._turn_running():
             self._queue_hold = False
         elif self._queue_hold and time.monotonic() > self._queue_hold_until:
             self._queue_hold = False
-        if self._working or self._queue_hold or not self._queue or self._sending or self._outbox.items:
+        if self._turn_running() or self._queue_hold or not self._queue or self._sending or self._outbox.items:
             return
         item = self._queue.pop(0)
         self._queue_hold, self._queue_hold_until = True, time.monotonic() + QUEUE_HOLD_S
@@ -2055,6 +2059,7 @@ class FaceWindow(QWidget):
         if known - {item.get("requestId") for kind in ("prompts", "approvals", "browserTakeovers")
                     for item in self._attention.get(kind) or []}:
             self._think_quiet = False  # something new waits for you: the cloud that closed itself opens again
+            play_sound()
         self._attention = data
         self._answers = {rid: answers for rid, answers in self._answers.items() if rid in known}
         self._answering &= known
@@ -2119,7 +2124,7 @@ class FaceWindow(QWidget):
                     blocks.append(status_block(approval[field]))
             if approval.get("command"):
                 blocks.append(code_block([approval["command"]]))
-            answers = [("Accept", "accept")] + ([("Always allow", "always")] if approval.get("always") else []) \
+            answers = [("Accept", "accept")] + ([(approval["always"], "always")] if approval.get("always") else []) \
                 + [("Decline", "decline")]
             blocks.append(actions_block([(label, f"approve/{approval['requestId']}/{answer}")
                                          for label, answer in answers]))
@@ -2300,7 +2305,7 @@ class FaceWindow(QWidget):
                 if item is not None:
                     self._local.append({"role": "user", "text": item["text"], "until": time.monotonic() + 60,
                                         "refusal": True})
-                note = GROK_REFUSED_NOTE if self.grok else (HERMES_REFUSED_NOTE if self.hermes else REFUSED_NOTE)
+                note = REFUSED_NOTE if not (self.grok or self.hermes or self.link) else PLAIN_REFUSED_NOTE
                 self._local.append({"role": "bot", "until": time.monotonic() + 60, "refusal": True,
                                     "text": note.format(why=error)})
             else:

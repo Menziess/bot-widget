@@ -880,6 +880,9 @@ def migrate_approved(path: str) -> None:
     save_approvals(path, data)
 
 
+SESSION_IDLE_S = 3600  # a "Session" approval ends after this long without a call it covered
+
+
 class ApproveRules:
     """What a tool call may do without asking, in the style of Copilot's autoApprove.
 
@@ -894,6 +897,10 @@ class ApproveRules:
         self.bot = bot
         self.config = config or {}
         self.session: list[str] = []
+        self.chosen: dict[str, float] = {}  # rule -> when it last covered a call: what "Session" was chosen for
+
+    def allow_for_session(self, rule: str) -> None:
+        self.chosen[rule] = time.monotonic()
 
     def _rules(self) -> dict:
         data = load_approvals(self.path)  # an edit made in the widget counts at once
@@ -907,8 +914,16 @@ class ApproveRules:
         if any(allowed is False and rule_matches(pattern, text)
                for pattern, allowed in rules.items() for text in texts):
             return False
-        covering = [p for p, allowed in rules.items() if allowed is True] + (self.session if session else [])
-        return True if all(any(rule_matches(p, text) for p in covering) for text in texts) else None
+        now = time.monotonic()
+        self.chosen = {p: seen for p, seen in self.chosen.items() if now - seen < SESSION_IDLE_S}
+        covering = [p for p, allowed in rules.items() if allowed is True] + (self.session if session else []) \
+            + list(self.chosen)
+        if not all(any(rule_matches(p, text) for p in covering) for text in texts):
+            return None
+        for p in self.chosen:
+            if any(rule_matches(p, text) for text in texts):
+                self.chosen[p] = now
+        return True
 
     def remember(self, prefix: str, persist: bool) -> None:
         if not prefix:
