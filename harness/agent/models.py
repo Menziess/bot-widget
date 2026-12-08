@@ -242,6 +242,8 @@ class ChatCompletions:
             raise http_error(error, self.api_key) from error
         except urllib.error.URLError as error:
             raise ModelError(f"cannot reach {self.base_url}: {error.reason}") from error
+        except TimeoutError as error:
+            raise ModelError(f"The model sent no data for {self.timeout:g} s") from error
 
     def complete(self, messages: list[dict]) -> str:
         """The whole answer at once; for a background summary, where streaming buys nothing."""
@@ -376,6 +378,8 @@ class AnthropicMessages:
             raise http_error(error, self.api_key) from error
         except urllib.error.URLError as error:
             raise ModelError(f"cannot reach {self.base_url}: {error.reason}") from error
+        except TimeoutError as error:
+            raise ModelError(f"The model sent no data for {self.timeout:g} s") from error
 
     def complete(self, messages: list[dict]) -> str:
         request = self._request(self._body(messages, False, None))
@@ -406,12 +410,13 @@ def from_environment(env=None):
     always the bot's own: none is built in."""
     import os
     env = env or os.environ
+    stall = float(env.get("HARNESS_STALL_SECONDS") or 120)
     if api_kind(env.get("HARNESS_MODEL_BASE_URL") or "", env.get("HARNESS_MODEL_PROVIDER") or "") == "anthropic":
         return AnthropicMessages(env.get("HARNESS_MODEL") or "", env.get("HARNESS_MODEL_API_KEY") or "",
-                                 env.get("HARNESS_MODEL_BASE_URL") or ANTHROPIC_URL)
+                                 env.get("HARNESS_MODEL_BASE_URL") or ANTHROPIC_URL, timeout=stall)
     # The default is the llama.cpp server the README starts: port 8081, model name "local". A bot
     # that points elsewhere sets HARNESS_MODEL_BASE_URL; the precheck then says plainly when nothing
     # answers there, instead of a turn that hangs.
     base = env.get("HARNESS_MODEL_BASE_URL") or "http://127.0.0.1:8081/v1"
     return ChatCompletions(base, env.get("HARNESS_MODEL") or "local",
-                           env.get("HARNESS_MODEL_API_KEY") or "")
+                           env.get("HARNESS_MODEL_API_KEY") or "", timeout=stall)
