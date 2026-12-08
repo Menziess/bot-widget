@@ -119,35 +119,37 @@ async def _live_short_answer(model, seed=None) -> dict:
 
 async def _live_tool_read(model, seed=None) -> dict:
     folder = tempfile.mkdtemp()
-    try:
-        target = os.path.join(folder, "data.txt")
-        with open(target, "w") as fh:
-            fh.write("CORAL-TREE-19\nSome data.\n")
-        agent = LeanAgent("Bench", model, folder=folder, tools=Tools("", workspace=folder))
-        session = (await agent.new_session(".")).session_id
-        answer, path_steps = await _run_turn(
-            agent, session,
-            "Use your tools to read data.txt in the workspace and tell me the exact code written there.")
-        ok = "CORAL-TREE-19" in (answer or "")
-        return _metrics(folder, ok, answer, path_steps,
-                        "" if ok else "expected CORAL-TREE-19 in the answer")
-    finally:
-        _cleanup(folder, locals().get("agent"))
+    with mock.patch.dict(os.environ, {"HARNESS_MEMORY_DIR": os.path.join(folder, "memory")}):
+        try:
+            target = os.path.join(folder, "data.txt")
+            with open(target, "w") as fh:
+                fh.write("CORAL-TREE-19\nSome data.\n")
+            agent = LeanAgent("Bench", model, folder=folder, tools=Tools("", workspace=folder))
+            session = (await agent.new_session(".")).session_id
+            answer, path_steps = await _run_turn(
+                agent, session,
+                "Use your tools to read data.txt in the workspace and tell me the exact code written there.")
+            ok = "CORAL-TREE-19" in (answer or "")
+            return _metrics(folder, ok, answer, path_steps,
+                            "" if ok else "expected CORAL-TREE-19 in the answer")
+        finally:
+            _cleanup(folder, locals().get("agent"))
 
 
 async def _live_topic_switch_recall(model, seed=None) -> dict:
     folder = tempfile.mkdtemp()
-    try:
-        agent = LeanAgent("Bench", model, folder=folder, tools=Tools("", workspace=folder))
-        session = (await agent.new_session(".")).session_id
-        await _run_turn(agent, session, "Please remember: my mascot name is Coral.")
-        await _run_turn(agent, session, "Quick cooking question: how many minutes do you boil spaghetti? One sentence.")
-        answer, path_steps = await _run_turn(agent, session, "What is my mascot name? Answer with the name only.")
-        ok = "Coral" in (answer or "")
-        return _metrics(folder, ok, answer, path_steps,
-                        "" if ok else "expected Coral in the answer")
-    finally:
-        _cleanup(folder, locals().get("agent"))
+    with mock.patch.dict(os.environ, {"HARNESS_MEMORY_DIR": os.path.join(folder, "memory")}):
+        try:
+            agent = LeanAgent("Bench", model, folder=folder, tools=Tools("", workspace=folder))
+            session = (await agent.new_session(".")).session_id
+            await _run_turn(agent, session, "Please remember: my mascot name is Coral.")
+            await _run_turn(agent, session, "Quick cooking question: how many minutes do you boil spaghetti? One sentence.")
+            answer, path_steps = await _run_turn(agent, session, "What is my mascot name? Answer with the name only.")
+            ok = "Coral" in (answer or "")
+            return _metrics(folder, ok, answer, path_steps,
+                            "" if ok else "expected Coral in the answer")
+        finally:
+            _cleanup(folder, locals().get("agent"))
 
 
 def _seed_long_thread(folder: str, summary: str | None = None) -> SessionStore:

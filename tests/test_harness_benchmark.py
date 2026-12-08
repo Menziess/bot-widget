@@ -6,6 +6,7 @@ or builds context from a seeded SessionStore directly.
 
 import json
 import os
+import shutil
 import sys
 import tempfile
 import unittest
@@ -171,6 +172,32 @@ class TestCLI(unittest.TestCase):
         self.assertTrue(by_id["short_answer"]["ok"], by_id["short_answer"].get("reason"))
         self.assertGreaterEqual(by_id["short_answer"]["output_tokens"], 0)
         self.assertIn("summary", report)
+
+    def test_live_tasks_isolate_memory(self):
+        """The topic-switch task writes memory into its own folder, not the real user dir."""
+        import asyncio
+        from unittest import mock
+
+        from harness.benchmark_live import _live_topic_switch_recall
+
+        sentinel = tempfile.mkdtemp()
+        self.addCleanup(shutil.rmtree, sentinel, True)
+
+        # ScriptModel that calls memory_write on its first step.
+        model = benchmark.ScriptModel([
+            [("tool_calls", [{"id": "c1", "type": "function", "function": {
+                "name": "memory_write",
+                "arguments": json.dumps({"text": "The user's mascot name is Coral."})}}]),
+             ("finish", "tool_calls")],
+            [("text", "Done."), ("finish", "stop")],
+        ] * 3)
+
+        with mock.patch.dict(os.environ, {"HARNESS_MEMORY_DIR": sentinel}):
+            asyncio.run(_live_topic_switch_recall(model))
+
+        # The task must have redirected memory to its own folder, so the sentinel stays empty.
+        self.assertEqual(os.listdir(sentinel), [],
+                         "memory_write should not reach HARNESS_MEMORY_DIR set by the test")
 
 
 class TestNoNetworkAndNoKeys(unittest.TestCase):
