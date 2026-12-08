@@ -944,6 +944,10 @@ class DirectClient(unittest.IsolatedAsyncioTestCase):
         missing = await client.request_permission("s", type("T", (), {"title": "shell git"})(),
                                                   [Option("allow", "allow_once"), Option("decline", "reject_once")])
         self.assertEqual(getattr(missing.outcome, "outcome", ""), "cancelled")
+        client.allow = lambda _title, _options=(): "timeout"
+        silent = await client.request_permission("s", type("T", (), {"title": "shell git"})(), offered)
+        self.assertEqual(getattr(silent.outcome, "outcome", ""), "cancelled")
+        self.assertEqual(silent.field_meta, {"timeout": True}, "silence is not a refusal")
         client.allow = lambda _title, _options=(): True
         only_always = await client.request_permission(
             "s", type("T", (), {"title": "shell git"})(), [Option("keep", "allow_always")])

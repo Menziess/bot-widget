@@ -536,7 +536,7 @@ class AcpTurns(unittest.TestCase):
             link._save_session("abc")
         with mock.patch.object(acplink, "PERMISSION_WAIT_S", 0.05):
             answered = asyncio.run_coroutine_threadsafe(link._ask("Write"), link._loop).result(2)
-        self.assertFalse(answered)
+        self.assertEqual(answered, "timeout")
         self.assertIn("No answer", link.note())
 
     def test_closing_a_client_that_fails_still_stops_the_loop(self):

@@ -981,10 +981,9 @@ class LeanAgent:
                 rules, save = self._always(name, arguments, no=bool(secrets) or verdict is False)
                 choice = await self._ask_choice(session_id, call["id"], title, ", ".join(rules),
                                                 session=name.startswith("computer_") and name != "computer_window")
-                if not choice:
+                if choice not in ("allow", "allow_always"):
                     await self._tool_call(session_id, call["id"], title, "completed", "failed")
-                    return self._note_tool(store, name, "declined by the user; nothing was done",
-                                           "The user declined this action. Do not try it another way.")
+                    return self._not_done(store, name, choice)
                 if choice == "allow_always":
                     save()
                 if not secrets:
@@ -1103,10 +1102,9 @@ class LeanAgent:
             # Show diff, wait for user to apply or reject
             rules, save = self._always(name, arguments, no=denied)
             choice = await self._ask_diff(session_id, call["id"], diff_title, diff_text, ", ".join(rules))
-            if not choice:
+            if choice not in ("allow", "allow_always"):
                 await self._tool_call(session_id, call["id"], diff_title, "completed", "failed")
-                return self._note_tool(store, name, "declined by the user; nothing was done",
-                                       "The user declined this action. Do not try it another way.")
+                return self._not_done(store, name, choice)
             if choice == "allow_always":
                 save()
             else:
@@ -1157,9 +1155,19 @@ class LeanAgent:
         home = os.path.realpath(os.path.expanduser("~"))
         return folder if root in (home, os.path.dirname(home), os.path.sep) or not root else root
 
+    def _not_done(self, store: SessionStore, name: str, choice: str) -> str:
+        """The result of a question that was not accepted. A refusal and silence differ: after silence the bot must
+        not say the user refused."""
+        if choice == "timeout":
+            return self._note_tool(store, name, "no answer in time; nothing was done",
+                                   "The user did not answer in time, so nothing was done. That is not a refusal: say "
+                                   "so, and ask again only if the user still wants it.")
+        return self._note_tool(store, name, "declined by the user; nothing was done",
+                               "The user declined this action. Do not try it another way.")
+
     async def _ask_diff(self, session_id: str, call_id: str, title: str, diff_text: str, always: str = "") -> str:
         """Show a diff in the bubble and wait for Apply or Reject. 'allow', 'allow_always' (offered with the rule to
-        save) or '' for anything else."""
+        save), 'timeout' (nobody answered) or '' for anything else."""
         if self.conn is None:
             return ""
         # Use kind="edit" so the widget knows this is an edit diff.
@@ -1176,6 +1184,8 @@ class LeanAgent:
             options=options)
         outcome = response.outcome
         chosen = getattr(outcome, "option_id", "")
+        if (getattr(response, "field_meta", None) or {}).get("timeout"):
+            return "timeout"
         return chosen if getattr(outcome, "outcome", "") == "selected" and chosen in ("allow", "allow_always") else ""
 
     # ── H6: parallel tool execution ───────────────────────────────────
@@ -1507,7 +1517,8 @@ class LeanAgent:
 
     async def _ask_choice(self, session_id: str, call_id: str, title: str, always_prefix: str = "",
                           session: bool = False) -> str:
-        """'allow', 'allow_always' (only offered with a prefix to save) or '' for anything else. With session the
+        """'allow', 'allow_always' (only offered with a prefix to save), 'timeout' (nobody answered) or '' for anything
+        else. With session the
         saved choice lasts for the session (SESSION_IDLE_S), and the button says so."""
         if self.conn is None:
             return ""
@@ -1521,6 +1532,8 @@ class LeanAgent:
             tool_call=ToolCallUpdate(tool_call_id=call_id, title=title, kind="edit", status="pending"),
             options=options)
         outcome = response.outcome
+        if (getattr(response, "field_meta", None) or {}).get("timeout"):
+            return "timeout"
         if getattr(outcome, "outcome", "") != "selected":
             return ""
         chosen = getattr(outcome, "option_id", "")

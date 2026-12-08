@@ -606,7 +606,7 @@ class AcpLink:
         """A permission request: Accept and Decline in the bubble, and Always allow when it was offered.
 
         The wait is a future on the agent's loop, not a sleeping thread, so the agent's other
-        events keep flowing while the question stands. The result is True, False, or 'allow_always'.
+        events keep flowing while the question stands. The result is True, False, 'allow_always' or 'timeout' (nobody answered).
         """
         request_id = f"acp-{self._asks}-{round(time.time() * 1000)}"
         self._asks += 1
@@ -627,7 +627,7 @@ class AcpLink:
                 self._always.pop(request_id, None)
                 self._note = "No answer in time, so the action was declined."
             approvals.record(title, "declined", "timeout", "")
-            return False
+            return "timeout"
 
     def _updated(self, update) -> None:
         """One pushed update: a thought is the activity, answer text is the answer, a tool is its title."""

@@ -232,6 +232,8 @@ class AcpClient:
         allowed = self.allow(title, options)
         if inspect.isawaitable(allowed):
             allowed = await allowed
+        if allowed == "timeout":
+            return RequestPermissionResponse(outcome={"outcome": "cancelled"}, field_meta={"timeout": True})
         chosen = _option_for(options, allowed)
         outcome = {"outcome": "selected", "optionId": chosen} if chosen else {"outcome": "cancelled"}
         return RequestPermissionResponse(outcome=outcome)

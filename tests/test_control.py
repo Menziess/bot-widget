@@ -136,6 +136,21 @@ class Approval(unittest.IsolatedAsyncioTestCase):
         self.assertEqual([(option.option_id, option.name) for option in options],
                          [("allow", "Allow"), ("allow_always", "Session"), ("decline", "Decline")])
 
+    async def test_silence_is_reported_as_no_answer_and_not_as_a_refusal(self):
+        class Silent(_Conn):
+            async def request_permission(self, **kwargs):
+                response = await super().request_permission(**kwargs)
+                response.field_meta = {"timeout": True}
+                return response
+
+        self.agent.conn = Silent(False)
+        call = {"id": "c1", "function": {"name": "computer_click",
+                "arguments": json.dumps({"x": 3, "y": 4, "button": "left"})}}
+        result = await self.agent._use_tool("s", self.store, call)
+        self.assertIn("not a refusal", result)
+        self.assertNotIn("declined", result)
+        self.assertEqual(self.backend.calls, [])
+
     async def test_the_bubble_accept_calls_the_backend(self):
         """Should call the backend after Accept."""
         result = await self._call("computer_click", {"x": 3, "y": 4, "button": "right"}, allow=True)
