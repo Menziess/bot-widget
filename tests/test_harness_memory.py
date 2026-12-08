@@ -419,8 +419,9 @@ class MemoryTools(unittest.TestCase):
     def test_forget_nonexistent_id_with_target_returns_not_found(self):
         write_memory("Something else", "user")
         tool = memory_forget_tool()
-        result = tool.run({"target": "user", "id": "nonexistent"})
+        result = tool.run({"target": "Something else", "id": "abc123"})
         self.assertIn("Not found", result)
+        self.assertEqual(len(list_memories()), 1, "a missing id does not delete the memory the target text matches")
 
 
 # ── Context integration ────────────────────────────────────────────
