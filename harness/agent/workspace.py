@@ -1134,7 +1134,7 @@ def workspace_builtins(workspace: str, edit: EditStore) -> list[Tool]:
         Tool("edit",
              "Replace one exact piece of text in a file, in any folder. old_string must match the "
              "file exactly and once (add surrounding lines to make it unique), or set replace_all. "
-             "Returns the diff. Needs user permission. Prefer this over write_file for changes to an existing file.",
+             "Omit new_string to delete old_string. Returns the diff. Needs user permission. Prefer this over write_file for changes to an existing file.",
              {"type": "object",
               "properties": {
                   "path": {"type": "string"},
@@ -1142,8 +1142,8 @@ def workspace_builtins(workspace: str, edit: EditStore) -> list[Tool]:
                   "new_string": {"type": "string"},
                   "replace_all": {"type": "boolean"},
               },
-              "required": ["path", "old_string", "new_string"]},
-             lambda a: _ws_edit(workspace, a["path"], a["old_string"], a["new_string"],
+              "required": ["path", "old_string"]},
+             lambda a: _ws_edit(workspace, a["path"], a["old_string"], a.get("new_string", ""),
                                 bool(a.get("replace_all"))),
              writes=True,
              short_description="Edit exact text in a file. Returns diff. Needs permission."),
