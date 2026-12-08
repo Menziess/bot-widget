@@ -22,6 +22,9 @@ _LEAK = re.compile(
     r"(?:not_for(?:_me)?|NOT_FOR(?:_ME)?|notforme|wait_for(?:_user)?|WAIT_FOR(?:_USER)?|waitforuser)+$"
 )
 
+# CJK characters glued to a Latin letter on either side (no space between).
+_STRAY_CJK = re.compile(r'(?<=[A-Za-z\u00c0-\u024f])[\u3000-\u303f\u3400-\u9fff\uff00-\uffef]+|[\u3400-\u9fff]+(?=[A-Za-z\u00c0-\u024f])')
+
 
 # A run of leaked names is a few dozen characters at most; only the end of a text is ever looked at.
 _WINDOW = 256
@@ -95,7 +98,7 @@ def fold_chunk(current: str, chunk: str, tool_names: set[str] | None = None, end
         # The first words of another model call are another paragraph: "Ok.Next" is two sentences glued.
         glue = "\n\n" if new_step and not current[-1].isspace() and not chunk[0].isspace() else ""
         merged = current + glue + chunk
-    cleaned = _strip_leak(merged, endings)
+    cleaned = _STRAY_CJK.sub('', _strip_leak(merged, endings))
     # A step that was only a leaked name leaves no paragraph break behind.
     return cleaned.rstrip() if cleaned != merged else cleaned
 

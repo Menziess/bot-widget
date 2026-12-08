@@ -1,0 +1,10 @@
+{
+  "user": "Waar wacht je op?",
+  "skill": false,
+  "bubble": "Nog geen fix, wacht op jouw.",
+  "steps": [
+    [
+      {"kind": "text", "text": "Nog geen fix, wacht op jouw指令."}
+    ]
+  ]
+}

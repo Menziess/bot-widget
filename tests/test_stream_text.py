@@ -53,6 +53,15 @@ class Cost(unittest.TestCase):
         self.assertEqual(shown, answer)
 
 
+class CJKGlue(unittest.TestCase):
+    def test_cjk_glued_to_a_latin_word_is_dropped(self):
+        self.assertEqual(fold_chunk('', 'wacht op jouw指令.'), 'wacht op jouw.')
+        self.assertEqual(fold_chunk('', 'wel相似 zijn maar niet相同'), 'wel zijn maar niet')
+        self.assertEqual(fold_chunk('', "Ik zie geen '指令' hier"), "Ik zie geen '指令' hier")
+        self.assertEqual(fold_chunk('', '你好，世界'), '你好，世界')
+        self.assertEqual(fold_chunk(fold_chunk('', 'jouw'), '指令'), 'jouw')
+
+
 class Repeats(unittest.TestCase):
     def test_a_paragraph_the_one_before_says_again_goes_and_the_later_copy_stays(self):
         said = "The script is still running, I am waiting for the result.\n\nThe script is still running, I am waiting for the result!"
