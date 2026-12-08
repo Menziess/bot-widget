@@ -466,7 +466,7 @@ def memory_forget_tool():
     from harness.agent.tools import Tool
 
     def run(arguments: dict) -> str:
-        target = str(arguments.get("target") or arguments.get("id") or arguments.get("text") or "").strip()
+        target = str(arguments.get("id") or arguments.get("target") or arguments.get("text") or "").strip()
         if not target:
             return "Nothing to forget."
         return forget_memory(target)
@@ -481,7 +481,7 @@ def memory_forget_tool():
                 "id": {"type": "string"},
                 "text": {"type": "string"},
             },
-            "required": ["target"],
+            "required": [],
         },
         run,
         writes=True,

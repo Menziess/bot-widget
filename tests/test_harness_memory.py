@@ -403,6 +403,25 @@ class MemoryTools(unittest.TestCase):
         self.assertIn("memory_read", names)
         self.assertIn("memory_forget", names)
 
+    def test_forget_prefers_id_over_target(self):
+        eid = write_memory("To forget by id", "user")
+        tool = memory_forget_tool()
+        result = tool.run({"target": "user", "id": eid})
+        self.assertIn("Removed", result)
+        self.assertEqual(len(list_memories()), 0)
+
+    def test_forget_with_only_target_works(self):
+        write_memory("Only target", "user")
+        tool = memory_forget_tool()
+        result = tool.run({"target": "Only target"})
+        self.assertIn("Removed", result)
+
+    def test_forget_nonexistent_id_with_target_returns_not_found(self):
+        write_memory("Something else", "user")
+        tool = memory_forget_tool()
+        result = tool.run({"target": "user", "id": "nonexistent"})
+        self.assertIn("Not found", result)
+
 
 # ── Context integration ────────────────────────────────────────────
 
