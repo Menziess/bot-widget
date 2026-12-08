@@ -834,7 +834,10 @@ class OtherSystems(unittest.TestCase):
             macos.send_behind_windows(1)
             self.assertIsNone(macos._login_service())
             self.assertFalse(macos.launch_at_login())
-            macos.set_launch_at_login(["/usr/bin/true"], True)
+            # cc and codesign exist on a Mac. The plist is what this test checks.
+            with mock.patch.object(macos.subprocess, "run",
+                                   return_value=subprocess.CompletedProcess([], 0)):
+                macos.set_launch_at_login(["/usr/bin/true"], True)
             self.assertTrue(os.path.exists(os.path.join(home, "agent.plist")))
             self.assertTrue(macos.launch_at_login())
             macos.set_launch_at_login(["/usr/bin/true"], False)
