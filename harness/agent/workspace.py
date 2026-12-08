@@ -472,6 +472,30 @@ def _git_folder(workspace: str, arguments: dict) -> str:
     return _real_path(workspace, arguments["path"]) if arguments.get("path") else workspace
 
 
+def _git_repo_candidates(workspace: str) -> list[str]:
+    """Up to 5 folders that look like git repos, starting with workspace's own children."""
+    candidates = []
+    try:
+        for entry in sorted(os.scandir(workspace), key=lambda e: e.name):
+            if entry.is_dir() and os.path.isdir(os.path.join(entry.path, ".git")):
+                candidates.append(entry.path)
+                if len(candidates) >= 5:
+                    return candidates
+    except OSError:
+        pass
+    # Also check the user's Projects folder for repos (common layout).
+    projects = os.path.expanduser(os.path.join("~", "Projects"))
+    try:
+        for entry in sorted(os.scandir(projects), key=lambda e: e.name):
+            if entry.is_dir() and os.path.isdir(os.path.join(entry.path, ".git")):
+                candidates.append(entry.path)
+                if len(candidates) >= 5:
+                    break
+    except OSError:
+        pass
+    return candidates[:5]
+
+
 def _git_run(workspace: str, args: list[str]) -> str:
     """Run git; refuse writes; return stdout or raise."""
     if _git_refused(args):
@@ -490,6 +514,17 @@ def _git_run(workspace: str, args: list[str]) -> str:
         raise ToolError("git timed out") from error
     if proc.returncode != 0:
         msg = proc.stderr.strip() or proc.stdout.strip()
+        if "not a git repository" in msg.lower():
+            candidates = _git_repo_candidates(workspace)
+            hint = ""
+            if candidates:
+                hint = "\nPossible repos found:\n" + "\n".join(candidates)
+            raise ToolError(
+                f"git failed ({proc.returncode}): {msg[:300]}\n"
+                f"Tried folder: {workspace}\n"
+                "The repository is somewhere else. Set the path argument to the repo folder."
+                + hint
+            )
         raise ToolError(f"git failed ({proc.returncode}): {msg[:300]}")
     return (proc.stdout or "").strip() or "(clean)"
 

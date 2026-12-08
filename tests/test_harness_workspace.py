@@ -229,6 +229,20 @@ class GitInAnotherFolder(unittest.TestCase):
         for name, tool in tools.items():
             self.assertNotIn("inside the workspace", tool.description, name)
 
+    def test_git_tools_say_where_they_looked_and_list_child_repos(self):
+        workspace = tempfile.mkdtemp()
+        child_repo = os.path.join(workspace, "myrepo")
+        self.addCleanup(shutil.rmtree, workspace, True)
+        os.makedirs(child_repo)
+        subprocess.run(["git", "init", "-q"], cwd=child_repo, check=True)
+        tools = {tool.name: tool for tool in workspace_builtins(workspace, EditStore())}
+        with self.assertRaises(ToolError) as caught:
+            tools["git_status"].run({})
+        msg = str(caught.exception)
+        self.assertIn(workspace, msg)
+        self.assertIn("path", msg)
+        self.assertIn(child_repo, msg)
+
 
 class DeleteErrors(unittest.TestCase):
     def test_a_delete_that_cannot_happen_says_which_path_and_why(self):
