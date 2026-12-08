@@ -4,6 +4,7 @@ import threading
 import time
 import unittest
 from http.server import BaseHTTPRequestHandler, HTTPServer
+from unittest import mock
 
 from harness.agent.agent import LeanAgent
 from harness.agent.models import ChatCompletions, ModelError, from_environment
@@ -138,7 +139,14 @@ class TestModelStall(unittest.TestCase):
         client = from_environment({"HARNESS_STALL_SECONDS": "7"})
         self.assertEqual(client.timeout, 7)
         default = from_environment({})
-        self.assertEqual(default.timeout, 120)
+        self.assertEqual(default.timeout, 300)
+
+    def test_completion_timeout_is_a_model_error(self):
+        client = ChatCompletions("http://127.0.0.1:9", "m", timeout=12)
+        with mock.patch("harness.agent.models.open_url", side_effect=TimeoutError("timed out")):
+            with self.assertRaises(ModelError) as caught:
+                client.complete([{"role": "user", "content": "hi"}])
+        self.assertIn("no data for 12 s", str(caught.exception))
 
 
 if __name__ == "__main__":

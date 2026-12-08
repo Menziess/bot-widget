@@ -255,6 +255,8 @@ class ChatCompletions:
             raise http_error(error, self.api_key) from error
         except urllib.error.URLError as error:
             raise ModelError(f"cannot reach {self.base_url}: {error.reason}") from error
+        except TimeoutError as error:
+            raise ModelError(f"The model sent no data for {self.timeout:g} s") from error
         choices = body.get("choices") or []
         return (choices[0].get("message") or {}).get("content", "") if choices else ""
 
@@ -390,6 +392,8 @@ class AnthropicMessages:
             raise http_error(error, self.api_key) from error
         except urllib.error.URLError as error:
             raise ModelError(f"cannot reach {self.base_url}: {error.reason}") from error
+        except TimeoutError as error:
+            raise ModelError(f"The model sent no data for {self.timeout:g} s") from error
         return "".join(block.get("text", "") for block in body.get("content") or []
                        if block.get("type") == "text")
 
@@ -410,7 +414,9 @@ def from_environment(env=None):
     always the bot's own: none is built in."""
     import os
     env = env or os.environ
-    stall = float(env.get("HARNESS_STALL_SECONDS") or 120)
+    # Idle read timeout, so also the wait for the first token. 120s cut off a cold prefill of a
+    # long local context (and the one retry cut it off again). 300s is the previous wait.
+    stall = float(env.get("HARNESS_STALL_SECONDS") or 300)
     if api_kind(env.get("HARNESS_MODEL_BASE_URL") or "", env.get("HARNESS_MODEL_PROVIDER") or "") == "anthropic":
         return AnthropicMessages(env.get("HARNESS_MODEL") or "", env.get("HARNESS_MODEL_API_KEY") or "",
                                  env.get("HARNESS_MODEL_BASE_URL") or ANTHROPIC_URL, timeout=stall)
