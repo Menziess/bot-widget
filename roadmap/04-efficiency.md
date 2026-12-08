@@ -572,3 +572,4 @@ Loop log (one line per cycle):
 - 2026-12-08 00:05 Ablate the VERIFY nudge (efficiency): dropped; cause: suite or ruff not green after the run: tests: Ran 1719 tests in 140.154s FAILED (failures=1, skipped=2) | ruff: All checks passed! [4a4ae31]
 - 2026-12-08 00:35 Ablate the VERIFY nudge (efficiency): kept, KEEP passed 33->32/25 mean steps 35.8->30.8 mean input_tokens 142590->120496 (5+5 alternating; efficiency: at most one extra fail, lower mean tokens or steps) [69a012d]
 - 2026-12-08 00:56 Ablate the SKILL nudge (efficiency): dropped; cause: suite or ruff not green after the run: tests: Ran 1718 tests in 149.871s FAILED (failures=4, skipped=2) | ruff: All checks passed! [a78feb7]
+- 2026-12-08 01:17 Ablate the SKILL nudge (efficiency): dropped; cause: suite or ruff not green after the run: tests: Ran 1722 tests in 155.758s FAILED (failures=4, skipped=2) | ruff: All checks passed! [c418f6a]
