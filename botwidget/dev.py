@@ -7,6 +7,7 @@ import sys
 import tempfile
 import time
 
+from botwidget import lifecycle
 from botwidget.channel import HANDOVER_EXIT
 from botwidget.instance import ensure_single_instance
 from botwidget.pc_update import fast_forward
@@ -111,10 +112,12 @@ def run(folder: str = PACKAGE, poll: float = POLL_S, checkout: str | None = None
     seen = snapshot(folder)
     started = launched(seen)
     child = start(extra)
+    lifecycle.install("supervisor")
     attempt = 0
     restart_now = False
 
-    def goodbye(*_):
+    def goodbye(signum, _frame):
+        lifecycle.note(f"signal {signum}")
         stop(child)
         sys.exit(0)
 
@@ -148,6 +151,7 @@ def run(folder: str = PACKAGE, poll: float = POLL_S, checkout: str | None = None
             elif code is not None and on_child_exit(code) == "retry":
                 pulled, delay = prepare_retry(root, attempt)
                 attempt += 1
+                lifecycle.note(f"child exited with {code}")
                 print(f"widget exited with {code}; {pulled}; retry in {delay:.0f}s", flush=True)
                 time.sleep(delay)
                 seen = snapshot(folder)

@@ -14,6 +14,10 @@ atexit.register(shutil.rmtree, _HOME, True)
 os.environ.update(HOME=_HOME, USERPROFILE=_HOME, XDG_CONFIG_HOME=os.path.join(_HOME, ".config"),
                   XDG_DATA_HOME=os.path.join(_HOME, ".local", "share"))
 
+from botwidget import lifecycle as _lifecycle  # noqa: E402
+
+_lifecycle.LOG = os.path.join(_HOME, "lifecycle.log")
+
 # Nothing in a test may reach the real desktop of the person running it: bringing the app to the front took the
 # keyboard away from whatever they were typing in, and a notification played a sound.
 from botwidget.system import current as _current  # noqa: E402

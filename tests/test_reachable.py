@@ -546,7 +546,7 @@ class SmallModules(unittest.TestCase):
             caught["fn"] = fn
 
         def nap(_seconds):
-            caught["fn"]()
+            caught["fn"](signal.SIGTERM, None)
 
         with mock.patch.object(dev, "snapshot", return_value={"a.py": 1}), \
                 mock.patch.object(dev, "start", return_value=child), \

@@ -8,7 +8,7 @@ from PySide6.QtCore import QTimer
 from PySide6.QtGui import QIcon
 from PySide6.QtWidgets import QApplication
 
-from botwidget import __version__, channel, remote, startup, updates
+from botwidget import __version__, channel, lifecycle, remote, startup, updates
 from botwidget.config import auto_update, remote_control
 from botwidget.instance import ensure_single_instance
 from botwidget.qt_ui.faces import Faces
@@ -41,7 +41,8 @@ def _login_item(args: list):
 
 def install_quit_signals(app, wake=None):
     """Ctrl+C and SIGTERM quit. The default handler prints a traceback from the Qt loop."""
-    def stop(_signum, _frame):
+    def stop(signum, _frame):
+        lifecycle.note(f"signal {signum}")
         app.quit()
 
     signal.signal(signal.SIGINT, stop)
@@ -80,6 +81,7 @@ def main():
     updates.clean_staging()
     if auto_update() and updates.install_staged():
         sys.exit(0)
+    lifecycle.install("widget")
     prepare_gui_environment()
     from botwidget.system.a11y import log_once
     log_once()
