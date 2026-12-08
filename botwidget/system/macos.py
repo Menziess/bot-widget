@@ -351,7 +351,10 @@ def _write_dev_app(command: list) -> None:
                        "CFBundleExecutable": DEV_LAUNCHER_NAME, "CFBundlePackageType": "APPL",
                        "LSUIElement": True}, fh)
     subprocess.run(["cc", "-x", "c", "-", "-o", launcher], input=STUB.encode(), check=True)
-    subprocess.run(["codesign", "--force", "--sign", "-", bundle], capture_output=True)
+    try:  # ad-hoc signing is best effort; codesign exists only on macOS
+        subprocess.run(["codesign", "--force", "--sign", "-", bundle], capture_output=True)
+    except FileNotFoundError:
+        pass
 
 
 def _send(objc, restype, *argtypes):
