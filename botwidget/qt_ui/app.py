@@ -32,8 +32,11 @@ def icon_path() -> str:
 
 
 def _login_item(args: list):
-    """botwidget --login-item on|off|status: manage the login item without starting the widget."""
+    """botwidget --login-item on|off|status|restart: manage the login item without starting the widget."""
     action = args[0] if args else "status"
+    if action == "restart":
+        startup.restart()
+        return
     if action in ("on", "off"):
         startup.set_enabled(action == "on")
     print("start at login:", "on" if startup.is_enabled() else "off")

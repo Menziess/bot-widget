@@ -10,6 +10,7 @@ import os
 import platform
 import plistlib
 import shlex
+import subprocess
 import sys
 
 from botwidget.system import posix
@@ -40,7 +41,8 @@ process_cmdline = posix.process_cmdline
 
 
 def prepare_gui_environment() -> None:
-    pass
+    # Without this Qt activates the app when the first window shows, which takes the keyboard from the app in front.
+    os.environ["QT_MAC_DISABLE_FOREGROUND_APPLICATION_TRANSFORM"] = "1"
 
 
 def play_notification() -> None:
@@ -358,6 +360,16 @@ def set_launch_at_login(command: list, on: bool) -> None:
         # Without ProcessType launchd runs the agent at background priority, which stretches 16 ms frames to 60+.
         plistlib.dump({"Label": BUNDLE_ID, "ProgramArguments": [launcher], "RunAtLoad": True,
                        "ProcessType": "Interactive"}, fh)
+
+
+def restart_login_item(command: list) -> None:
+    """Stop the widget and let launchd start it, as it does at login. Only the development LaunchAgent: a packaged
+    app has no plist and restarts itself after an update."""
+    if not os.path.exists(_launch_agent()):
+        set_launch_at_login(command, True)
+    domain = f"gui/{os.getuid()}"
+    if subprocess.run(["launchctl", "kickstart", "-k", f"{domain}/{BUNDLE_ID}"], capture_output=True).returncode:
+        subprocess.run(["launchctl", "bootstrap", domain, _launch_agent()], check=True)
 
 
 UPDATE_ASSET = "BotWidget-macOS.zip"

@@ -87,8 +87,8 @@ def stop(child: subprocess.Popen | None, wait: float = 3.0):
 
 
 def on_child_exit(returncode: int | None) -> str:
-    """A handover stops. Any other exit, including a SyntaxError, is retried."""
-    if returncode == HANDOVER_EXIT:
+    """A handover or a clean exit (Quit) stops. Any other exit, including a SyntaxError, is retried."""
+    if returncode in (0, HANDOVER_EXIT):
         return "stop"
     return "retry"
 
@@ -145,8 +145,8 @@ def run(folder: str = PACKAGE, poll: float = POLL_S, checkout: str | None = None
                 stop(child)
                 started = launched(seen)
                 child = start(extra)
-            elif code == HANDOVER_EXIT:
-                print("handed over to the stable version", flush=True)
+            elif code is not None and on_child_exit(code) == "stop":
+                print("handed over to the stable version" if code else "widget quit", flush=True)
                 return
             elif code is not None and on_child_exit(code) == "retry":
                 pulled, delay = prepare_retry(root, attempt)

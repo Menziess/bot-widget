@@ -35,6 +35,7 @@ prepare_gui_environment = _os.prepare_gui_environment
 process_cmdline = _os.process_cmdline
 raise_window = _os.raise_window
 register_hotkey = _os.register_hotkey
+restart_login_item = _os.restart_login_item
 before_show = _os.before_show
 pointer_window = _os.pointer_window
 send_behind_windows = _os.send_behind_windows

@@ -352,6 +352,16 @@ botwidget --dev
 - A crash retries with backoff and fast-forwards origin/main first when the checkout is clean
 - Starting at login from a checkout starts it in this mode too, so each login shows the latest iteration
 
+To restart the way the system starts it at login, not from your shell:
+
+```sh
+botwidget --login-item restart
+```
+
+- Instead of a shell child, launchd (macOS) or a detached process (Linux, Windows) starts the widget
+- A running widget is stopped first, and the login item is switched on when it was off
+- Starting this way never takes the keyboard from the app you are typing in
+
 Without a virtual environment, `uv venv && uv pip install -e .` and `.venv/bin/botwidget --dev` do the same.
 
 ### Switching between stable and local

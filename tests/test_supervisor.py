@@ -172,6 +172,7 @@ class CrashRetry(unittest.TestCase):
     def test_a_syntax_error_retries_and_a_handover_stops(self):
         self.assertEqual(dev.on_child_exit(1), "retry")
         self.assertEqual(dev.on_child_exit(dev.HANDOVER_EXIT), "stop")
+        self.assertEqual(dev.on_child_exit(0), "stop", "Quit must not bring it back")
         self.assertLess(supervisor.retry_delay(0), supervisor.retry_delay(3))
         self.assertEqual(supervisor.retry_delay(20), 60.0)
 

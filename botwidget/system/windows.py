@@ -2,6 +2,7 @@
 
 import ctypes
 import os
+import subprocess
 import sys
 
 HOTKEY_LABEL = ""
@@ -149,6 +150,13 @@ def pointer_window() -> int | None:
 def send_behind_windows(win_id: int) -> None:
     # Qt puts the window at the bottom itself (HWND_BOTTOM).
     pass
+
+
+def restart_login_item(command: list) -> None:
+    """Start the widget the way the Run key does: detached from this console. A running one is replaced."""
+    flags = subprocess.DETACHED_PROCESS | subprocess.CREATE_NEW_PROCESS_GROUP
+    subprocess.Popen(command, creationflags=flags, stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL,
+                     stderr=subprocess.DEVNULL)
 
 
 RUN_KEY = r"Software\Microsoft\Windows\CurrentVersion\Run"

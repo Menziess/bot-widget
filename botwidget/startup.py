@@ -4,7 +4,7 @@ import os
 import sys
 
 from botwidget.config import save_widget_config, widget_config
-from botwidget.system.current import launch_at_login, set_launch_at_login
+from botwidget.system.current import launch_at_login, restart_login_item, set_launch_at_login
 
 PACKAGE_ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 
@@ -42,6 +42,12 @@ def is_enabled() -> bool:
 def set_enabled(on: bool) -> None:
     from botwidget.supervisor import login_command
     set_launch_at_login(login_command(), on)
+
+
+def restart() -> None:
+    """Stop and start the widget the way the OS starts it at login, not from this shell."""
+    from botwidget.supervisor import login_command
+    restart_login_item(login_command())
 
 
 def apply_default() -> bool:

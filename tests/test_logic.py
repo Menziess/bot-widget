@@ -7430,6 +7430,22 @@ class LaunchAtLogin(unittest.TestCase):
             macos.set_launch_at_login(self.COMMAND, False)
             self.assertFalse(macos.launch_at_login())
 
+    def test_macos_restart_goes_through_launchd_and_loads_it_when_it_is_not(self):
+        with unittest.mock.patch.object(macos.os.path, "exists", return_value=True), \
+                unittest.mock.patch.object(macos.subprocess, "run") as run:
+            run.return_value.returncode = 0
+            macos.restart_login_item(self.COMMAND)
+            self.assertEqual(run.call_args[0][0][:3], ["launchctl", "kickstart", "-k"])
+            run.reset_mock()
+            run.return_value.returncode = 113
+            macos.restart_login_item(self.COMMAND)
+            self.assertEqual(run.call_args[0][0][:2], ["launchctl", "bootstrap"])
+
+    def test_macos_does_not_let_qt_take_the_keyboard_at_start(self):
+        with unittest.mock.patch.dict(os.environ):
+            macos.prepare_gui_environment()
+            self.assertEqual(os.environ["QT_MAC_DISABLE_FOREGROUND_APPLICATION_TRANSFORM"], "1")
+
     def test_command_is_the_app_itself_when_bundled_and_the_package_otherwise(self):
         self.assertEqual(startup.launch_command()[:3], [sys.executable, "-m", "botwidget"])
         sys.frozen = True

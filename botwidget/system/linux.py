@@ -382,6 +382,12 @@ def set_launch_at_login(command: list, on: bool) -> None:
                  f"{icon_line}Exec={quoted}\nTerminal=false\nX-GNOME-Autostart-enabled=true\n")
 
 
+def restart_login_item(command: list) -> None:
+    """Start the widget the way the autostart entry does: detached from this shell. A running one is replaced."""
+    subprocess.Popen(command, start_new_session=True, stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL,
+                     stderr=subprocess.DEVNULL)
+
+
 UPDATE_ASSET = "BotWidget-Linux.tar.gz"
 
 # Wait until the widget is gone, run install.sh from the archive and start again.
