@@ -9,6 +9,7 @@ The loop in agent.py only moves messages. What a step means is decided here:
 - A request or a claim is an obligation, and only a call of the right tool discharges it. One table says which.
 """
 
+import difflib
 import json
 import re
 from collections import Counter
@@ -37,6 +38,7 @@ NAMED_NUDGE = ("The user asked you to use {what}, and this turn did not call it.
                "Do not answer from memory.")
 CLAIM_NUDGE = ("You ended on a promise, or on a claim of work that this turn has no tool call for. Do it now "
                "with a tool call. If no tool can do it, say so plainly and do not invent a result.")
+REPEAT_NUDGE = ("That is the same message you already sent earlier, but the user asked something new. Answer the latest message. If it asks for work, do it now with a tool call.")
 SKILL_NUDGE = ("That message ended without a tool call. If the skill still has steps, do the next one now with a tool "
                "call. If you are finished call done, if you wait for the user's answer call wait_for_user, and if the "
                "user's message has nothing to do with this skill call not_for_me.")
@@ -70,6 +72,7 @@ class Turn:
     skill_on: bool = False
     called: set[str] = field(default_factory=set)
     tool_failed: bool = False  # the step before this one called tools, and every one failed
+    earlier: tuple = ()  # the bot's earlier answers in this session
 
 
 def call_key(call: dict) -> str:
@@ -106,6 +109,21 @@ class FailedToolGuard(Guard):
     def review(self, turn, step):
         said = step.text.strip()
         return Nudge(FAILED_NUDGE) if turn.tool_failed and said and not FAILURE_WORDS.search(said) else None
+
+
+class RepeatGuard(Guard):
+    """The closing text is a replay of an earlier answer."""
+
+    name = "repeat"
+
+    def review(self, turn, step):
+        said = step.text.strip()
+        if len(said) < 25 or step.calls:
+            return None
+        for earlier_text in turn.earlier:
+            if difflib.SequenceMatcher(None, said, earlier_text).ratio() >= 0.9:
+                return Nudge(REPEAT_NUDGE)
+        return None
 
 
 class Obligation(Guard):
@@ -174,7 +192,7 @@ class Governor:
     """
 
     def __init__(self, guards=None):
-        self.guards = guards or (FailedToolGuard(), *OBLIGATIONS, SkillGuard())
+        self.guards = guards or (FailedToolGuard(), RepeatGuard(), *OBLIGATIONS, SkillGuard())
         self.used = Counter()
 
     def review(self, turn: Turn, step: Step) -> Nudge | None:

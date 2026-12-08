@@ -466,6 +466,7 @@ class LeanAgent:
         offered = {name for name in self.tools.tools if self.tools.find(name) is not None}
         turn = Turn(user_text=next(
             (m["text"] for m in reversed(store.messages()) if m["role"] in ("user", "notice")), ""),
+                    earlier=tuple(m["text"] for m in store.messages(limit=12) if m["role"] == "bot"),
                     offered=offered, skill_on=skill_on)
         governor = Governor()
         required = ""

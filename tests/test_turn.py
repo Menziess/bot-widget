@@ -89,6 +89,25 @@ class Guards(unittest.TestCase):
         nudge = Governor().review(turn(skill_on=True), step("I looked."))
         self.assertTrue(nudge.keeps_text)
 
+    def test_a_replayed_earlier_answer_is_sent_back(self):
+        earlier = ("The widget talks to the local model on port 8081.",)
+        nudge = Governor().review(turn("What did you change?", earlier=earlier), step(earlier[0]))
+        self.assertIsNotNone(nudge, "replaying an earlier answer word for word")
+        self.assertIn("same", nudge.text.lower(), "nudge must say the answer is the same as before")
+
+        near = ("The widget talks to the local model on the port 8081.",)
+        self.assertIsNotNone(Governor().review(turn("What did you change?", earlier=earlier), step(near[0])),
+                             "near copy with one word changed")
+
+        self.assertIsNone(Governor().review(turn("What did you change?"), step(earlier[0])),
+                          "no earlier answers to compare against")
+
+        self.assertIsNone(Governor().review(turn("Ok?", earlier=("Ok.",)), step("Ok.")),
+                          "short acknowledgements repeat legitimately")
+
+        self.assertIsNone(Governor().review(turn("What is the temperature?"), step("It is 14 degrees.")),
+                          "different text is not a replay")
+
     def test_each_guard_speaks_within_its_limit_so_a_turn_always_ends(self):
         governor = Governor()
         asked = turn("Use browser_tabs")
