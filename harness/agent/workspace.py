@@ -472,28 +472,33 @@ def _git_folder(workspace: str, arguments: dict) -> str:
     return _real_path(workspace, arguments["path"]) if arguments.get("path") else workspace
 
 
-def _git_repo_candidates(workspace: str) -> list[str]:
-    """Up to 5 folders that look like git repos, starting with workspace's own children."""
-    candidates = []
-    try:
-        for entry in sorted(os.scandir(workspace), key=lambda e: e.name):
-            if entry.is_dir() and os.path.isdir(os.path.join(entry.path, ".git")):
-                candidates.append(entry.path)
-                if len(candidates) >= 5:
-                    return candidates
-    except OSError:
-        pass
-    # Also check the user's Projects folder for repos (common layout).
-    projects = os.path.expanduser(os.path.join("~", "Projects"))
-    try:
-        for entry in sorted(os.scandir(projects), key=lambda e: e.name):
-            if entry.is_dir() and os.path.isdir(os.path.join(entry.path, ".git")):
-                candidates.append(entry.path)
-                if len(candidates) >= 5:
-                    break
-    except OSError:
-        pass
-    return candidates[:5]
+def _git_repo_candidates(tried: str) -> list[str]:
+    """Up to 5 checkouts next to the folder git tried: its children, then its siblings.
+
+    `.git` is a directory in a clone and a file in a worktree. A fixed Projects path is not
+    consulted: the folder that failed already says where to look."""
+    found: list[str] = []
+
+    def scan(directory: str) -> None:
+        if len(found) >= 5:
+            return
+        try:
+            entries = sorted(os.scandir(directory), key=lambda entry: entry.name)
+        except OSError:
+            return
+        for entry in entries:
+            if len(found) >= 5:
+                return
+            if entry.name.startswith(".") or not entry.is_dir(follow_symlinks=False):
+                continue
+            if os.path.exists(os.path.join(entry.path, ".git")) and entry.path not in found:
+                found.append(entry.path)
+
+    scan(tried)
+    parent = os.path.dirname(os.path.abspath(tried))
+    if parent != os.path.abspath(tried):
+        scan(parent)
+    return found
 
 
 def _git_run(workspace: str, args: list[str]) -> str:

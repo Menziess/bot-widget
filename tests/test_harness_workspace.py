@@ -243,6 +243,32 @@ class GitInAnotherFolder(unittest.TestCase):
         self.assertIn("path", msg)
         self.assertIn(child_repo, msg)
 
+    def test_a_missing_repo_lists_nearby_checkouts_not_a_fixed_projects_folder(self):
+        parent = tempfile.mkdtemp()
+        tried = os.path.join(parent, "notes")
+        child = os.path.join(tried, "child-repo")
+        sibling = os.path.join(parent, "sibling-repo")
+        worktree = os.path.join(tried, "worktree-repo")
+        decoy = os.path.join(os.environ["HOME"], "Projects", "secret-repo")
+        self.addCleanup(shutil.rmtree, parent, True)
+        self.addCleanup(shutil.rmtree, os.path.join(os.environ["HOME"], "Projects"), True)
+        for path in (child, sibling, worktree, decoy):
+            os.makedirs(path)
+        subprocess.run(["git", "init", "-q"], cwd=child, check=True)
+        subprocess.run(["git", "init", "-q"], cwd=sibling, check=True)
+        subprocess.run(["git", "init", "-q"], cwd=decoy, check=True)
+        with open(os.path.join(worktree, ".git"), "w", encoding="utf-8") as fh:
+            fh.write("gitdir: /nowhere\n")
+        tools = {tool.name: tool for tool in workspace_builtins(tried, EditStore())}
+        with self.assertRaises(ToolError) as caught:
+            tools["git_status"].run({})
+        msg = str(caught.exception)
+        self.assertIn(tried, msg)
+        self.assertIn(child, msg)
+        self.assertIn(sibling, msg)
+        self.assertIn(worktree, msg)
+        self.assertNotIn("secret-repo", msg)
+
 
 class DeleteErrors(unittest.TestCase):
     def test_a_delete_that_cannot_happen_says_which_path_and_why(self):
