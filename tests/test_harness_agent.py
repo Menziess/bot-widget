@@ -498,11 +498,15 @@ class Turns(unittest.IsolatedAsyncioTestCase):
             for step in range(context.SUMMARY_AFTER + 2):
                 store.add("user" if step % 2 == 0 else "bot", f"line {step}")
             store.close()
-            started = time.monotonic()
             turn = await client.prompt("and the next one?")
-            took = time.monotonic() - started
             self.assertEqual(turn.stop_reason, "end_turn")
-            self.assertLess(took, 2.0, "the answer comes back while the summary is still running")
+            # A Windows runner can take longer than two seconds to answer, and longer than this
+            # summary sleeps. The summary is stored only after that sleep, so an empty summary
+            # is the proof the answer did not wait for it.
+            store = SessionStore(self.folder)
+            pending = store.summary
+            store.close()
+            self.assertEqual(pending, "", "the answer comes back while the summary is still running")
             # The agent process has to stay up for the background summary to finish.
             deadline = time.monotonic() + 10
             summary = ""
