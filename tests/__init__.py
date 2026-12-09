@@ -118,3 +118,7 @@ def press(widgets, label: str) -> None:
 import botwidget.openbot as _openbot  # noqa: E402
 
 _openbot.GBOT = os.path.join(_HOME, ".local", "bin", "gbot")
+
+# A reply id is a file another process reads. Tests must not write the real one in /tmp.
+os.environ["BOTWIDGET_REPLIES"] = os.path.join(_folder, "replies.json")
+os.environ["BOTWIDGET_REPLY_ARM"] = "0"

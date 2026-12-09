@@ -93,12 +93,27 @@ def main(args: list) -> None:
         print("\n".join(_call("")["bots"]))
     elif command == "read" and len(rest) == 1:
         print(json.dumps(_call(rest[0]), indent=2, ensure_ascii=False))
+    elif command == "reply" and len(rest) >= 2:
+        from botwidget import gbot_reply
+        error = gbot_reply.deliver_reply(rest[0], " ".join(rest[1:]))
+        if error:
+            sys.exit(error)
+        print("ok")
     elif command == "ask" and len(rest) == 2:
+        from botwidget import gbot_reply
         bot, text = rest
+        claimed = gbot_reply.claim_prefix(text)
+        correlation = ""
+        if isinstance(claimed, str):
+            sys.exit(claimed)
+        if claimed is not None:
+            bot, text, correlation = claimed
         before = len(_call(bot).get("messages", []))
         sent = _call("send", {"bot": bot, "text": text})
         if not sent.get("ok"):
             sys.exit(sent.get("error") or "not sent")
+        if correlation:
+            gbot_reply.drop(correlation)
         deadline = time.monotonic() + ASK_WAIT_S
         while time.monotonic() < deadline:
             time.sleep(1)
@@ -119,4 +134,5 @@ def main(args: list) -> None:
         done = _call("interrupt", {"bot": rest[0], "interrupt": True})
         print("ok" if done.get("ok") else done.get("error", "failed"))
     else:
-        sys.exit("usage: botwidget bots | read BOT | ask BOT TEXT | approve|decline BOT REQUEST_ID --as NAME | interrupt BOT")
+        sys.exit("usage: botwidget bots | read BOT | ask BOT TEXT | reply ID TEXT | "
+                 "approve|decline BOT REQUEST_ID --as NAME | interrupt BOT")

@@ -289,9 +289,11 @@ def builtins() -> list[Tool]:
              lambda arguments: browser_read(str(arguments.get("title") or "")),
              short_description="Read one Chrome tab, starting the normal Chrome when none is running. Read-only."),
         Tool("ask_bot",
-             "Ask another bot by name through gbot. The reply is delivered into this chat the same way a message "
-             "typed to this bot is. If none arrives before the timeout, this chat gets a clear note instead. This "
-             "turn does not wait for that reply. Needs the user's permission.",
+             "Ask another bot by name. The reply is delivered into this chat the same way a message typed to this "
+             "bot is. gbot is tried first; when that fails, the question goes out through the wake webhook with a "
+             "reply tag and the other bot answers with botwidget reply. The thread is read only when gbot doctor "
+             "reports gateway auth. If nothing arrives before the timeout, this chat gets a clear note. This turn "
+             "does not wait. Needs the user's permission.",
              {"type": "object", "properties": {"bot": {"type": "string"}, "text": {"type": "string"}},
               "required": ["bot", "text"]},
              lambda arguments: _ask_bot(str(arguments.get("bot") or ""), str(arguments.get("text") or "")),
