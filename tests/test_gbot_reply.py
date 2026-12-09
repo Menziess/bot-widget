@@ -24,6 +24,29 @@ ORIGIN = "acp:bot"
 BOT = "General"
 CORR = "round-1"
 
+# CreateProcess runs a PE image. A shebang script or a .cmd is WinError 193, so Windows
+# gets this console trampoline: it runs the interpreter named in "<exe>.python" on "<exe>.py"
+# and appends the original arguments after argv0. Rebuild with the comment in win_trampoline.c.
+_TRAMPOLINE = os.path.join(os.path.dirname(os.path.abspath(__file__)), "win_trampoline.exe")
+
+
+def executable_program(folder: str, name: str, source: str) -> str:
+    """A program subprocess can start on this OS, running `source` as Python."""
+    if os.name == "nt":
+        path = os.path.join(folder, name + ".exe")
+        with open(_TRAMPOLINE, "rb") as src, open(path, "wb") as dst:
+            dst.write(src.read())
+        with open(path + ".py", "w", newline="\n") as handle:
+            handle.write(source)
+        with open(path + ".python", "wb") as handle:
+            handle.write(sys.executable.encode("utf-16le"))
+        return path
+    path = os.path.join(folder, name)
+    with open(path, "w", newline="\n") as handle:
+        handle.write("#!/usr/bin/env python3\n" + source)
+    os.chmod(path, 0o755)
+    return path
+
 
 def bot_message(text: str, entry_id: str) -> dict:
     return {"kind": "send-message", "id": entry_id, "timestampMs": 5,
@@ -329,14 +352,11 @@ class GatewayDoctor(unittest.TestCase):
         """Should read `gateway auth: present` as on, and `gateway auth: no` as off."""
         folder = tempfile.TemporaryDirectory()
         self.addCleanup(folder.cleanup)
-        script = os.path.join(folder.name, "gbot")
         out = os.path.join(folder.name, "out.txt")
-        with open(script, "w") as handle:
-            handle.write(
-                "#!/usr/bin/env python3\n"
-                "import pathlib, sys\n"
-                f"sys.stdout.write(pathlib.Path({out!r}).read_text())\n")
-        os.chmod(script, 0o755)
+        script = executable_program(
+            folder.name, "gbot",
+            "import pathlib, sys\n"
+            f"sys.stdout.write(pathlib.Path({out!r}).read_text())\n")
         old = openbot.GBOT
         self.addCleanup(setattr, openbot, "GBOT", old)
         openbot.GBOT = script
@@ -365,14 +385,11 @@ class WakeScript(unittest.TestCase):
         """Should pass the name and the message as arguments, not through a shell."""
         folder = tempfile.TemporaryDirectory()
         self.addCleanup(folder.cleanup)
-        script = os.path.join(folder.name, "wake-bot")
         recorded = os.path.join(folder.name, "args")
-        with open(script, "w") as handle:
-            handle.write(
-                "#!/usr/bin/env python3\n"
-                "import pathlib, sys\n"
-                f"pathlib.Path({recorded!r}).write_text('\\n'.join(sys.argv[1:]))\n")
-        os.chmod(script, 0o755)
+        script = executable_program(
+            folder.name, "wake-bot",
+            "import pathlib, sys\n"
+            f"pathlib.Path({recorded!r}).write_text('\\n'.join(sys.argv[1:]))\n")
         with mock.patch.object(gbot_reply, "wake_script", return_value=script):
             ok, note = gbot_reply.wake_bot("Ada", "hello there")
         self.assertTrue(ok, note)

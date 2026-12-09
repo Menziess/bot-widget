@@ -7427,7 +7427,11 @@ class LaunchAtLogin(unittest.TestCase):
             self.assertEqual(agent["ProcessType"], "Interactive", "else launchd throttles the animation")
             launcher = agent["ProgramArguments"][0]
             self.assertEqual(os.path.basename(launcher), macos.DEV_LAUNCHER_NAME, "not shown as 'python'")
-            self.assertIn(".app/Contents/MacOS/", launcher, "an app of its own: access prompts name it, not python")
+            # Windows stores the same bundle with backslashes, so match the segments, not one slash spelling.
+            parts = [part for part in launcher.replace("\\", "/").split("/") if part]
+            bundle = next(i for i, part in enumerate(parts) if part.endswith(".app"))
+            self.assertEqual(parts[bundle + 1:bundle + 3], ["Contents", "MacOS"],
+                             "an app of its own: access prompts name it, not python")
             with open(os.path.join(os.path.dirname(launcher), "..", "Resources", "command")) as fh:
                 self.assertEqual(fh.read(), self.COMMAND[0] + "\n")
             macos.set_launch_at_login(self.COMMAND, False)
