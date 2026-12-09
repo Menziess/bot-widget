@@ -85,7 +85,7 @@ def wrote(content: str, at: str) -> str:
 
 
 def browser_tabs() -> str:
-    """Titles and addresses of the pages in the Chrome the user already has open."""
+    """Titles and addresses of the pages in the user's Chrome. Starts the normal Chrome when none is running."""
     from harness.browser_local import attach, redact
     try:
         tabs = attach().list_tabs()
@@ -99,7 +99,7 @@ def browser_tabs() -> str:
 
 
 def browser_read(title: str = "") -> str:
-    """Visible text of one open tab. Does not open a window or a new tab."""
+    """Visible text of one open tab. Starts the normal Chrome when none is running. Does not open a new tab."""
     from harness.browser_local import attach, redact
     try:
         browser = attach()
@@ -276,17 +276,18 @@ def builtins() -> list[Tool]:
              short_description="List open application names via accessibility bus. Read-only."),
         *_computer_tools(),
         Tool("browser_tabs",
-             "List the tabs in the user's already open Chrome. Read-only. Clicking and forms need the browser-use MCP "
+             "List the tabs in the user's Chrome. When none is running, start the normal Chrome (default profile, "
+             "no extra flags) and then list the tabs. Read-only. Clicking and forms need the browser-use MCP "
              "server (README, The browser); with its browser_exec, reuse an open tab (list_tabs, switch_tab, goto_url).",
              {"type": "object", "properties": {}},
              lambda _arguments: browser_tabs(),
-             short_description="List open Chrome tab titles and URLs. Read-only."),
+             short_description="List Chrome tabs, starting the normal Chrome when none is running. Read-only."),
         Tool("browser_read",
-             "Read the visible text of one open Chrome tab. Read-only. Pass part of the tab title, or omit it for "
-             "the first tab.",
+             "Read the visible text of one open Chrome tab. Starts the normal Chrome when none is running. "
+             "Read-only. Pass part of the tab title, or omit it for the first tab.",
              {"type": "object", "properties": {"title": {"type": "string"}}},
              lambda arguments: browser_read(str(arguments.get("title") or "")),
-             short_description="Read visible text of an open Chrome tab. Read-only."),
+             short_description="Read one Chrome tab, starting the normal Chrome when none is running. Read-only."),
         Tool("ask_bot",
              "Ask another bot by name through gbot. The reply is delivered into this chat the same way a message "
              "typed to this bot is. If none arrives before the timeout, this chat gets a clear note instead. This "

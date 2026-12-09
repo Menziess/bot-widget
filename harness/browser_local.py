@@ -1,19 +1,23 @@
-"""Read a page from a file, or from the Chrome the user already has open.
+"""Read a page from a file, or from the user's Chrome.
 
-Live control talks to the Chrome that has remote debugging on (chrome://inspect). Chrome asks the user to Allow
-for every new connection, so a connection that is already approved is used before a new one is made: the
-browser-use daemon's, when one runs (it lives beyond this process and serves every client), else one of our own.
-This module never starts Chrome and never passes --remote-debugging-port. No extension, no second profile, no
-Playwright; browser-use is only a socket that may or may not be there.
+Live control talks to the Chrome that has remote debugging on (chrome://inspect). When no Chrome
+process is running, this starts the normal Chrome (default profile, no --remote-debugging-port and no
+separate profile) and waits for its DevToolsActivePort. When Chrome is already running without that
+port, the user is told to allow it. Chrome asks the user to Allow for every new connection, so a
+connection that is already approved is used before a new one is made: the browser-use daemon's, when
+one runs (it lives beyond this process and serves every client), else one of our own. No extension,
+no second profile, no Playwright; browser-use is only a socket that may or may not be there.
 """
 
 import base64
 import json
 import os
 import re
+import shutil
 import socket
 import struct
 import subprocess
+import sys
 import threading
 import time
 import urllib.error
@@ -152,19 +156,157 @@ def websocket_from_port_file(text: str) -> str:
     return f"ws://127.0.0.1:{lines[0]}{lines[1]}"
 
 
-def _port_file_url() -> str | None:
+def _profile_port_files() -> tuple[str, ...]:
+    """DevToolsActivePort in each default user-data dir. The file sits next to the Default profile."""
     home = os.path.expanduser("~")
-    for path in (os.path.join(home, ".config/google-chrome/DevToolsActivePort"),
-                 os.path.join(home, ".config/chromium/DevToolsActivePort"),
-                 os.path.join(home, "Library/Application Support/Google/Chrome/DevToolsActivePort"),
-                 os.path.join(home, "Library/Application Support/Chromium/DevToolsActivePort"),
-                 os.path.join(os.environ.get("LOCALAPPDATA", home), "Google/Chrome/User Data/DevToolsActivePort")):
+    local = os.environ.get("LOCALAPPDATA", home)
+    return (
+        os.path.join(home, ".config", "google-chrome", "DevToolsActivePort"),
+        os.path.join(home, ".config", "chromium", "DevToolsActivePort"),
+        os.path.join(home, "Library", "Application Support", "Google", "Chrome", "DevToolsActivePort"),
+        os.path.join(home, "Library", "Application Support", "Chromium", "DevToolsActivePort"),
+        os.path.join(local, "Google", "Chrome", "User Data", "DevToolsActivePort"),
+    )
+
+
+def _port_accepts(port: int) -> bool:
+    try:
+        with socket.create_connection(("127.0.0.1", port), 0.3):
+            return True
+    except OSError:
+        return False
+
+
+def _live_port_url() -> str | None:
+    """A DevToolsActivePort whose port accepts a connection. A stale file is not live."""
+    for path in _profile_port_files():
         try:
             with open(path, encoding="utf-8") as fh:
-                return websocket_from_port_file(fh.read())
+                url = websocket_from_port_file(fh.read())
         except (OSError, ValueError):
             continue
+        port = urlparse(url).port
+        if port and _port_accepts(port):
+            return url
     return None
+
+
+def _port_file_url() -> str | None:
+    return _live_port_url()
+
+
+_CHROME_COMM = frozenset({
+    "chrome", "chrome.exe", "chromium", "google-chrome", "google-chrome-stable", "chromium-browser",
+})
+PORT_WAIT_S = 15
+_DEBUGGING_OFF = (
+    "Chrome is running but remote debugging is off. Turn on remote debugging in "
+    "chrome://inspect and choose Allow."
+)
+_STARTED_SILENT = (
+    "Chrome was started, but remote debugging did not come up. Turn on remote debugging in "
+    "chrome://inspect and choose Allow."
+)
+_CHROME_MISSING = "Chrome could not be found or failed to start."
+
+
+def _chrome_running() -> bool:
+    if os.name == "nt":
+        try:
+            listed = subprocess.run(
+                ["tasklist", "/FI", "IMAGENAME eq chrome.exe", "/NH"],
+                capture_output=True, text=True, timeout=5,
+            ).stdout
+        except (OSError, subprocess.SubprocessError):
+            return False
+        return "chrome.exe" in listed.lower()
+    if sys.platform == "darwin":
+        for name in ("Google Chrome", "Chromium"):
+            try:
+                if subprocess.run(["pgrep", "-x", name], capture_output=True, timeout=3).returncode == 0:
+                    return True
+            except (OSError, subprocess.SubprocessError):
+                return False
+        return False
+    try:
+        entries = os.listdir("/proc")
+    except OSError:
+        return False
+    for entry in entries:
+        if not entry.isdigit():
+            continue
+        try:
+            with open(os.path.join("/proc", entry, "comm"), encoding="utf-8") as fh:
+                name = fh.read().strip()
+        except OSError:
+            continue
+        if name in _CHROME_COMM:
+            return True
+    return False
+
+
+def _chrome_launch_command() -> list[str] | None:
+    """The user's normal Chrome, default profile. No debugging flag and no profile flag."""
+    if sys.platform == "darwin":
+        return ["open", "-a", "Google Chrome"]
+    if os.name == "nt":
+        program = os.environ.get("PROGRAMFILES", r"C:\Program Files")
+        program_x86 = os.environ.get("PROGRAMFILES(X86)", r"C:\Program Files (x86)")
+        local = os.environ.get("LOCALAPPDATA", "")
+        for path in (
+            os.path.join(program, "Google", "Chrome", "Application", "chrome.exe"),
+            os.path.join(program_x86, "Google", "Chrome", "Application", "chrome.exe"),
+            os.path.join(local, "Google", "Chrome", "Application", "chrome.exe"),
+        ):
+            if os.path.isfile(path):
+                return [path]
+        return None
+    for name in ("google-chrome", "google-chrome-stable", "chromium", "chromium-browser"):
+        found = shutil.which(name)
+        if found:
+            return [found]
+    return None
+
+
+def _spawn(argv: list[str]) -> subprocess.Popen:
+    # New session and no inherited stdio: Chrome keeps running after the widget exits.
+    kwargs = {"stdin": subprocess.DEVNULL, "stdout": subprocess.DEVNULL, "stderr": subprocess.DEVNULL}
+    if os.name == "nt":
+        kwargs["creationflags"] = 0x00000008 | 0x00000200  # DETACHED_PROCESS | CREATE_NEW_PROCESS_GROUP
+    else:
+        kwargs["start_new_session"] = True
+    return subprocess.Popen(argv, **kwargs)
+
+
+def _start_chrome() -> str | None:
+    argv = _chrome_launch_command()
+    if not argv:
+        return _CHROME_MISSING
+    try:
+        proc = _spawn(argv)
+    except OSError:
+        return _CHROME_MISSING
+    if os.path.basename(argv[0]) != "open":
+        return None
+    # open returns once it has handed off. A non-zero exit means Chrome never started.
+    try:
+        code = proc.wait(timeout=PORT_WAIT_S)
+    except subprocess.TimeoutExpired:
+        return _CHROME_MISSING
+    if code != 0:
+        return _CHROME_MISSING
+    return None
+
+
+def _wait_for_live_port() -> str | None:
+    deadline = time.monotonic() + PORT_WAIT_S
+    while True:
+        found = _live_port_url()
+        if found:
+            return found
+        if time.monotonic() >= deadline:
+            return None
+        time.sleep(0.2)
 
 
 def _listening_urls() -> list:
@@ -180,13 +322,31 @@ def _listening_urls() -> list:
 
 
 def attach(port: int = 9222, port_file: str | None = None) -> Cdp:
+    """The user's Chrome. Starts the normal one when no Chrome process is running."""
+    if (shared := _daemon_call()) is not None:
+        return Cdp(shared)
+    try:
+        return _connect(port, port_file)
+    except ConnectionError:
+        if port_file is not None:
+            raise
+        # Already open with debugging off: starting it again would only open a second window.
+        if _chrome_running():
+            raise ConnectionError(_DEBUGGING_OFF) from None
+    missing = _start_chrome()
+    if missing:
+        raise ConnectionError(missing)
+    if _wait_for_live_port() is None:
+        raise ConnectionError(_STARTED_SILENT)
+    return _connect(port, port_file)
+
+
+def _connect(port: int = 9222, port_file: str | None = None) -> Cdp:
     """The browser socket for the Chrome that is already showing the consent dialog's result.
 
     The port file is tried first. Chrome's built-in debugging toggle answers /json/version with 404
-    and puts the real socket path in that file.
+    and puts the real socket path in that file. A stale port file is skipped.
     """
-    if (shared := _daemon_call()) is not None:
-        return Cdp(shared)
     version = devtools_version(port)
     from_file = None
     if port_file:
@@ -216,7 +376,7 @@ def attach(port: int = 9222, port_file: str | None = None) -> Cdp:
         return Cdp(_shared_call(url))
     raise ConnectionError(
         "Chrome is not listening on 127.0.0.1:%s. Turn on remote debugging in "
-        "chrome://inspect and choose Allow. This does not relaunch Chrome." % port)
+        "chrome://inspect and choose Allow." % port)
 
 
 _shared: dict = {}

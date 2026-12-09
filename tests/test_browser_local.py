@@ -208,7 +208,9 @@ class OneAllowPopup(unittest.TestCase):
         with mock.patch.object(self.module, "WebSocketCdp", Socket), \
                 mock.patch.object(self.module, "devtools_version", return_value=None), \
                 mock.patch.object(self.module, "_port_file_url", return_value="ws://127.0.0.1:5555/devtools/browser/abc"), \
-                mock.patch.object(self.module, "_listening_urls", return_value=["ws://127.0.0.1:5555/devtools/browser"]):
+                mock.patch.object(self.module, "_listening_urls", return_value=["ws://127.0.0.1:5555/devtools/browser"]), \
+                mock.patch.object(self.module, "_chrome_running", return_value=True), \
+                mock.patch.object(self.module.subprocess, "Popen", side_effect=AssertionError("launched")):
             with self.assertRaises(ConnectionError):
                 self.module.attach()
         self.assertEqual(tried, ["ws://127.0.0.1:5555/devtools/browser/abc"])
