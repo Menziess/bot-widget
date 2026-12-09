@@ -77,6 +77,57 @@ def tool_title(name: str, arguments: dict) -> str:
     return f"{name}: " + ", ".join(f"{key}={value}" for key, value in arguments.items())
 
 
+# One shared list: what went wrong per error kind, and what to try. The description never quotes
+# the failed call or its raw output — only the kind, the tool, the exit code and the hint. Order
+# matters: the specific kinds come before the general ones whose words they contain.
+_FAILURE_KINDS = (
+    ("old_string was not found", "the old_string was not found in the file",
+     "match the file exactly, including indentation and whitespace"),
+    ("old_string matches", "the old_string matches more than once",
+     "add surrounding lines so it matches once"),
+    ("keychain", "the keychain is not available", ""),
+    ("timed out", "it timed out", "make it shorter, or run it in the background"),
+    ("is past the end", "the offset is past the end of the file", "read from a smaller offset"),
+    ("no such file", "not found", "check the path or name"),
+    ("not found", "not found", "check the path or name"),
+    ("permission denied", "permission denied", "check access to the file or command"),
+    ("access denied", "permission denied", "check access to the file or command"),
+    ("private", "that path is private", "use another path"),
+    ("refused", "refused", "the call is refused; try another approach"),
+    ("user stopped", "stopped by the user", ""),
+)
+
+
+def _failure_description(name: str, error_text: str) -> str:
+    """Generate a short description of a tool failure without quoting the failed call verbatim.
+
+    Extracts the error kind, the tool, the exit code if present, and a hint of what to try.
+    The description must not quote the call arguments or raw output that repeats the call.
+    """
+    import re
+
+    lower = error_text.lower()
+    error_kind, hint = "", ""
+    for needle, kind, try_hint in _FAILURE_KINDS:
+        if needle in lower:
+            error_kind, hint = kind, try_hint
+            break
+
+    # The exit code only comes from the shape "shell failed (127)" or "git failed (128)".
+    exit_match = re.search(r"failed \((\d+)\)", error_text)
+    exit_code = exit_match.group(1) if exit_match else ""
+
+    parts = ["The tool failed"]
+    if name:
+        parts.append(f"({name})")
+    if exit_code:
+        parts.append(f"exit code {exit_code}")
+    if error_kind:
+        parts.append(error_kind)
+    text = " ".join(parts) + "."
+    return f"{text} {hint}" if hint else text
+
+
 BRIEF_PROMPT = ("Write down what a helper needs from this conversation to carry out the user's last request: facts, "
                 "names, dates and decisions that matter. Leave out the rest. At most 120 words, plain text.")
 SKILL_IDLE_S = 600  # a skill that waited this long for the user is over; the chat answers
@@ -1009,14 +1060,14 @@ class LeanAgent:
             except Exception as error:  # no keychain on this machine (a Linux box without Secret Service)
                 await self._tool_call(session_id, call["id"], title, "completed", "failed")
                 return self._note_tool(store, name, "failed: the keychain is not available",
-                                       f"The tool failed: the keychain is not available ({type(error).__name__})")
+                                       _failure_description(name, f"the keychain is not available ({type(error).__name__})"))
             arguments["_env"] = values
         try:
             result = await self._run_tool(session_id, tool, arguments)
         except ToolError as error:
             await self._tool_call(session_id, call["id"], title, "completed", "failed")
             error = self._redact(str(error), values)
-            return self._note_tool(store, name, f"failed: {error}", f"The tool failed: {error}")
+            return self._note_tool(store, name, f"failed: {error}", _failure_description(name, str(error)))
         result = self._redact(result, values)
         await self._tool_call(session_id, call["id"], title, "completed", "completed")
         shown = self._note_tool(store, name, "ok", result)
@@ -1086,7 +1137,7 @@ class LeanAgent:
                     str(arguments.get("new_string", "")), bool(arguments.get("replace_all")))
             except ToolError as error:
                 await self._tool_call(session_id, call["id"], title, "completed", "failed")
-                return self._note_tool(store, name, f"failed: {error}", f"The tool failed: {error}")
+                return self._note_tool(store, name, f"failed: {error}", _failure_description(name, str(error)))
             diff_text = _diff_text(path, before, content)
         else:
             diff_text = ""
@@ -1155,7 +1206,7 @@ class LeanAgent:
             except ToolError as error:
                 await self._tool_call(session_id, call["id"], diff_title, "completed", "failed")
                 return self._note_tool(store, name, f"failed: {error}",
-                                       f"The tool failed: {error}")
+                                       _failure_description(name, str(error)))
         await self._tool_call(session_id, call["id"], diff_title, "completed", "completed")
         return self._note_tool(store, name, "ok", result)
 

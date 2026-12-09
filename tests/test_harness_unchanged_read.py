@@ -124,10 +124,10 @@ class UnchangedReadStub(unittest.IsolatedAsyncioTestCase):
     async def test_a_failed_first_read_is_not_stubbed(self):
         first = await self.agent._use_tool("s1", self.store,
                                            _call(1, path=os.path.join(self.folder, "gone.txt")))
-        self.assertIn("cannot read", first)
+        self.assertTrue(first.startswith("The tool failed"), "a failed read returns the failure, not a stub")
         again = await self.agent._use_tool("s1", self.store,
                                            _call(2, path=os.path.join(self.folder, "gone.txt")))
-        self.assertIn("cannot read", again, "an error is not stubbed as unchanged")
+        self.assertTrue(again.startswith("The tool failed"), "an error is not stubbed as unchanged")
 
     async def test_a_read_with_a_line_window_is_a_different_read(self):
         await self._read(1, offset=2)
