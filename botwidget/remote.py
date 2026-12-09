@@ -1,4 +1,4 @@
-"""Talk to the running widget's bots from a shell: `botwidget bots | read BOT | ask BOT TEXT | approve|decline BOT ID --as NAME`.
+"""Talk to the running widget's bots from a shell: `botwidget bots | read BOT | ask BOT TEXT | approve|decline BOT ID --as NAME | interrupt BOT`.
 
 The widget serves a few calls on localhost; the commands here are the client. The port and a token
 are in a file only the owner can read, so another user on the machine cannot talk to your bots.
@@ -34,7 +34,7 @@ def serve(faces) -> ThreadingHTTPServer:
             self.end_headers()
             self.wfile.write(data)
 
-        def _handle(self, bot: str, text, decision: dict | None = None):
+        def _handle(self, bot: str, text, decision: dict | None = None, interrupt: bool = False):
             if self.headers.get("Authorization") != f"Bearer {token}":
                 return self._reply(403, {"error": "bad token"})
             if bot == "":
@@ -45,6 +45,9 @@ def serve(faces) -> ThreadingHTTPServer:
             if decision is not None:
                 done = face.link.decide(decision["id"], decision["accept"], "cli", decision["by"])
                 return self._reply(200 if done else 404, {"ok": done, "error": "" if done else "no such question waits"})
+            if interrupt:
+                face.stop_turn.emit()
+                return self._reply(200, {"ok": True})
             if text is None:
                 chat = face.link.chat()
                 return self._reply(200, {**chat, "active": face.link.active(), "note": face.link.note()})
@@ -58,7 +61,7 @@ def serve(faces) -> ThreadingHTTPServer:
             body = json.loads(self.rfile.read(int(self.headers.get("Content-Length") or 0)) or b"{}")
             decision = ({"id": str(body["id"]), "accept": bool(body["accept"]), "by": str(body["by"])}
                         if "accept" in body else None)
-            self._handle(str(body.get("bot") or ""), str(body.get("text") or ""), decision)
+            self._handle(str(body.get("bot") or ""), str(body.get("text") or ""), decision, bool(body.get("interrupt")))
 
     server = ThreadingHTTPServer(("127.0.0.1", 0), Handler)
     fd = os.open(INFO, os.O_WRONLY | os.O_CREAT | os.O_TRUNC, 0o600)
@@ -112,5 +115,8 @@ def main(args: list) -> None:
         bot, request_id, _, by = rest
         done = _call("decide", {"bot": bot, "id": request_id, "accept": command == "approve", "by": by})
         print("ok" if done.get("ok") else done.get("error", "failed"))
+    elif command == "interrupt" and len(rest) == 1:
+        done = _call("interrupt", {"bot": rest[0], "interrupt": True})
+        print("ok" if done.get("ok") else done.get("error", "failed"))
     else:
-        sys.exit("usage: botwidget bots | read BOT | ask BOT TEXT | approve|decline BOT REQUEST_ID --as NAME")
+        sys.exit("usage: botwidget bots | read BOT | ask BOT TEXT | approve|decline BOT REQUEST_ID --as NAME | interrupt BOT")

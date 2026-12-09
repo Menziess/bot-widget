@@ -66,7 +66,7 @@ def main():
         from botwidget.system.a11y import doctor
         print(doctor())
         return
-    if sys.argv[1:2] in (["bots"], ["read"], ["ask"], ["approve"], ["decline"]):
+    if sys.argv[1:2] in (["bots"], ["read"], ["ask"], ["approve"], ["decline"], ["interrupt"]):
         remote.main(sys.argv[1:])
         return
     if "--login-item" in sys.argv[1:]:

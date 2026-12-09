@@ -29,6 +29,14 @@ class FakeLink:
         return ""
 
 
+class FakeStopSignal:
+    def __init__(self):
+        self.emitted = 0
+
+    def emit(self):
+        self.emitted += 1
+
+
 class RemoteTest(unittest.TestCase):
     def test_send_then_read_through_the_file_info(self):
         link = FakeLink()
@@ -43,6 +51,19 @@ class RemoteTest(unittest.TestCase):
                 self.assertTrue(remote._call("decide", {"bot": "acp:x", "id": "r1", "accept": True, "by": "claude"})["ok"])
                 self.assertEqual(link.decided, ("r1", True, "cli", "claude"))
                 self.assertFalse(remote._call("decide", {"bot": "acp:x", "id": "r2", "accept": True, "by": "c"})["ok"])
+            finally:
+                server.shutdown()
+                server.server_close()
+
+    def test_interrupt_stops_the_turn_through_the_cli(self):
+        link = FakeLink()
+        stop = FakeStopSignal()
+        faces = SimpleNamespace(faces={"acp:x": SimpleNamespace(link=link, stop_turn=stop)})
+        with tempfile.TemporaryDirectory() as folder, mock.patch.object(remote, "INFO", os.path.join(folder, "i")):
+            server = remote.serve(faces)
+            try:
+                self.assertTrue(remote._call("interrupt", {"bot": "acp:x", "interrupt": True})["ok"])
+                self.assertEqual(stop.emitted, 1)
             finally:
                 server.shutdown()
                 server.server_close()
