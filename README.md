@@ -100,6 +100,7 @@ The widget can also talk to one bot of Grok Bot. It does that with the `gbot` co
 
 - The bot is the one named in `grokbot_target` in widget.json, General without it
 - After you send a message the widget asks for the answer every 5 seconds, for 10 minutes at the most, then stops asking
+- A bot of your own asks another bot with ask_bot. The reply comes back into that same chat. The wait is `gbot_reply_timeout_s` in widget.json, ten minutes when that key is absent, and the chat says so when nothing comes back. The chat that receives it is this bot, or `gbot_reply_origin` when that key is set. Remote control has to be on, the same as `botwidget ask`
 - Opening the bubble looks once for what came in; with nothing to wait for it does not ask at all
 - The first look shows only the latest 5 answers as history
 - Only sending may start the Grok Bot app; looking for answers never starts or focuses it

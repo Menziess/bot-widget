@@ -66,7 +66,8 @@ class Configured(unittest.TestCase):
         self.addCleanup(link.close)
         self.addCleanup(shutil.rmtree, link.room(), True)
         self.assertEqual(link._environment(),
-                         {"HARNESS_MODEL": "local", "HARNESS_MODEL_API_KEY": "sk-from-file"})
+                         {"HARNESS_MODEL": "local", "HARNESS_MODEL_API_KEY": "sk-from-file",
+                          "HARNESS_FACE": link.face})
 
     def test_a_key_file_that_cannot_be_read_says_which_file(self):
         link = AcpLink("python -m harness.agent", key_file="/nonexistent/llm/key")

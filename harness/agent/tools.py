@@ -231,6 +231,14 @@ def _computer_tools() -> list[Tool]:
     ]
 
 
+def _ask_bot(bot: str, text: str) -> str:
+    from botwidget.gbot_reply import ask_bot
+    try:
+        return ask_bot(bot, text)
+    except ValueError as error:
+        raise ToolError(str(error)) from error
+
+
 def builtins() -> list[Tool]:
     return [
         Tool("read_file", "Read a text file. Read-only.", {
@@ -279,6 +287,15 @@ def builtins() -> list[Tool]:
              {"type": "object", "properties": {"title": {"type": "string"}}},
              lambda arguments: browser_read(str(arguments.get("title") or "")),
              short_description="Read visible text of an open Chrome tab. Read-only."),
+        Tool("ask_bot",
+             "Ask another bot by name through gbot. The reply is delivered into this chat the same way a message "
+             "typed to this bot is. If none arrives before the timeout, this chat gets a clear note instead. This "
+             "turn does not wait for that reply. Needs the user's permission.",
+             {"type": "object", "properties": {"bot": {"type": "string"}, "text": {"type": "string"}},
+              "required": ["bot", "text"]},
+             lambda arguments: _ask_bot(str(arguments.get("bot") or ""), str(arguments.get("text") or "")),
+             writes=True,
+             short_description="Ask another bot. The reply arrives in this chat. Needs permission."),
     ]
 
 

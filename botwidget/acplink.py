@@ -535,6 +535,8 @@ class AcpLink:
     def _environment(self) -> dict:
         """The face's own HARNESS_* values, plus the key read from its file: never from widget.json."""
         env = dict(self.env)
+        # Replies to ask_bot come back to this face, whichever bot it is.
+        env["HARNESS_FACE"] = self.face
         # The agent process does not inherit the widget environment. The replay log is the exception.
         replay_log = os.environ.get("BOTWIDGET_REPLAY_LOG", "").strip()
         if replay_log:
