@@ -1263,7 +1263,7 @@ def workspace_builtins(workspace: str, edit: EditStore) -> list[Tool]:
               "required": ["command"]},
              lambda a: shell_retry(workspace, a["command"], int(a.get("wait_s") or 0), env=a.get("_env")),
              writes=True,
-             short_description="Run a shell command in the workspace. Read-only runs without asking."),
+             short_description="Run a shell command in the workspace. A command that only reads runs without asking; any other asks first."),
     ]
 
 
