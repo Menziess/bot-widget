@@ -1282,7 +1282,7 @@ class LeanAgent:
         classified = []  # list of dict with: call, tool, is_write, is_no_tool, cache_key
         for call in calls:
             name = (call.get("function") or {}).get("name") or ""
-            tool = self.tools.find(name)
+            tool = await self.tools.ensure(name)
             cache_key = None
             if tool is None:
                 classified.append({"call": call, "tool": None, "is_write": False,

@@ -226,6 +226,28 @@ class Turns(unittest.IsolatedAsyncioTestCase):
         self.assertIn("write_note", asked[0])
         self.assertFalse(os.path.exists(target))
 
+    async def test_a_turn_that_needs_no_mcp_tools_carries_no_mcp_schemas(self):
+        """Should offer the minimal list_tools tool and hold every MCP schema back until a turn names one."""
+        self.model.script = ["Ready."]
+        async with self.client(HARNESS_MCP_SERVER=MCP_SERVER) as client:
+            await client.start()
+            await client.prompt("Hello")
+        offered = {tool["function"]["name"] for tool in self.model.requests[-1]["tools"]}
+        self.assertIn("list_tools", offered, "the minimal discovery tool is offered")
+        self.assertNotIn("echo", offered)
+        self.assertNotIn("write_note", offered)
+
+    async def test_list_tools_connects_the_server_and_offers_its_tools(self):
+        """Should connect the MCP server when the model asks for discovery, and carry its schemas from then on."""
+        self.model.script = [{"tool_calls": [{"name": "list_tools", "arguments": {}}]}, "Found them."]
+        async with self.client(HARNESS_MCP_SERVER=MCP_SERVER) as client:
+            await client.start()
+            await client.prompt("What can the server do?")
+        offered = {tool["function"]["name"] for tool in self.model.requests[-1]["tools"]}
+        self.assertIn("echo", offered)
+        self.assertIn("write_note", offered)
+        self.assertIn("echo", json.dumps(self.last_messages()), "the discovery result names the tools")
+
     async def test_a_pinned_fact_survives_the_summary_that_folds_its_turn(self):
         self.model.script = [{"tool_calls": [{"name": "pin_fact",
                                               "arguments": {"fact": "Stefan likes short answers."}}]},

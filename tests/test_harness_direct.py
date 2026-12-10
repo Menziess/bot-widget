@@ -608,7 +608,7 @@ class DirectAgent(unittest.IsolatedAsyncioTestCase):
 
     async def test_a_broken_mcp_command_does_not_take_the_turn_down(self):
         """Should remember that the MCP server failed and still answer."""
-        model = ScriptModel([[("text", "still")]])
+        model = ScriptModel([[("tool_calls", [call("list_tools", {})])], [("text", "still")]])
         tools = Tools("this-command-does-not-exist-xyz")
         agent = LeanAgent("Ada", model, folder=self.folder, tools=tools)
         session = (await agent.new_session(".")).session_id
@@ -617,14 +617,18 @@ class DirectAgent(unittest.IsolatedAsyncioTestCase):
         self.assertTrue(tools.problems)
 
     async def test_an_mcp_server_is_started_once_and_its_tools_run(self):
-        """Should publish the fake server's tools and refuse an error result."""
+        """Should publish the fake server's tools only when discovery is asked for, and refuse an error result."""
         tools = Tools(MCP_SERVER, {"echo"})
         await tools.start()
+        self.assertIsNone(tools._session, "nothing connects before discovery is asked for")
+        self.assertNotIn("echo", tools.tools)
+        listing = await tools.find("list_tools").run({})
+        self.assertIn("echo", listing)
         echo = tools.find("echo")
         self.assertFalse(echo.writes)
         self.assertTrue(tools.find("write_note").writes)
         self.assertEqual(await echo.run({"text": "hi"}), "echo: hi")
-        await tools.start()  # already connected: nothing starts again
+        await tools.start()  # already discovered: nothing starts again
         self.assertTrue(tools.specs())
         await tools.close()
         self.assertIsNone(tools._session)
@@ -642,6 +646,23 @@ class DirectAgent(unittest.IsolatedAsyncioTestCase):
 
         with self.assertRaises(ToolError):
             await Tools._caller("x", Session())({})
+
+    async def test_the_mcp_server_connects_only_when_a_server_tool_is_named(self):
+        """Should defer the MCP connect until the model names a tool from that server, then connect and run it."""
+        tools = Tools(MCP_SERVER, {"echo"})
+        model = ScriptModel([[("text", "ok")],
+                             [("tool_calls", [call("echo", {"text": "hi"})])],
+                             [("text", "It said hi.")]])
+        agent = LeanAgent("Ada", model, folder=self.folder, tools=tools)
+        session = (await agent.new_session(".")).session_id
+        await agent.prompt(session, [Block("Hello")])
+        self.assertIsNone(tools._session, "a turn that names no MCP tool never connects")
+        self.assertIn("list_tools", tools.tools, "the minimal discovery tool is offered")
+        result = await agent.prompt(session, [Block("Use echo")])
+        self.assertEqual(result.stop_reason, "end_turn")
+        self.assertIsNotNone(tools._session, "naming echo connects the server")
+        self.assertIn("echo", tools.tools)
+        await tools.close()
 
 
 class DirectModels(unittest.TestCase):

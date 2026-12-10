@@ -303,7 +303,7 @@ def builtins() -> list[Tool]:
 
 
 class Tools:
-    """The built-ins plus one MCP server, started once and kept for the life of the agent.
+    """The built-ins plus one MCP server, connected when a turn first needs it and kept for the life of the agent.
 
     HARNESS_MCP_SERVER names the command that starts the server; HARNESS_MCP_READ_ONLY is a comma
     list of its tools that never ask, so a read-only server is not a click per call.
@@ -322,6 +322,8 @@ class Tools:
         self._edit = None  # EditStore for undo
         self._stack = AsyncExitStack()
         self._session = None
+        self._discovered = False  # the MCP server connected and its tools are registered
+        self.mcp_names: set[str] = set()  # what that server published, for list_tools to report
         self.problems: list[str] = []
         # Always offer the builtins (read_file, list_dir, write_file) so the model
         # can always suggest file operations even when no workspace is configured.
@@ -342,12 +344,23 @@ class Tools:
             self.tools[tool.name] = tool
 
     async def start(self) -> None:
-        """Connect to the MCP server, if one is configured; a broken one must not take the bot down.
+        """Add the workspace tools and, while an MCP server waits to be discovered, the list_tools tool.
 
-        Workspace tools are added eagerly here so they are available from the first turn.
+        The server itself connects only when a turn first needs it, so a turn that names no MCP
+        tool carries none of its schemas. A broken server must not take the bot down.
         """
         self._add_workspace_tools()
-        if not self.mcp_command or self._session is not None:
+        if self.mcp_command and not self._discovered and "list_tools" not in self.tools:
+            self.tools["list_tools"] = Tool(
+                "list_tools",
+                "The tools one MCP server offers. Call it before naming a tool you have not seen; "
+                "it connects that server and lists what it publishes.",
+                {"type": "object", "properties": {}},
+                self._list_mcp_tools)
+
+    async def discover(self) -> None:
+        """Connect the MCP server once and register what it publishes."""
+        if not self.mcp_command or self._discovered or self._session is not None:
             return
         from mcp import ClientSession, StdioServerParameters
         from mcp.client.stdio import stdio_client
@@ -365,11 +378,29 @@ class Tools:
             self.problems.append(f"MCP server did not start: {error}")
             await self.close()
             return
+        self._discovered = True
+        self._specs = None  # the published tools change what the next turn is offered
+        self.mcp_names = {published.name for published in listed.tools}
         for published in listed.tools:
             self.tools[published.name] = Tool(
                 published.name, published.description or "", published.input_schema or {"type": "object"},
                 self._caller(published.name, self._session),
                 writes=published.name not in self.read_only)
+
+    async def _list_mcp_tools(self, _arguments: dict) -> str:
+        """What list_tools reports: the server's tools, or why it did not start."""
+        await self.discover()
+        if self._session is None:
+            return self.problems[-1] if self.problems else "The MCP server did not start."
+        return "The MCP server publishes: " + (", ".join(sorted(self.mcp_names)) or "nothing")
+
+    async def ensure(self, name: str) -> Tool | None:
+        """Find a tool, connecting the MCP server first when the name may be one it publishes."""
+        tool = self.find(name)
+        if tool is None and name not in self.tools and self.mcp_command and not self._discovered:
+            await self.discover()
+            tool = self.find(name)
+        return tool
 
     @staticmethod
     def _caller(name: str, session):
@@ -406,3 +437,4 @@ class Tools:
     async def close(self) -> None:
         await self._stack.aclose()
         self._session = None
+        self._discovered = False
