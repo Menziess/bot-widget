@@ -611,3 +611,4 @@ Loop log (one line per cycle):
 - 2026-12-10 15:17 Stream tool call JSON parsing (efficiency): stuck; cause: the local run made no change (rc=0) [69924db]
 - 2026-12-10 16:43 Stream tool call JSON parsing (efficiency): dropped, DROP passed 36->45/25 mean steps 37.8->39.8 mean input_tokens 147155->162721 (4+5 alternating; efficiency: at most one extra fail, lower mean tokens or steps); cause: gate: DROP passed 36->45/25 mean steps 37.8->39.8 mean input_tokens 147155->162721 (4+5 alternating; efficiency: at most one extra fail, lower mean tokens or steps) [ffb0847]
 - 2026-12-10 17:12 Stream tool call JSON parsing (efficiency): stuck; cause: the local run made no change (rc=0) [910f13b]
+- 2026-12-10 18:15 Coalesce consecutive same-role messages before request (efficiency): kept, KEEP passed 44->45/25 mean steps 40.6->40.4 mean input_tokens 173602->161457 (5+5 alternating; efficiency: at most one extra fail, lower mean tokens or steps) [427cb53]
