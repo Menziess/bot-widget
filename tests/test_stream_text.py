@@ -82,6 +82,26 @@ class CJKGlue(unittest.TestCase):
         self.assertLessEqual(max(seen), stream_text._CJK_OVERLAP + 64)
 
 
+class GluedCapital(unittest.TestCase):
+    def test_a_capital_after_a_lowercase_letter_gets_a_space(self):
+        # The model can split a word across two pieces ("moet" + "Ik"); the stage must not glue them.
+        self.assertEqual(fold_chunk("moet", "Ik"), "moet Ik")
+        self.assertEqual(fold_chunk("tabs", "Opsommen"), "tabs Opsommen")
+        self.assertEqual(fold_chunk("denk", "Ik"), "denk Ik")
+
+    def test_a_space_the_model_already_gave_is_kept(self):
+        self.assertEqual(fold_chunk("moet", " ik"), "moet ik")
+        self.assertEqual(fold_chunk("tabs", " Opsommen"), "tabs Opsommen")
+
+    def test_an_all_capital_tail_stays_an_acronym(self):
+        self.assertEqual(fold_chunk("mac", "OS"), "macOS")
+        self.assertEqual(fold_chunk("i", "OS"), "iOS")
+
+    def test_another_model_call_still_starts_a_new_paragraph(self):
+        self.assertEqual(fold_chunk("Ok.", "Next", new_step=True), "Ok.\n\nNext")
+        self.assertEqual(fold_chunk("moet", "Ik", new_step=True), "moet\n\nIk")
+
+
 class Repeats(unittest.TestCase):
     def test_a_paragraph_the_one_before_says_again_goes_and_the_later_copy_stays(self):
         said = "The script is still running, I am waiting for the result.\n\nThe script is still running, I am waiting for the result!"

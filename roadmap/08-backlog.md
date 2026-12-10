@@ -40,7 +40,7 @@ The bot produces glued words with a capital in the middle, for example `tabsOpso
 
 Source: Stefan, 2026-12-07 (t1351u).
 
-Status: open.
+Status: fixed. Inside one model call a capital that lands right after a lowercase letter gets a space ("moet" + "Ik" becomes "moet Ik"); an all-capital tail stays an acronym ("mac" + "OS" stays "macOS"). A new model call still starts a new paragraph. Tested against the real bot sessions first: they no longer contain such glued words.
 
 ### 3. A thinking cloud that shows only `...` does not open on click
 
