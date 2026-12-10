@@ -240,7 +240,9 @@ def build(store, bot: str, model_window: int = 0, model=None, workspace: str | N
 
     A stored tool line is folded into the next user turn. A system line in the middle of the
     conversation is rejected by stricter chat templates, and the next user message is where the
-    model still sees that a write was declined.
+    model still sees that a write was declined. Consecutive user or assistant lines (a notice
+    before a user line, two bot lines in one turn) are merged into one message, so the body
+    alternates and the conversation stays a stable prefix.
 
     When a workspace is set, its rules file (AGENTS.md / CLAUDE.md / .clinerules) is
     appended to the system prompt so the model knows project conventions.
@@ -387,7 +389,22 @@ def build(store, bot: str, model_window: int = 0, model=None, workspace: str | N
     # user turn because a system message is pulled to the front and would not be the thing to answer.
     roles = {"system": "system", "user": "user", "bot": "assistant", "assistant": "assistant",
              "notice": "user"}
-    return [{"role": roles[message["role"]], "content": message["text"]} for message in messages]
+    return _coalesce_runs([{"role": roles[message["role"]], "content": message["text"]}
+                           for message in messages])
+
+
+def _coalesce_runs(messages: list[dict]) -> list[dict]:
+    """Consecutive user or assistant messages become one: a notice before a user line, or two bot
+    lines in one turn, arrive as the same role twice. System lines stay as they are — the adapter's
+    coalesce_system_messages merges them on the wire — and tool results never stand alone here:
+    they are folded into a user turn above or sit in the tail system block."""
+    merged: list[dict] = []
+    for message in messages:
+        if merged and message["role"] == merged[-1]["role"] and message["role"] in ("user", "assistant"):
+            merged[-1]["content"] += "\n\n" + message["content"]
+        else:
+            merged.append(message)
+    return merged
 
 
 # ── Background extract ──────────────────────────────────────────────
