@@ -80,7 +80,21 @@ The lean agent can only list and read already-open Chrome tabs (`browser_tabs`, 
 
 Source: Stefan, 2026-12-07 (t1351u). He asked whether the bot can already drive the browser; this was the lowest-priority point of the seven.
 
-Status: open, with groundwork. `harness/browser_local.py` already has a CDP layer with `click_text`, `goto_url`, `screenshot` and `page_fetch`; what is missing is exposing them as agent tools — `harness/agent/tools.py` offers only `browser_tabs` and `browser_read`. Already specified, in his earlier order, under "Feature requests, 2026-11-17" in [05-roadmap.md](05-roadmap.md) and in [browser-choice.md](browser-choice.md).
+Status: open, with groundwork. `harness/browser_local.py` already has a CDP layer with `click_text`, `goto_url`, `screenshot` and `page_fetch`; what is missing is exposing them as agent tools — `harness/agent/tools.py` offers only `browser_tabs` and `browser_read`. Already specified, in his earlier order, under "Feature requests, 2026-11-17" in [05-roadmap.md](05-roadmap.md) and in [browser-choice.md](browser-choice.md). Note: the self-launch part of the browser tools landed with `c0f8090` (2026-12-09).
+
+## Stefan's points, 2026-12-10
+
+### 8. Top-middle half-circle: bots do not hide anymore on Linux (fixed, verified); click-through not yet fixed
+
+Source: Stefan, 2026-12-10. Two symptoms on his Linux (XWayland) desktop; macOS works fine there, including the bots hiding themselves.
+
+**Bots do not hide (fixed in this change).** On XWayland `QCursor.pos()` goes stale once the pointer leaves the widget: it keeps reading the last position over the arc band. The close path (`faces.py` `_semicircle_hide`) trusts that stale position and `catcher.underMouse()`, so the arc stays open forever and the hidden bots stay visible. On macOS `QCursor.pos()` is accurate and the arc is opened by polling the top edge, so the bug cannot appear there. Fix: the close path now asks the X server first (`_pointer_off_widget` via `XQueryPointer`, `botwidget/system/linux.py`): if the pointer names no window of the widget — no X window at all, or another app's — the arc closes even when the stale cursor still reads the band. A window of ours (a face, a guest, a bubble, the catcher, including a gap between bots) keeps the arc, matching the macOS behaviour. A 400 ms tick (`_arc_pointer_tick`) is the backstop for the case where the leave event never arrives because the pointer landed straight on a native window. Tests: five new cases in `tests/test_arc_close.py` (stale cursor closes, no-window closes, guest keeps, tick starts the close, tick leaves our windows alone); the full offscreen suite passes.
+
+Status: fixed and verified by eye on Stefan's Linux desktop (2026-12-10); committed on `main` (`110402b`) and the widget restarted. Click-through below is still open.
+
+**Click-through (still open, trade-off unapproved).** With Chrome open, the tab's × behind the top-middle semicircle spot cannot be clicked, even when clicking past the bots. The 200×70 top-middle strip is the hover hot zone: while idle the catcher window sits over the whole strip with the mask cleared (`faces.py` `_fit_catcher_mask`), so every click there lands on the widget and the tab behind never sees it — by design. While the arc is open the mask keeps the gaps clickable (`arc_catcher_region`). Click-through and hover-hold conflict on this platform; today the code chooses the hold. Proposal (unapproved): shrink the idle hot zone to a thin top strip (~12 px) so the Chrome tab strip stays clickable, hover from the very top still opens the arc, and the strip grows back to the full 70 px band while the arc is open. Trade-off: opening the arc then needs the pointer at the topmost pixels rather than anywhere in the 70 px band.
+
+Status: open — diagnosis recorded, fix not started (needs owner sign-off on the trade-off).
 
 ## Other open items
 
