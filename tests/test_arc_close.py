@@ -59,6 +59,7 @@ class ArcClosesWithoutVisitingBots(unittest.TestCase):
     def _close(self):
         self.faces._semicircle_timer.stop()
         self.faces._semicircle_hide_timer.stop()
+        self.faces._arc_tick.stop()
         app = type(self).app
         app.removeEventFilter(self.faces)
         for face in list(self.faces.faces.values()) + list(self.faces._arc_guests.values()):
@@ -111,6 +112,19 @@ class ArcClosesWithoutVisitingBots(unittest.TestCase):
         self.assertIn("away", self.faces._arc_guests)
         self.assertFalse(self.faces._arc_guests["away"].underMouse())
 
+    def _xwayland(self, under):
+        """XWayland as on Stefan's desktop: the platform does not know the pointer globally, and the X server
+        names the window under it (0: no X window at all, anything else: that window)."""
+        from unittest import mock
+
+        from PySide6.QtGui import QGuiApplication
+
+        stack = ExitStack()
+        stack.enter_context(mock.patch.object(QGuiApplication, "platformName", return_value="xcb"))
+        stack.enter_context(mock.patch("botwidget.qt_ui.faces.global_pointer", return_value=False))
+        stack.enter_context(mock.patch("botwidget.qt_ui.faces.pointer_window", return_value=under))
+        return stack
+
     def test_should_keep_hidden_bots_off_a_right_click(self):
         """Should leave inactive bots hidden when the slash list opens."""
         self.right_click()
@@ -161,6 +175,63 @@ class ArcClosesWithoutVisitingBots(unittest.TestCase):
         self.faces.semicircle_pointer_left()
         self.assertTrue(self.faces._semicircle_hide_timer.isActive())
         self._settle_closed()
+
+    def test_x_naming_another_app_closes_the_arc_even_when_the_cursor_is_stale(self):
+        """Stefan, Linux: the pointer left the arc for Chrome, but QCursor.pos() still reads the band there,
+        so the arc stayed up and the bots never hid. The X server names another window: close."""
+        from PySide6.QtGui import QCursor
+        self._open_arc()
+        self.faces._arc_t0 = time.monotonic() - 10
+        self.faces._semicircle_tick()
+        self.assertEqual(self.faces._semicircle_phase, "visible")
+        hx, hy = self.faces._hotspot()
+        QCursor.setPos(int(hx), int(hy + 20))  # stale: still on the band, the way XWayland keeps it
+        with self._xwayland(0x1234):  # another app's window under the pointer
+            self.faces._semicircle_hide()
+        self._settle_closed()
+
+    def test_x_naming_no_window_closes_the_arc_too(self):
+        """The pointer landed on a native window or the desktop: X moves its sprite to the root, child 0."""
+        self._open_arc()
+        self.faces._arc_t0 = time.monotonic() - 10
+        self.faces._semicircle_tick()
+        self.assertEqual(self.faces._semicircle_phase, "visible")
+        with self._xwayland(0):
+            self.faces._semicircle_hide()
+        self._settle_closed()
+
+    def test_x_naming_a_guest_keeps_the_arc(self):
+        """The pointer moved between the bots onto one of them: X names the guest, the arc stays."""
+        from botwidget.qt_ui.native import native_id
+        self._open_arc()
+        self.faces._arc_t0 = time.monotonic() - 10
+        self.faces._semicircle_tick()
+        guest = self.faces._arc_guests["away"]
+        self._point_at(guest)
+        with self._xwayland(native_id(guest)):
+            self.faces._semicircle_hide()
+        self.assertEqual(self.faces._semicircle_phase, "visible")
+
+    def test_the_tick_starts_the_close_when_x_names_another_app(self):
+        """A leave that landed on a native window never arrives; the tick asks the X server instead."""
+        self._open_arc()
+        self.faces._arc_t0 = time.monotonic() - 10
+        self.faces._semicircle_tick()
+        self.faces._semicircle_hide_timer.stop()
+        with self._xwayland(0):
+            self.faces._arc_pointer_tick()
+        self.assertTrue(self.faces._semicircle_hide_timer.isActive())
+        self.faces._semicircle_hide_timer.stop()
+
+    def test_the_tick_leaves_the_arc_alone_while_x_names_one_of_our_windows(self):
+        self._open_arc()
+        self.faces._arc_t0 = time.monotonic() - 10
+        self.faces._semicircle_tick()
+        self.faces._semicircle_hide_timer.stop()
+        from botwidget.qt_ui.native import native_id
+        with self._xwayland(native_id(self.faces._catcher)):
+            self.faces._arc_pointer_tick()
+        self.assertFalse(self.faces._semicircle_hide_timer.isActive())
 
     def test_a_pointer_on_a_bot_does_not_open_the_arc_and_the_top_middle_does(self):
         """Should open from the top middle only; a bot on the desktop is not a reason."""

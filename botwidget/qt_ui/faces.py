@@ -57,6 +57,7 @@ from botwidget.system.current import (
     HOTKEY_LABEL,
     activate_app,
     can_install_update,
+    pointer_window,
     send_behind_windows,
 )
 from harness.agent.workspace import (
@@ -75,6 +76,7 @@ SEMICIRCLE_RADIUS = 120   # pixels from top-centre
 SEMICIRCLE_SLOT_SIZE = 48  # bot diameter in the semicircle
 ARC_CATCH_X = 100  # half-width of the 200px top-edge catch rectangle
 ARC_CATCH_Y = 70   # depth of the 70px top-edge catch rectangle below the top edge
+ARC_TICK_MS = 400  # while the arc is up on XWayland: how often the X server is asked where the pointer is
 NAP_S = 5 * 60             # a bot that left the desktop keeps its agent this long, so dragging it back is instant
 SEMICIRCLE_GAP = 16        # gap between bot slots
 ARC_STEP_S = 0.12          # pause before the next bot leaves the centre
@@ -301,6 +303,9 @@ class Faces(QObject):
         self._semicircle_hide_timer = QTimer(self)
         self._semicircle_hide_timer.setInterval(500)
         self._semicircle_hide_timer.timeout.connect(self._semicircle_hide)
+        self._arc_tick = QTimer(self)
+        self._arc_tick.setInterval(ARC_TICK_MS)
+        self._arc_tick.timeout.connect(self._arc_pointer_tick)
         if sys.platform == "darwin":
             # macOS keeps windows below the menu bar, so the catcher never gets the pointer at the top edge.
             self._edge_timer = QTimer(self)
@@ -1517,12 +1522,47 @@ class Faces(QObject):
                 return True
         return False
 
+    def _pointer_off_widget(self) -> bool:
+        """True when the X server says the pointer is over no window of the widget. XWayland loses enter/leave
+        events when the pointer lands on a native window, and QCursor.pos() keeps its last value there, so the
+        X server's own answer is the one that counts. False on every other platform, and where the server
+        cannot say. XQueryPointer names the window under the pointer by geometry, so a gap of the catcher still
+        counts as the catcher: the arc stays while the pointer moves between its bots, the way macOS keeps it."""
+        if global_pointer() or QGuiApplication.platformName() != "xcb":
+            return False
+        child = pointer_window()
+        if child is None:
+            return False
+        if child == 0:
+            return True  # over no X window at all: the desktop or a native window
+        ours = {native_id(self._catcher)}
+        for face in list(self.faces.values()) + list(self._arc_guests.values()):
+            if not face.isVisible():
+                continue
+            ours.add(native_id(face))
+            for extra in (getattr(face, "bubble", None), getattr(face, "_thinking", None)):
+                if extra is not None and extra.isVisible():
+                    ours.add(native_id(extra))
+        return child not in ours
+
+    def _arc_pointer_tick(self):
+        """Backstop while the arc is up: a leave that landed on a native window never arrives, so the X server
+        is asked every while whether the pointer is still somewhere of the widget."""
+        if self._semicircle_phase == "idle":
+            self._arc_tick.stop()
+            return
+        if self._pointer_off_widget() and not self._semicircle_hide_timer.isActive():
+            self._semicircle_hide_timer.start()
+
     def _watch_arc_pointer(self):
         app = QApplication.instance()
         if app is None or getattr(self, "_arc_watched", False):
             return
         app.installEventFilter(self)
         self._arc_watched = True
+        tick = getattr(self, "_arc_tick", None)
+        if tick is not None and not global_pointer():
+            tick.start()
 
     def _unwatch_arc_pointer(self):
         app = QApplication.instance()
@@ -1530,6 +1570,9 @@ class Faces(QObject):
             return
         app.removeEventFilter(self)
         self._arc_watched = False
+        tick = getattr(self, "_arc_tick", None)
+        if tick is not None:
+            tick.stop()
 
     def eventFilter(self, _watched, event):
         # Wayland never reports the pointer once it has left our windows, so a click or Esc is the other way out.
@@ -1555,6 +1598,10 @@ class Faces(QObject):
         """The pointer stayed away from the face and the arc, unless /bots still holds it."""
         self._semicircle_hide_timer.stop()
         if self._bots_page_open() or self._arc_bubble_open() or self._drag_in_progress():
+            return
+        if self._pointer_off_widget():
+            # XWayland: QCursor.pos() below is stale there, so the X server's answer counts first.
+            self.hide_semicircle()
             return
         if self._pointer_on_arc():
             return
