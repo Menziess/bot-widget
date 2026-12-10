@@ -35,7 +35,8 @@ def script_for(step):
             events.append(("text", event.get("text") or ""))
         elif kind == "tool":
             name = event.get("name") or ""
-            events.append(("tool_calls", [{"id": name, "function": {"name": name, "arguments": "{}"}}]))
+            # H9: the call streams as one live event, not a batch at the end of the step.
+            events.append(("tool_call", {"id": name, "function": {"name": name, "arguments": "{}"}}))
         elif kind == "finish":
             events.append(("finish", event.get("reason") or "stop"))
         elif kind == "usage":

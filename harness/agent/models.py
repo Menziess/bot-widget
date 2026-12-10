@@ -61,6 +61,16 @@ def http_error(error: urllib.error.HTTPError, key: str = "") -> ModelError:
     return ModelError(f"HTTP {error.code}: {detail}{hint}")
 
 
+def _json_complete(text: str) -> bool:
+    """Whether the accumulated tool arguments are a whole JSON value already. For a JSON object a
+    prefix parses only when it is the whole object, so a parse that succeeds is the finished call."""
+    try:
+        json.loads(text)
+    except ValueError:
+        return False
+    return True
+
+
 class ChatCompletions:
     def __init__(self, base_url: str, model: str, api_key: str = "", timeout: float = 300):
         self.base_url = base_url.rstrip("/")
@@ -190,12 +200,14 @@ class ChatCompletions:
             self.vision = vision
 
     def stream(self, messages: list[dict], tools: list[dict] | None = None, stop=None, opened=None, tool: str = ""):
-        """Yield events: ("text", str), ("thought", str), ("usage", dict), ("finish", str) and ("tool_calls", list).
+        """Yield events: ("text", str), ("thought", str), ("usage", dict), ("finish", str),
+        ("tool_call", dict) and ("tool_calls", list).
 
         tool names the one tool the model must call in this step.
 
-        A tool call streams in pieces too, so the pieces are joined by index and handed over once,
-        when the model has finished the step.
+        A tool call streams in pieces too, so the pieces are joined by index. ("tool_call", slot)
+        goes out as soon as a call's arguments are whole, while the model may still be streaming;
+        the same slots are handed over once more at the end of the stream as ("tool_calls", list).
 
         stop is a threading.Event: once set, the stream ends at the next chunk, so a turn that was
         cancelled stops paying for the rest of the answer. opened receives the response, so the
@@ -203,6 +215,7 @@ class ChatCompletions:
         """
         request = self._request(messages, stream=True, tools=tools, tool=tool)
         calls: dict[int, dict] = {}
+        complete: set[int] = set()
         try:
             with open_url(request, timeout=self.timeout) as reply:
                 if opened is not None:
@@ -228,7 +241,8 @@ class ChatCompletions:
                         if delta.get("content"):
                             yield "text", delta["content"]
                         for part in delta.get("tool_calls") or []:
-                            slot = calls.setdefault(part.get("index", 0),
+                            index = part.get("index", 0)
+                            slot = calls.setdefault(index,
                                                     {"id": "", "type": "function",
                                                      "function": {"name": "", "arguments": ""}})
                             if part.get("id"):
@@ -236,6 +250,9 @@ class ChatCompletions:
                             function = part.get("function") or {}
                             slot["function"]["name"] += function.get("name") or ""
                             slot["function"]["arguments"] += function.get("arguments") or ""
+                            if index not in complete and _json_complete(slot["function"]["arguments"]):
+                                complete.add(index)
+                                yield "tool_call", slot
                 if calls:
                     yield "tool_calls", [calls[index] for index in sorted(calls)]
         except urllib.error.HTTPError as error:
@@ -341,6 +358,7 @@ class AnthropicMessages:
         """The same events as the Chat Completions adapter, from Anthropic's SSE shape."""
         request = self._request(self._body(messages, True, tools, tool))
         calls: dict[int, dict] = {}
+        complete: set[int] = set()
         try:
             with open_url(request, timeout=self.timeout) as reply:
                 if opened is not None:
@@ -368,10 +386,14 @@ class AnthropicMessages:
                         elif delta.get("type") == "thinking_delta":
                             yield "thought", delta.get("thinking", "")
                         elif delta.get("type") == "input_json_delta":
-                            slot = calls.setdefault(event.get("index", 0),
+                            index = event.get("index", 0)
+                            slot = calls.setdefault(index,
                                                     {"id": "", "type": "function",
                                                      "function": {"name": "", "arguments": ""}})
                             slot["function"]["arguments"] += delta.get("partial_json") or ""
+                            if index not in complete and _json_complete(slot["function"]["arguments"]):
+                                complete.add(index)
+                                yield "tool_call", slot
                     elif kind == "message_delta":
                         yield "usage", self._usage(event.get("usage") or {})
                 if calls:

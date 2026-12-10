@@ -53,6 +53,7 @@ class Step:
 
     chunks: list = field(default_factory=list)  # the text as it came, piece by piece
     calls: list = field(default_factory=list)
+    pending: list = field(default_factory=list)  # (call, cache key, task) of reads started mid-stream
     finish: str = ""
     thought_chars: int = 0
     cancelled: bool = False

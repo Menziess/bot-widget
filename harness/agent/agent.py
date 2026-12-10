@@ -564,12 +564,13 @@ class LeanAgent:
             await self._usage(session_id, store)
             for _step in range(max_steps):
                 steps += 1
-                step = await self._step_or_retry_stall(session_id, messages, usage, governor.nudged, required)
+                step = await self._step_or_retry_stall(session_id, store, messages, usage, governor.nudged, required)
                 required = ""
                 cancelled = cancelled or step.cancelled
                 last = {"finish": step.finish, "calls": len(step.calls), "thought_chars": step.thought_chars,
                         "text_tail": step.text[-200:]}
                 if step.cancelled or not step.calls:
+                    await self._abandon_pending(step)  # a cancel or a closing step keeps no reads running
                     nudge = None if step.cancelled else governor.review(turn, step)
                     if nudge:
                         if nudge.keeps_text:
@@ -591,13 +592,14 @@ class LeanAgent:
                     progress.append(step.chunks)
                     await self._chunk(session_id, "thought", step.text)
                 if stuck := loop.stuck(step):
+                    await self._abandon_pending(step)  # the loop stops here; the reads of this step are never collected
                     notice = (f"I stopped: I called {stuck} with the same arguments {loop.repeats} times in a row "
                               "and that is not getting anywhere. Tell me what to try instead.")
                     last["loop"] = stuck
                     break
                 messages.append({"role": "assistant", "content": "", "tool_calls": step.calls})
                 # H6: execute tool calls with parallel reads, cheap-first, dedup, and guard-rails.
-                results = await self._execute_calls(session_id, store, step.calls)
+                results = await self._execute_calls(session_id, store, step.calls, step.pending)
                 if session_id in self._cancelled:
                     cancelled = True  # the user stopped it while a tool ran: no further request to the model
                     break
@@ -662,7 +664,7 @@ class LeanAgent:
                         # Rebuild the message list with the condensed history.
                         messages = context.build(store, self.bot, model=self.model, workspace=self._workspace)
                         # Retry once.
-                        step = await self._step_or_retry_stall(session_id, messages, usage, governor.nudged, required)
+                        step = await self._step_or_retry_stall(session_id, store, messages, usage, governor.nudged, required)
                         cancelled = cancelled or step.cancelled
                         last = {"finish": step.finish, "calls": len(step.calls), "thought_chars": step.thought_chars,
                                 "text_tail": step.text[-200:], "condensed": True}
@@ -684,6 +686,7 @@ class LeanAgent:
                                 self._record_turn(store, said=said, cancelled=cancelled, started=started,
                                                   first=first, steps=steps, last=last, usage=usage, messages=messages)
                                 return PromptResponse(stop_reason="cancelled" if cancelled else "end_turn")
+                        await self._abandon_pending(step)  # the retried step is not executed here; its reads are dropped
                     except Exception:
                         # Condensation failed; fall through to refusal.
                         pass
@@ -1268,15 +1271,19 @@ class LeanAgent:
                 return idx
         return len(self._CHEAP_FIRST)  # unknown tools go last
 
-    async def _execute_calls(self, session_id: str, store: SessionStore, calls: list) -> list:
+    async def _execute_calls(self, session_id: str, store: SessionStore, calls: list, pending: list | None = None) -> list:
         """Execute a list of tool calls. H6 features:
         - Cheap-first ordering (within one model step only).
         - Parallel read-only tools via asyncio.gather.
         - Writes stay serial and go through _ask.
         - No repeated calls: deduplicate by (name + args).
         - Stop when good enough: skip writes if a read of the same path failed.
+
+        H9: a read that already started while the model streamed (pending) is not run again; its
+        task is collected before the writes, so a write still sees the read's result.
         """
         parallel = os.environ.get("HARNESS_TOOL_PARALLEL", "1") != "0"
+        in_flight = {ck: task for _call, ck, task in (pending or [])}
 
         # 1) Classify calls: read-only vs write, and detect no-tool errors.
         classified = []  # list of dict with: call, tool, is_write, is_no_tool, cache_key
@@ -1300,6 +1307,12 @@ class LeanAgent:
                 deduped.append(item)
                 continue
             ck = item.get("cache_key")
+            if ck is not None and ck in in_flight:
+                item["in_flight"] = True  # the read already started while the model streamed
+                item["task"] = in_flight.pop(ck)
+                deduped.append(item)
+                seen_cache_keys[ck] = None  # a later copy of the same read dedups like any read
+                continue
             if ck is not None and ck in seen_cache_keys:
                 item["result"] = f"Already done earlier in this turn: {ck[:12]}."
                 item["deduped"] = True
@@ -1308,7 +1321,8 @@ class LeanAgent:
                 seen_cache_keys[ck] = None  # placeholder; will be filled after execution
 
         # 3) Split reads and writes, order reads cheap-first.
-        reads = [item for item in deduped if not item["is_write"] and not item.get("deduped")]
+        reads = [item for item in deduped
+                 if not item["is_write"] and not item.get("deduped") and not item.get("in_flight")]
         writes = [item for item in deduped if item["is_write"] or item.get("deduped")]
 
         if reads:
@@ -1339,6 +1353,17 @@ class LeanAgent:
             if item.get("cache_key"):
                 seen_cache_keys[item["cache_key"]] = read_results[read_idx]
             read_idx += 1
+
+        # 4b) Collect the reads that started mid-stream, before the writes, so _should_write sees them.
+        for item in deduped:
+            if not item.get("in_flight"):
+                continue
+            try:
+                item["result"] = await item["task"]
+            except Exception as error:
+                item["result"] = f"tool error: {error}"
+            if item.get("cache_key"):
+                seen_cache_keys[item["cache_key"]] = item["result"]
 
         # 5) Execute writes serially, checking "stop when good enough".
         for item in writes:
@@ -1655,41 +1680,75 @@ class LeanAgent:
             self._queues.pop(session_id, None)
             self._replies.pop(session_id, None)
 
-    async def _step_or_retry_stall(self, session_id: str, messages: list, usage: dict, nudged: bool, tool: str = "") -> Step:
+    async def _step_or_retry_stall(self, session_id: str, store: SessionStore, messages: list, usage: dict,
+                                   nudged: bool, tool: str = "") -> Step:
         """One step; a silent model gets exactly one more try before the error goes on."""
         try:
-            return await self._step(session_id, messages, usage, nudged, tool)
+            return await self._step(session_id, store, messages, usage, nudged, tool)
         except ModelError as error:
             if not str(error).startswith("The model sent no data"):
                 raise
-        return await self._step(session_id, messages, usage, nudged, tool)
+        return await self._step(session_id, store, messages, usage, nudged, tool)
 
-    async def _step(self, session_id: str, messages: list, usage: dict, nudged: bool, tool: str = "") -> Step:
+    async def _step(self, session_id: str, store: SessionStore, messages: list, usage: dict, nudged: bool,
+                    tool: str = "") -> Step:
         """One request to the model, read to its end. The reasoning goes out as it comes; the rest is kept, because
-        whether the text is the answer or only progress depends on what else the step did."""
+        whether the text is the answer or only progress depends on what else the step did.
+
+        A read-only call whose arguments are already whole starts at once, while the model is still
+        streaming; the step keeps the tasks, so the results are collected when the step ends."""
         step = Step()
         note_raw({"source": "model", "kind": "nudge" if nudged else "step"})
-        async for kind, value in self._events(session_id, messages, tool):
-            if kind == "cancelled":
-                step.cancelled = True
-                break
-            if kind == "usage":
-                usage["prompt_tokens"] += value.get("prompt_tokens") or 0
-                usage["completion_tokens"] += value.get("completion_tokens") or 0
-                usage["cached_tokens"] += (value.get("prompt_tokens_details") or {}).get("cached_tokens", 0)
-            elif kind == "tool_calls":
-                step.calls = value
-                for call in value:
-                    note_raw({"source": "model", "kind": "tool", "name": (call.get("function") or {}).get("name") or ""})
-            elif kind == "finish":
-                step.finish = value
-            elif kind == "thought":
-                step.thought_chars += len(value)
-                await self._chunk(session_id, "thought", value)
-            elif kind == "text":
-                note_raw({"source": "model", "kind": "text", "text": value})
-                step.chunks.append(value)
+        try:
+            async for kind, value in self._events(session_id, messages, tool):
+                if kind == "cancelled":
+                    step.cancelled = True
+                    break
+                if kind == "usage":
+                    usage["prompt_tokens"] += value.get("prompt_tokens") or 0
+                    usage["completion_tokens"] += value.get("completion_tokens") or 0
+                    usage["cached_tokens"] += (value.get("prompt_tokens_details") or {}).get("cached_tokens", 0)
+                elif kind == "tool_call":
+                    step.calls.append(value)
+                    await self._begin_read(session_id, store, value, step)
+                elif kind == "tool_calls":
+                    step.calls = value
+                    for call in value:
+                        note_raw({"source": "model", "kind": "tool", "name": (call.get("function") or {}).get("name") or ""})
+                elif kind == "finish":
+                    step.finish = value
+                elif kind == "thought":
+                    step.thought_chars += len(value)
+                    await self._chunk(session_id, "thought", value)
+                elif kind == "text":
+                    note_raw({"source": "model", "kind": "text", "text": value})
+                    step.chunks.append(value)
+        except BaseException:
+            await self._abandon_pending(step)  # a stream that died mid-step must not leave reads behind
+            raise
         return step
+
+    async def _begin_read(self, session_id: str, store: SessionStore, call: dict, step: Step) -> None:
+        """Start a read-only call the moment its arguments are whole, while the model still streams.
+        Writes wait for the end of the step: _should_write needs the result of a read that came before it."""
+        name = (call.get("function") or {}).get("name") or ""
+        tool = await self.tools.ensure(name)
+        if tool is None or tool.writes:
+            return
+        ck = hashlib.sha256(call_key(call).encode()).hexdigest()
+        if any(key == ck for _call, key, _task in step.pending):
+            return  # the same read already started this step
+        step.pending.append((call, ck, asyncio.create_task(self._run_single_call(session_id, store, call, tool))))
+
+    async def _abandon_pending(self, step: Step) -> None:
+        """Cancel reads that started mid-stream and will never be collected; a task is never left behind."""
+        if not step.pending:
+            return
+        tasks = [task for _call, _ck, task in step.pending]
+        step.pending.clear()
+        for task in tasks:
+            task.cancel()
+        await asyncio.gather(*tasks, return_exceptions=True)
 
     async def _chunk(self, session_id: str, role: str, text: str, message_id: str | None = None) -> None:
         if not text or self.conn is None:
