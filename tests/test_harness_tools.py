@@ -84,6 +84,35 @@ class SpecCache(unittest.TestCase):
         self.assertIn("read_file", {s["function"]["name"] for s in back})
 
 
+class SpecTrim(unittest.TestCase):
+    """trim() drops the tool families a turn cannot need, from one shared hint table."""
+
+    def test_specs_shrink_when_the_query_hints_no_droppable_family(self):
+        tools = Tools()
+        specs = tools.specs()
+        trimmed = Tools.trim(specs, "What is the weather in Amsterdam?")
+        self.assertLess(len(trimmed), len(specs), "the list shrinks without hints")
+        names = {s["function"]["name"] for s in trimmed}
+        self.assertNotIn("browser_tabs", names)
+        self.assertNotIn("browser_read", names)
+        self.assertNotIn("computer_click", names)
+        self.assertIn("read_file", names, "core tools stay")
+
+    def test_a_hint_keeps_its_family(self):
+        tools = Tools()
+        specs = tools.specs()
+        trimmed = Tools.trim(specs, "Read the Chrome tab and click at 100, 200")
+        names = {s["function"]["name"] for s in trimmed}
+        self.assertIn("browser_tabs", names)
+        self.assertIn("computer_click", names)
+
+    def test_trim_leaves_the_cached_specs_untouched(self):
+        tools = Tools()
+        specs = tools.specs()
+        Tools.trim(specs, "What is the weather?")
+        self.assertEqual(len(tools.specs()), len(specs), "the cache keeps the full list")
+
+
 class ContextMeter(unittest.TestCase):
     def test_the_meter_reports_the_request_against_the_window(self):
         from harness.agent import context
