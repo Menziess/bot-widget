@@ -2,6 +2,7 @@
 a stored session is sanitized on load; Reset clears the sqlite store, not only session.json."""
 
 import json
+import os
 import shutil
 import tempfile
 import unittest
@@ -48,13 +49,17 @@ def qwen_system_ok(messages: list[dict]) -> str:
     return jinja2.Template(QWEN_SYSTEM_RULE).render(messages=messages)
 
 
+def _assert_qwen_ok(test, messages: list[dict]) -> None:
+    test.assertEqual(qwen_system_ok(messages).strip(), "ok")
+    systems = [index for index, message in enumerate(messages) if message.get("role") == "system"]
+    if systems:
+        test.assertEqual(systems, [0])
+        test.assertEqual(messages[0]["role"], "system")
+
+
 class CoalesceSystem(unittest.TestCase):
     def assert_qwen_ok(self, messages):
-        self.assertEqual(qwen_system_ok(messages).strip(), "ok")
-        systems = [index for index, message in enumerate(messages) if message.get("role") == "system"]
-        if systems:
-            self.assertEqual(systems, [0])
-            self.assertEqual(messages[0]["role"], "system")
+        _assert_qwen_ok(self, messages)
 
     def test_merges_every_system_message_into_one_leading_system_message(self):
         """Should keep system texts in order, and leave the original list alone."""
@@ -116,6 +121,82 @@ class CoalesceSystem(unittest.TestCase):
             built, stream=False, tools=[{"type": "function", "function": {"name": "read_file"}}]).data)
         self.assert_qwen_ok(payload["messages"])
         self.assertEqual(payload["messages"][0]["content"], sent[0]["content"])
+
+
+# The tool list every turn sends, so the body key order is the same on both turns.
+TOOLS = [{"type": "function",
+          "function": {"name": "read_file", "description": "Read a file.", "parameters": {}}}]
+
+FIXTURE = os.path.join(os.path.dirname(os.path.dirname(os.path.abspath(__file__))),
+                       "tests", "replay", "payload", "two-turn-prefix.json")
+
+
+class TwoTurnPrefix(unittest.TestCase):
+    """Two consecutive turns on the wire: the build emits several system messages (facts are a
+    second one), the recorded body of each turn carries exactly one leading system message, the
+    system content is identical in both, and the second body starts with the whole first body —
+    everything but the newest user line is a cached prefix."""
+
+    def _two_turn_bodies(self):
+        """One recorded body per turn, over real HTTP against FakeModel; the store grows between
+        the turns, as a real conversation does."""
+        folder = tempfile.mkdtemp()
+        self.addCleanup(shutil.rmtree, folder, True)
+        store = SessionStore(folder)
+        self.addCleanup(store.close)
+        server = FakeModel()
+        self.addCleanup(server.close)
+        model = ChatCompletions(server.base_url, "fake-model")
+        store.set("facts", "Stefan wants short answers.")
+        store.add("user", "What's 2+2?")
+        built = context.build(store, "Ada")
+        self.assertGreater(sum(1 for message in built if message["role"] == "system"), 1,
+                           "the build must emit several system messages for the wire to coalesce")
+        for _ in model.stream(built, tools=TOOLS):
+            pass
+        store.add("bot", "4.")
+        store.add("user", "Thanks!")
+        built = context.build(store, "Ada")
+        self.assertGreater(sum(1 for message in built if message["role"] == "system"), 1)
+        for _ in model.stream(built, tools=TOOLS):
+            pass
+        self.assertEqual(len(server.requests), 2, "one recorded body per turn")
+        return server.requests
+
+    def test_each_turn_sends_one_leading_system_message(self):
+        """Should put exactly one system message, first, in the recorded body of each turn, with
+        the tools key ahead of messages."""
+        first, second = self._two_turn_bodies()
+        self.assertEqual([message["role"] for message in first["messages"]], ["system", "user"])
+        self.assertEqual([message["role"] for message in second["messages"]],
+                         ["system", "user", "assistant", "user"])
+        for body in (first, second):
+            _assert_qwen_ok(self, body["messages"])
+            self.assertLess(list(body).index("tools"), list(body).index("messages"),
+                            "tools come first so the provider sees a stable prefix")
+
+    def test_the_two_turns_share_the_same_system_prefix(self):
+        """Should send the identical system content both times, and start the second body with
+        the whole first body: a provider that caches the prefix hits on every turn after the first."""
+        first, second = self._two_turn_bodies()
+        self.assertEqual(first["messages"][0]["content"], second["messages"][0]["content"])
+        self.assertEqual(second["messages"][:len(first["messages"])], first["messages"])
+
+    def test_the_captured_payloads_match_the_live_wire(self):
+        """Should hold the recorded two-turn bodies under tests/replay/payload, with the shape the
+        wire must keep, and a live run still produce them byte for byte."""
+        with open(FIXTURE, encoding="utf-8") as fh:
+            fixture = json.load(fh)
+        self.assertEqual(len(fixture["bodies"]), 2)
+        first, second = fixture["bodies"]
+        for body in (first, second):
+            _assert_qwen_ok(self, body["messages"])
+            self.assertLess(list(body).index("tools"), list(body).index("messages"))
+        self.assertEqual(first["messages"][0]["content"], second["messages"][0]["content"])
+        self.assertEqual(second["messages"][:len(first["messages"])], first["messages"])
+        live = self._two_turn_bodies()
+        self.assertEqual(live[0], first, "the recorded body is what the wire sends now")
+        self.assertEqual(live[1], second, "the recorded body is what the wire sends now")
 
 
 class StoredHistory(unittest.TestCase):
