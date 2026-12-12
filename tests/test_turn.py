@@ -123,6 +123,16 @@ class Guards(unittest.TestCase):
                               step(status)),
             "the same answer after a new question is a replay")
 
+    def test_a_read_that_quotes_no_result_is_sent_back_once(self):
+        asked = turn("What's in ~/notes/config.yaml?", called={"read_file"})
+        governor = Governor()
+        nudge = governor.review(asked, step("I looked at the config."))
+        self.assertIsNotNone(nudge, "the answer does not use what the read returned")
+        self.assertIsNone(governor.review(asked, step("I looked at the config.")), "the nudge goes only once")
+        self.assertIsNone(Governor().review(asked, step("The port is 8081.")), "a quoted result ends the turn")
+        self.assertIsNone(Governor().review(turn("What's in ~/notes/config.yaml?"), step("I looked at the config.")),
+                          "a turn that read nothing is not sent back")
+
     def test_each_guard_speaks_within_its_limit_so_a_turn_always_ends(self):
         governor = Governor()
         asked = turn("Use browser_tabs")

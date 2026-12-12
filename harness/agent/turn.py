@@ -33,6 +33,7 @@ CLOSING = re.compile(
     rf"(?=(?P<promise>{PROMISE}))?(?=(?P<done>{DONE_CLAIM}))?(?=(?P<write>{WRITE_CLAIM}))?")
 WRITERS = {"write_file", "edit", "shell", "delete_file"}
 SEARCHES = {"search", "find_files"}
+READERS = SEARCHES | {"read_file", "list_dir"}
 CHANGERS = {"write_file", "edit", "delete_file", "memory_write", "memory_forget"}  # shell can change things too, but a shell call is also how a check runs
 
 TOOL_NAME = re.compile(r"\b[a-z]+(?:_[a-z]+)+\b|\b[a-z]+(?= tool\b)", re.IGNORECASE)
@@ -43,6 +44,8 @@ NAMED_NUDGE = ("The user asked you to use {what}, and this turn did not call it.
                "Do not answer from memory.")
 CLAIM_NUDGE = ("You ended on a promise, or on a claim of work that this turn has no tool call for. Do it now "
                "with a tool call. If no tool can do it, say so plainly and do not invent a result.")
+READ_NUDGE = ("You called a read tool, but your answer does not use what it returned. Answer again and quote "
+              "what the file or search actually says.")
 REPEAT_NUDGE = ("That is the same message you already sent earlier, but the user asked something new. Answer the latest message. If it asks for work, do it now with a tool call.")
 SKILL_NUDGE = ("That message ended without a tool call. If the skill still has steps, do the next one now with a tool "
                "call. If you are finished call done, if you wait for the user's answer call wait_for_user, and if the "
@@ -196,6 +199,27 @@ class ClaimGuard(Guard):
         return None
 
 
+# The ask for content about something, and the path or file name it names: READ_ASK reads off the user, where
+# WRITE_CLAIM reads the claim off the model. The closing text used the result when it quotes it.
+READ_ASK = re.compile(r"\b(what'?s in|what is in|which|welke|find|zoek|tell me|vertel|how many|hoeveel|"
+                      r"wat (?:staat|zit|steekt|ligt) er in)\b", re.IGNORECASE)
+READ_PATH = re.compile(r"[\w.-]+[/\\][\w./\\-]+|[\w.-]+\.\w{1,6}")
+QUOTED = re.compile(r'"[^"]*"|\'[^\']*\'|`[^`]*`|\d')
+
+
+class ReadGuard(Guard):
+    """The user asked what is in something, the turn read it, and the closing text quotes none of it."""
+
+    name = "read"
+
+    def review(self, turn, step):
+        if turn.skill_on or not (READ_ASK.search(turn.user_text) and READ_PATH.search(turn.user_text)):
+            return None
+        if not turn.called & READERS:
+            return None
+        return Nudge(READ_NUDGE) if not QUOTED.search(step.text) else None
+
+
 class SkillGuard(Guard):
     """A skill is over when it says so with a tool: a message that only talks gets sent back."""
 
@@ -215,7 +239,8 @@ class Governor:
     """
 
     def __init__(self, guards=None):
-        self.guards = guards or (FailedToolGuard(), RepeatGuard(), NamedToolGuard(), ClaimGuard(), SkillGuard())
+        self.guards = guards or (FailedToolGuard(), RepeatGuard(), NamedToolGuard(), ClaimGuard(), ReadGuard(),
+                                 SkillGuard())
         self.used = Counter()
 
     def review(self, turn: Turn, step: Step) -> Nudge | None:

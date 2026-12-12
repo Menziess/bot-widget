@@ -287,6 +287,27 @@ class Turns(unittest.IsolatedAsyncioTestCase):
         self.assertIn("marker.txt", listing["text"])
         self.assertIn("error", refused)
 
+    async def test_a_read_answer_that_quotes_nothing_is_sent_back_until_it_quotes_the_result(self):
+        with open(os.path.join(self.folder, "config.yaml"), "w") as fh:
+            fh.write("port: 8081\n")
+        self.model.script = [
+            {"tool_calls": [{"name": "read_file", "arguments": {"path": "config.yaml"}}]},
+            "I read the configuration file.",  # a closing that quotes nothing of the result
+            "The port is 8081.",               # after the nudge: the result is quoted
+        ]
+        client = AcpClient(*AGENT.split(), cwd=ROOT,
+                           env={"HARNESS_BOT": "Test", "HARNESS_MODEL_BASE_URL": self.model.base_url,
+                                "HARNESS_MODEL": "fake-model", "HARNESS_AGENT_DIR": self.folder,
+                                "HARNESS_WORKSPACE": self.folder})
+        async with client:
+            await client.start()
+            turn = await client.prompt("read config.yaml and tell me the port")
+        self.assertEqual(turn.stop_reason, "end_turn")
+        shown = "".join(update.text for update in turn.updates if update.kind == "text")
+        self.assertIn("8081", shown, "the answer quotes the port")
+        self.assertNotIn("I read the configuration file.", shown, "the unquoted answer never reaches the user")
+        self.assertEqual(len(self.model.requests), 3, "one nudge, then the quoted answer ends the turn")
+
     async def test_a_turn_cut_off_by_a_restart_is_offered_again_and_answered_without_a_second_user_line(self):
         from harness import RESUME_PROMPT
         async with self.client() as client:
