@@ -3,9 +3,8 @@
 A notice before a user line, or two bot lines in one turn, reach build() as
 consecutive user/assistant messages. They are merged into one message each, so
 the request body alternates and the built list is shorter than the raw store.
-Tool results are never standalone conversation messages in the build (they are
-folded into a user turn or sit in the tail system block), so they stay out of
-the merge.
+A tool result with a call id is its own role=tool message and is not merged.
+A tool row from an old session, with no call id, is left out.
 """
 
 import os
@@ -59,33 +58,37 @@ class TestCoalesceTurns(unittest.TestCase):
         self.assertEqual([m["role"] for m in conversation], ["user", "assistant", "user", "assistant"])
         self.assertEqual([m["content"] for m in conversation], ["a", "b", "c", "d"])
 
-    def test_a_trailing_tool_line_stays_its_own_user_message(self):
-        """Should leave a tool line that follows the last user turn as its own user
-        message, never merged into the assistant turn before it."""
+    def test_a_tool_result_stays_its_own_message(self):
+        """Should keep a tool result as role=tool, not merge it into the assistant turn."""
         os.environ.pop("HARNESS_MEMORY_DIR", None)
-        store = self._store([("user", "read the file"), ("tool", "read_file: hi"),
-                             ("bot", "it says hi")])
+        store = self._store([("user", "read the file")])
+        store.add("bot", "", calls='[{"id": "c1", "type": "function", "function": {"name": "read_file", "arguments": "{}"}}]')
+        store.add("tool", "hi", call_id="c1")
+        store.add("bot", "it says hi")
         built = build(store, "Ada", model_window=8192)
-        conversation = [m for m in built if m["role"] in ("user", "assistant")]
-        self.assertEqual([m["role"] for m in conversation], ["user", "assistant", "user"])
-        self.assertIn("Tool outcomes:", conversation[2]["content"])
-        self.assertIn("read_file: hi", conversation[2]["content"])
+        body = [m for m in built if m["role"] != "system"]
+        self.assertEqual([m["role"] for m in body], ["user", "assistant", "tool", "assistant"])
+        self.assertEqual(body[2]["content"], "hi")
+        self.assertEqual(body[2]["tool_call_id"], "c1")
+        self.assertNotIn("Tool outcomes:", str(built))
 
-    def test_a_folded_tool_outcome_survives_the_merge(self):
-        """Should merge a notice with the next user line while the tool outcome folded
-        into the notice stays inside the merged message."""
+    def test_a_notice_merges_with_the_user_and_the_tool_result_stays(self):
+        """Should merge a notice with the next user line, and leave the tool result beside them."""
         os.environ.pop("HARNESS_MEMORY_DIR", None)
-        store = self._store([("tool", "write_file: declined"), ("notice", "job failed: exit 2"),
-                             ("user", "try again")])
+        store = self._store([])
+        store.add("bot", "", calls='[{"id": "c1", "type": "function", "function": {"name": "write_file", "arguments": "{}"}}]')
+        store.add("tool", "The user declined this action. Do not try it another way.", call_id="c1")
+        store.add("notice", "job failed: exit 2")
+        store.add("user", "try again")
         built = build(store, "Ada", model_window=8192)
-        self.assertLess(len(built), len(store.messages()),
-                        "coalescing must make the built list shorter than the raw store")
-        conversation = [m for m in built if m["role"] in ("user", "assistant")]
-        self.assertEqual([m["role"] for m in conversation], ["user"])
-        self.assertIn("Tool outcomes:", conversation[0]["content"])
-        self.assertIn("write_file: declined", conversation[0]["content"])
-        self.assertIn("job failed: exit 2", conversation[0]["content"])
-        self.assertIn("try again", conversation[0]["content"])
+        self.assertLess(len(built), len(store.messages()) + 1,
+                        "the notice and the user line become one message")
+        body = [m for m in built if m["role"] != "system"]
+        self.assertEqual([m["role"] for m in body], ["assistant", "tool", "user"])
+        self.assertIn("declined", body[1]["content"])
+        self.assertIn("job failed: exit 2", body[2]["content"])
+        self.assertIn("try again", body[2]["content"])
+        self.assertNotIn("Tool outcomes:", body[2]["content"])
 
 
 if __name__ == "__main__":

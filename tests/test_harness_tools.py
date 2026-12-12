@@ -199,7 +199,7 @@ class Turns(unittest.IsolatedAsyncioTestCase):
         from harness.agent.store import SessionStore
         store = SessionStore(self.folder)
         self.addCleanup(store.close)
-        self.assertTrue(any("write_file: declined" in m["text"]
+        self.assertTrue(any("declined" in m["text"]
                             for m in store.messages() if m["role"] == "tool"))
         # A fresh process, the same folder: the next request carries what the tool did.
         self.model.script = ["No, I did not do that."]
@@ -208,7 +208,7 @@ class Turns(unittest.IsolatedAsyncioTestCase):
             session = client.session_id
             await client.prompt("Did you write the file?")
         sent = self.model.requests[-1]["messages"]
-        self.assertIn("write_file: declined", json.dumps(sent))
+        self.assertIn("declined", json.dumps(sent))
         self.assertFalse(any(message["role"] == "system" and "declined" in message["content"]
                              for message in sent),
                          "the decline is not a system line in the middle of the chat")

@@ -172,12 +172,14 @@ class Store(unittest.TestCase):
         store.add("bot", "Hi")
         store.set_summary("They greeted each other.")
         store.set("facts", "Stefan wants short answers.")
-        store.add("tool", "write_file: declined by the user; nothing was done")
+        store.add("bot", "", calls='[{"id": "c1", "type": "function", "function": {"name": "write_file", "arguments": "{}"}}]')
+        store.add("tool", "The user declined this action. Do not try it another way.", call_id="c1")
         built = context.build(store, "Test")
         self.assertEqual([message["role"] for message in built],
-                         ["system", "system", "system", "user", "assistant", "user"],
-                         "a tool outcome rides on a user turn, never as a system line mid-chat")
-        self.assertIn("write_file: declined", built[-1]["content"])
+                         ["system", "system", "system", "user", "assistant", "assistant", "tool"])
+        self.assertEqual(built[-1]["role"], "tool")
+        self.assertIn("declined", built[-1]["content"])
+        self.assertFalse(any(message["role"] == "system" and "declined" in message["content"] for message in built))
 
     def test_a_limited_read_is_the_newest_messages_in_order(self):
         folder = tempfile.mkdtemp()

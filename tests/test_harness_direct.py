@@ -834,25 +834,28 @@ class DirectTools(unittest.TestCase):
             write_file(os.path.join(path, "child"), "no")
         self.assertEqual(Tool("n", "d", {}, lambda arguments: "").spec()["function"]["name"], "n")
 
-    def test_context_drops_what_does_not_fit_and_folds_a_tool_line(self):
-        """Should stop when the budget is spent and attach a tool line to the next user turn."""
+    def test_context_drops_what_does_not_fit_and_keeps_a_tool_result(self):
+        """Should stop when the budget is spent, and keep a tool result as its own message."""
         folder = tempfile.mkdtemp()
         self.addCleanup(shutil.rmtree, folder, True)
         store = SessionStore(folder)
         self.assertEqual(to_summarise(store), [])
-        store.add("tool", "read_file: ok")
+        store.add("bot", "", calls='[{"id": "c1", "type": "function", "function": {"name": "read_file", "arguments": "{}"}}]')
+        store.add("tool", "ok", call_id="c1")
         store.add("user", "and now")
         sent = build(store, "Ada")
-        self.assertIn("Tool outcomes:", sent[-1]["content"])
-        store.add("tool", "list_dir: ok")
+        self.assertTrue(any(message["role"] == "tool" and message["content"] == "ok" for message in sent))
+        self.assertNotIn("Tool outcomes:", str(sent))
+        store.add("bot", "", calls='[{"id": "c2", "type": "function", "function": {"name": "list_dir", "arguments": "{}"}}]')
+        store.add("tool", "listed", call_id="c2")
         tail = build(store, "Ada")
-        self.assertTrue(any(message["content"].startswith("Tool outcomes:") for message in tail))
+        self.assertTrue(any(message["role"] == "tool" and message["content"] == "listed" for message in tail))
         huge = SessionStore(folder + "-huge")
         self.addCleanup(shutil.rmtree, folder + "-huge", True)
         huge.add("user", "x" * (BUDGET_CHARS + 10))
         built = build(huge, "Ada")
         self.assertTrue(all(message["role"] == "system" for message in built))
-        self.assertEqual(store.count(), 3)
+        self.assertEqual(store.count(), 5)
 
 
 class DirectClient(unittest.IsolatedAsyncioTestCase):

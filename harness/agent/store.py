@@ -20,7 +20,9 @@ create table if not exists messages (
     id integer primary key autoincrement,
     role text not null,
     text text not null,
-    ts real not null
+    ts real not null,
+    calls text not null default '',
+    call_id text not null default ''
 );
 create table if not exists tool_results (
     id integer primary key autoincrement,
@@ -76,14 +78,24 @@ class SessionStore:
         self.path = os.path.join(folder, "session.sqlite")
         self.db = sqlite3.connect(self.path, check_same_thread=False)
         self.db.executescript(SCHEMA)
+        self._migrate()
         self.db.commit()
         self.sanitize()
 
+    def _migrate(self) -> None:
+        """A session written before tool calls were stored gains the two columns."""
+        cols = {row[1] for row in self.db.execute("pragma table_info(messages)")}
+        if "calls" not in cols:
+            self.db.execute("alter table messages add column calls text not null default ''")
+        if "call_id" not in cols:
+            self.db.execute("alter table messages add column call_id text not null default ''")
+
     @_locked
-    def add(self, role: str, text: str) -> None:
+    def add(self, role: str, text: str, calls: str = "", call_id: str = "") -> None:
         if role == "system" or is_persisted_error(text):
             return  # system belongs in meta; a 500 must not become the next turn's history
-        self.db.execute("insert into messages (role, text, ts) values (?, ?, ?)", (role, text, time.time()))
+        self.db.execute("insert into messages (role, text, ts, calls, call_id) values (?, ?, ?, ?, ?)",
+                        (role, text, time.time(), calls or "", call_id or ""))
         self.db.commit()
 
     @_locked
@@ -124,11 +136,12 @@ class SessionStore:
     def messages(self, limit: int | None = None) -> list[dict]:
         """The newest `limit` messages in order, straight from sqlite; every turn asks twice."""
         if limit:
-            rows = self.db.execute("select role, text from messages order by id desc limit ?",
+            rows = self.db.execute("select role, text, calls, call_id from messages order by id desc limit ?",
                                    (limit,)).fetchall()[::-1]
         else:
-            rows = self.db.execute("select role, text from messages order by id").fetchall()
-        return [{"role": role, "text": text} for role, text in rows]
+            rows = self.db.execute("select role, text, calls, call_id from messages order by id").fetchall()
+        return [{"role": role, "text": text, "calls": calls or "", "call_id": call_id or ""}
+                for role, text, calls, call_id in rows]
 
     @_locked
     def reset(self) -> None:

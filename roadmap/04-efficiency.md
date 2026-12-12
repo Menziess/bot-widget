@@ -465,6 +465,13 @@ what the gate measures; the items after them are then A/B-gated on the larger su
   for the same reason. Efficiency gate. Overlaps with Stable cache prefix: build on whatever that left on main.
   Source: https://platform.claude.com/docs/en/build-with-claude/context-editing and
   https://github.com/ggml-org/llama.cpp/pull/25592
+  The fold this item was written against is gone. A previous call now stays as the assistant's tool call plus the
+  tool's own message. A large output still spills to a file, and a full window still shortens that text. Batched
+  eviction, if it is done, evicts those messages. Stubbing or summarising the result instead lost passes six times
+  on the harness loop, so that is not the mechanism. Measured on 2026-12-12 on the local model, three reps of four
+  tool-call tasks: this history passed 12 of 12, the previous main passed 3 of 12, and Pi passed 12 of 12. Mean
+  steps were 4.50 against main's 4.67 and mean tokens 18845 against 19196. Pi's session files had no step or token
+  counts.
 - **Slim fixed toolset, pi-style** (efficiency): fold git_status, git_log, git_diff, diff, undo_edit, undo_last and
   delete_file into shell and edit (read-only git stays allowed without a prompt through the existing shell prefix
   rules; delete and undo keep their trash and confirm behaviour, for example as shell commands or an edit mode), and

@@ -17,7 +17,9 @@ Run
 
 The default mode is "scripted": no live model, no network, no API keys.
 Live mode (``--live``) measures the same tasks against a real model; see
-``harness.benchmark_live``. It is opt-in and never runs from the test suite.
+``harness.benchmark_live``. ``--toolcall`` measures tool-call reliability
+through the real agent (``harness.benchmark_toolcall``). Both are opt-in
+and never run from the test suite.
 """
 
 import argparse
@@ -566,6 +568,13 @@ def main(argv=None):
                         help="Compare before runs (one or more JSON report files)")
     parser.add_argument("--vs", nargs="+", metavar="AFTER.json",
                         help="After runs to compare against before (same count as --compare)")
+    parser.add_argument("--toolcall", action="store_true",
+                        help="Tool-call reliability through the real agent (opt-in; needs a model)")
+    parser.add_argument("--reps", type=int, default=1, help="Repeats per task, with --toolcall")
+    parser.add_argument("--pi", action="store_true", help="Also score Pi, with --toolcall, when it is installed")
+    parser.add_argument("--agent-python", default="", help="Python that runs harness.agent, with --toolcall")
+    parser.add_argument("--pythonpath", default="", help="PYTHONPATH for that agent, with --toolcall")
+    parser.add_argument("--base-url", default="", help="Model URL, with --toolcall")
     args = parser.parse_args(argv)
 
     if args.compare and args.vs:
@@ -598,7 +607,12 @@ def main(argv=None):
         return result
 
     # Normal run mode.
-    if args.live:
+    if args.toolcall:
+        from harness.benchmark_toolcall import run_toolcall
+        report = asyncio.run(run_toolcall(
+            reps=args.reps, with_pi=args.pi, agent_python=args.agent_python or None,
+            pythonpath=args.pythonpath or None, **({"base_url": args.base_url} if args.base_url else {})))
+    elif args.live:
         from harness.benchmark_live import run_all_live
         report = asyncio.run(run_all_live(seed=args.seed))
     else:

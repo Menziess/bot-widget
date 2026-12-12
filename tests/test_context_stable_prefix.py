@@ -2,8 +2,8 @@
 
 The stable prefix (system text, workspace rules, summary, facts, skill, kept
 conversation) must be byte-identical between two consecutive build() calls when
-nothing in the store changed. Only per-turn items (reminders, newest tool
-results) must change, and they must appear at the very end of the message list.
+nothing in the store changed. A reminder still sits at the end. A tool result
+is a conversation message where the call happened, not a trailing system blob.
 """
 
 import os
@@ -80,32 +80,17 @@ class TestStablePrefix(unittest.TestCase):
         self.assertNotEqual(a[-1], b[-1],
                             "the tail must differ when the reminder changes")
 
-    def test_newest_tool_results_at_tail(self):
-        """Newest tool results appear after the kept conversation, at the very end."""
-        store = self._make_store(
-            [("user", "hi"), ("bot", "hello")],
-        )
-        # Add a tool result.
-        store.add_tool_result("read_file", "file content", "file content")
+    def test_a_tool_result_is_a_message_after_its_call(self):
+        """A stored tool result is a role=tool message, after the assistant call, not a system blob."""
+        store = self._make_store([("user", "hi")])
+        store.add("bot", "", calls='[{"id": "c1", "type": "function", "function": {"name": "read_file", "arguments": "{}"}}]')
+        store.add("tool", "file content", call_id="c1")
         os.environ.pop("HARNESS_MEMORY_DIR", None)
         context = build(store, "Bot", model_window=8192)
-
-        # Find the index of the tool results block: it should be after all
-        # system and conversation messages.
-        # The system messages come first, then conversation (user/bot), then tool results.
-        last_system_idx = -1
-        last_conv_idx = -1
-        for i, msg in enumerate(context):
-            if msg["role"] == "system":
-                last_system_idx = i
-            elif msg["role"] in ("user", "assistant"):
-                last_conv_idx = i
-
-        # Tool results are also system messages but come after conversation.
-        # So the very last messages should contain the tool result text.
-        tool_text = context[-1]["content"] if context else ""
-        self.assertIn("read_file", tool_text,
-                      "newest tool results should appear in the tail")
+        tool = next(message for message in context if message["role"] == "tool")
+        self.assertEqual(tool["content"], "file content")
+        self.assertGreater(context.index(tool), 0)
+        self.assertNotIn("Earlier tool results", str(context))
 
     def test_consecutive_builds_with_new_tool_result_change_tail(self):
         """Adding a tool result changes only the tail; the stable prefix is shared."""
@@ -115,16 +100,16 @@ class TestStablePrefix(unittest.TestCase):
         os.environ.pop("HARNESS_MEMORY_DIR", None)
         a = build(store, "Bot", model_window=8192)
 
-        store.add_tool_result("shell", "exit 0", "exit 0")
+        store.add("bot", "", calls='[{"id": "c1", "type": "function", "function": {"name": "shell", "arguments": "{}"}}]')
+        store.add("tool", "exit 0", call_id="c1")
         b = build(store, "Bot", model_window=8192)
 
-        # There must be a shared prefix that is not just the system message.
         shared = self._prefixes(a, b)
         self.assertGreater(shared, 0,
                            "stable prefix must exist when only tool results change")
-        # The last message(s) differ.
         self.assertNotEqual(a[-1], b[-1],
                             "the tail must differ when tool results are added")
+        self.assertEqual(b[-1]["role"], "tool")
 
     def test_tool_results_stubbed_before_summary(self):
         """Old tool results are stubs at every turn's end, before the summary trigger fires:
@@ -192,26 +177,19 @@ class TestPrefixOrder(unittest.TestCase):
             self.assertEqual(context[i]["role"], "system",
                              f"message {i} should be system")
 
-    def test_kept_conversation_before_tool_results(self):
-        """Kept conversation messages come before tool results."""
-        store = self._make_store(
-            [("user", "hi"), ("bot", "hello"), ("user", "again?"), ("bot", "sure.")],
-        )
-        store.add_tool_result("read_file", "content here", "content here")
+    def test_a_tool_result_sits_in_the_conversation(self):
+        """A tool result stays where the call happened, and a reminder is still the tail."""
+        store = self._make_store([("user", "hi"), ("bot", "hello")])
+        store.add("bot", "", calls='[{"id": "c1", "type": "function", "function": {"name": "read_file", "arguments": "{}"}}]')
+        store.add("tool", "content here", call_id="c1")
+        store.set("reminder", "Stay brief.")
         os.environ.pop("HARNESS_MEMORY_DIR", None)
         context = build(store, "Bot", model_window=8192)
-
-        # Find the last user/assistant message and the last tool result block.
-        last_conv_idx = -1
-        last_result_idx = -1
-        for i, msg in enumerate(context):
-            if msg["role"] in ("user", "assistant"):
-                last_conv_idx = i
-            if "read_file" in msg.get("content", ""):
-                last_result_idx = i
-
-        self.assertGreaterEqual(last_result_idx, last_conv_idx,
-                                "tool results must come after kept conversation")
+        tool_at = next(i for i, msg in enumerate(context) if msg["role"] == "tool")
+        self.assertEqual(context[tool_at]["content"], "content here")
+        self.assertEqual(context[-1]["role"], "system")
+        self.assertIn("Stay brief.", context[-1]["content"])
+        self.assertGreater(len(context) - 1, tool_at)
 
 
 class TestReminderAtEnd(unittest.TestCase):

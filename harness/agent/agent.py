@@ -130,6 +130,9 @@ def _failure_description(name: str, error_text: str) -> str:
     return f"{text} {hint}" if hint else text
 
 
+# A read result that starts with one of these is a failure. A file body that merely contains the word is not.
+_FAILED_RESULT = ("The tool failed", "The user declined", "The user did not answer")
+
 BRIEF_PROMPT = ("Write down what a helper needs from this conversation to carry out the user's last request: facts, "
                 "names, dates and decisions that matter. Leave out the rest. At most 120 words, plain text.")
 SKILL_IDLE_S = 600  # a skill that waited this long for the user is over; the chat answers
@@ -598,14 +601,28 @@ class LeanAgent:
                     progress.append(step.chunks)
                     await self._chunk(session_id, "thought", step.text)
                 messages.append({"role": "assistant", "content": "", "tool_calls": step.calls})
+                # A skill ending is not a tool the next turn should see. Storing it as its own bot
+                # row made the skill's reply start with a blank.
+                keep_calls = not (ending and set(step.tool_names) <= set(SKILL_ENDINGS))
+                if keep_calls:
+                    # The next turn reads the store, so the call itself has to be there before the results.
+                    store.add("bot", "", calls=json.dumps(step.calls))
                 # H6: execute tool calls with parallel reads, cheap-first, dedup, and guard-rails.
                 results = await self._execute_calls(session_id, store, step.calls, step.pending)
                 if session_id in self._cancelled:
                     cancelled = True  # the user stopped it while a tool ran: no further request to the model
-                    break
+                have = {m["call_id"] for m in store.messages() if m["role"] == "tool" and m.get("call_id")}
                 for call, result in zip(step.calls, results, strict=False):
                     messages.append({"role": "tool", "tool_call_id": call["id"],
                                      "content": TOOL_OUTPUT + "\n" + result})
+                    # A skip, a duplicate or an unknown tool never reaches _note_tool. The next turn
+                    # still needs a tool row for this id, or the stored tool_calls have no result.
+                    cid = call.get("id") or ""
+                    if keep_calls and cid and cid not in have:
+                        store.add("tool", str(result), call_id=cid)
+                        have.add(cid)
+                if cancelled:
+                    break
                 turn.tool_failed = bool(results) and all(str(result).startswith("The tool failed") for result in results)
                 verdict = _verdict(turn, governor, loop, step, results)
                 if verdict.action == "stop":
@@ -1049,7 +1066,7 @@ class LeanAgent:
                                                 session=name.startswith("computer_") and name != "computer_window")
                 if choice not in ("allow", "allow_always"):
                     await self._tool_call(session_id, call["id"], title, "completed", "failed")
-                    return self._not_done(store, name, choice)
+                    return self._not_done(store, name, choice, call["id"])
                 if choice == "allow_always":
                     save()
                 if not secrets:
@@ -1062,17 +1079,19 @@ class LeanAgent:
             except Exception as error:  # no keychain on this machine (a Linux box without Secret Service)
                 await self._tool_call(session_id, call["id"], title, "completed", "failed")
                 return self._note_tool(store, name, "failed: the keychain is not available",
-                                       _failure_description(name, f"the keychain is not available ({type(error).__name__})"))
+                                       _failure_description(name, f"the keychain is not available ({type(error).__name__})"),
+                                       call["id"])
             arguments["_env"] = values
         try:
             result = await self._run_tool(session_id, tool, arguments)
         except ToolError as error:
             await self._tool_call(session_id, call["id"], title, "completed", "failed")
             error = self._redact(str(error), values)
-            return self._note_tool(store, name, f"failed: {error}", _failure_description(name, str(error)))
+            return self._note_tool(store, name, f"failed: {error}", _failure_description(name, str(error)),
+                                   call["id"])
         result = self._redact(result, values)
         await self._tool_call(session_id, call["id"], title, "completed", "completed")
-        shown = self._note_tool(store, name, "ok", result)
+        shown = self._note_tool(store, name, "ok", result, call["id"])
         self.tools.mark_used(name)
         if name == "read_file":
             read_stub.remember(store, read_stub.read_key(name, arguments), result)
@@ -1140,7 +1159,8 @@ class LeanAgent:
                     str(arguments.get("new_string", "")), bool(arguments.get("replace_all")))
             except ToolError as error:
                 await self._tool_call(session_id, call["id"], title, "completed", "failed")
-                return self._note_tool(store, name, f"failed: {error}", _failure_description(name, str(error)))
+                return self._note_tool(store, name, f"failed: {error}", _failure_description(name, str(error)),
+                                       call["id"])
             diff_text = _diff_text(path, before, content)
         else:
             diff_text = ""
@@ -1163,7 +1183,8 @@ class LeanAgent:
             # Show diff as proposal, do not apply
             await self._tool_call(session_id, call["id"], diff_title, "completed", "completed")
             return self._note_tool(store, name, "skipped (diff mode: never)",
-                                   f"Proposal for {path}:\n{diff_text}\n\nThe file was not changed (diff mode is 'never').")
+                                   f"Proposal for {path}:\n{diff_text}\n\nThe file was not changed (diff mode is 'never').",
+                                   call["id"])
 
         if mode == "ask":
             # Show diff, wait for user to apply or reject
@@ -1171,7 +1192,7 @@ class LeanAgent:
             choice = await self._ask_diff(session_id, call["id"], diff_title, diff_text, ", ".join(rules))
             if choice not in ("allow", "allow_always"):
                 await self._tool_call(session_id, call["id"], diff_title, "completed", "failed")
-                return self._not_done(store, name, choice)
+                return self._not_done(store, name, choice, call["id"])
             if choice == "allow_always":
                 save()
             else:
@@ -1209,10 +1230,10 @@ class LeanAgent:
             except ToolError as error:
                 await self._tool_call(session_id, call["id"], diff_title, "completed", "failed")
                 return self._note_tool(store, name, f"failed: {error}",
-                                       _failure_description(name, str(error)))
+                                       _failure_description(name, str(error)), call["id"])
         await self._tool_call(session_id, call["id"], diff_title, "completed", "completed")
         self.tools.mark_used(name)
-        return self._note_tool(store, name, "ok", result)
+        return self._note_tool(store, name, "ok", result, call["id"])
 
     @staticmethod
     def _write_root(workspace: str, path: str) -> str:
@@ -1223,15 +1244,15 @@ class LeanAgent:
         home = os.path.realpath(os.path.expanduser("~"))
         return folder if root in (home, os.path.dirname(home), os.path.sep) or not root else root
 
-    def _not_done(self, store: SessionStore, name: str, choice: str) -> str:
+    def _not_done(self, store: SessionStore, name: str, choice: str, call_id: str = "") -> str:
         """The result of a question that was not accepted. A refusal and silence differ: after silence the bot must
         not say the user refused."""
         if choice == "timeout":
             return self._note_tool(store, name, "no answer in time; nothing was done",
                                    "The user did not answer in time, so nothing was done. That is not a refusal: say "
-                                   "so, and ask again only if the user still wants it.")
+                                   "so, and ask again only if the user still wants it.", call_id)
         return self._note_tool(store, name, "declined by the user; nothing was done",
-                               "The user declined this action. Do not try it another way.")
+                               "The user declined this action. Do not try it another way.", call_id)
 
     async def _ask_diff(self, session_id: str, call_id: str, title: str, diff_text: str, always: str = "") -> str:
         """Show a diff in the bubble and wait for Apply or Reject. 'allow', 'allow_always' (offered with the rule to
@@ -1392,29 +1413,46 @@ class LeanAgent:
         return results
 
     async def _should_write(self, session_id: str, store: SessionStore, call: dict) -> bool:
-        """Check if a preceding read of the same path failed or was denied.
+        """Skip a write when an earlier read of the same path failed or was denied.
 
-        If the model asked for a read then a write on the same path, and the read
-        failed or was denied, skip the write (the model should know the read failed).
+        The read is the assistant call with that path, joined to its tool row by id. A failure is
+        only a result that starts with the known failure sentences: a file whose body contains
+        "failed" is not a failed read. A session from before call ids were stored still matches
+        the short "name: failed" line.
         """
         path_arg = call.get("function", {}).get("arguments", "{}")
         try:
             args = json.loads(path_arg) if isinstance(path_arg, str) else path_arg
         except json.JSONDecodeError:
             return True
-
-        target_path = args.get("path", "")
-        if not target_path:
+        target = str(args.get("path") or "")
+        if not target:
             return True
-
-        # Look at the last tool result in the store for a read of the same path.
         messages = store.messages()
+        by_id = {m["call_id"]: m["text"] for m in messages if m["role"] == "tool" and m.get("call_id")}
         for msg in reversed(messages):
-            if msg["role"] == "tool" and "read_file" in msg.get("text", ""):
-                if target_path in msg.get("text", ""):
-                    if "declined" in msg["text"].lower() or "cannot" in msg["text"].lower() or "failed" in msg["text"].lower():
-                        return False
-                    break
+            raw = msg.get("calls") or ""
+            if msg["role"] == "bot" and raw:
+                try:
+                    calls = json.loads(raw)
+                except json.JSONDecodeError:
+                    continue
+                for earlier in calls:
+                    fn = earlier.get("function") or {}
+                    if fn.get("name") != "read_file":
+                        continue
+                    try:
+                        earlier_args = json.loads(fn.get("arguments") or "{}")
+                    except json.JSONDecodeError:
+                        continue
+                    if str(earlier_args.get("path") or "") != target:
+                        continue
+                    return not by_id.get(earlier.get("id") or "", "").startswith(_FAILED_RESULT)
+            if msg["role"] == "tool" and not msg.get("call_id"):
+                text = msg.get("text") or ""
+                if "read_file" in text and target in text:
+                    low = text.lower()
+                    return not ("declined" in low or "cannot" in low or "failed" in low)
         return True
 
     async def _run_single_call(self, session_id: str, store: SessionStore, call: dict,
@@ -1423,15 +1461,17 @@ class LeanAgent:
         return await self._use_tool(session_id, store, call)
 
     @staticmethod
-    def _note_tool(store: SessionStore, name: str, outcome: str, answer: str) -> str:
-        """One short line per call in the session, so a restart still knows what a tool did — or that
-        the user said no. The model is shown the answer itself, or its head and tail with the path of
-        a file that holds the rest when it is large. A large answer is stubbed at write time: the
-        session keeps TOOL_WRITE_STUB characters and the spill path, never the full output, so the
-        next turn replays the stub and the model reads the rest from the spill file when it needs it."""
+    def _note_tool(store: SessionStore, name: str, outcome: str, answer: str, call_id: str = "") -> str:
+        """The tool's answer, so the next turn can send it as a role=tool message for this call.
+
+        A large answer is stubbed at write time: the session keeps TOOL_WRITE_STUB characters
+        and the spill path, never the full output. A decline or a failure is stored too, so a
+        restart still says what happened, and is not kept in the tool-results table.
+        """
         from harness.agent.spill import spill
         shown, path = spill(answer, name) if isinstance(answer, str) else (answer, "")
-        store.add("tool", f"{name}: {' '.join(outcome.split())[:200]}")
+        text = shown if isinstance(shown, str) else str(shown)
+        store.add("tool", text, call_id=call_id)
         if outcome == "ok" and isinstance(answer, str) and answer:
             if path:
                 note = f"… Full output: {path}"

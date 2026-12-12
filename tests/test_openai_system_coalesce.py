@@ -102,7 +102,8 @@ class CoalesceSystem(unittest.TestCase):
         store.set_summary("They asked to read a file.")
         store.set("facts", "Stefan wants short answers.")
         store.set("reminder", "Stay in the workspace.")
-        store.add_tool_result("read_file", "note.txt: hello", "hello", "note.txt")
+        store.add("bot", "", calls='[{"id": "c0", "type": "function", "function": {"name": "read_file", "arguments": "{\\"path\\": \\"note.txt\\"}"}}]')
+        store.add("tool", "note.txt: hello", call_id="c0")
         built = context.build(store, "Ada")
         self.assertGreater(sum(1 for message in built if message["role"] == "system"), 1)
         # Mid-turn tool step, as _answer appends after the first model reply.
@@ -114,7 +115,9 @@ class CoalesceSystem(unittest.TestCase):
         sent = coalesce_system_messages(built)
         self.assert_qwen_ok(sent)
         self.assertIn("Stay in the workspace.", sent[0]["content"])
-        self.assertIn("note.txt: hello", sent[0]["content"])
+        self.assertNotIn("note.txt: hello", sent[0]["content"])
+        self.assertEqual(next(m["content"] for m in sent if m["role"] == "tool" and m["tool_call_id"] == "c0"),
+                         "note.txt: hello")
         self.assertEqual(sent[-1]["role"], "tool")
         # The Chat Completions request body is what llama.cpp actually renders.
         payload = json.loads(ChatCompletions("http://127.0.0.1:9/v1", "qwen")._request(

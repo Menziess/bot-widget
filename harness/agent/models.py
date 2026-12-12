@@ -62,7 +62,10 @@ def coalesce_system_messages(messages: list[dict]) -> list[dict]:
 def http_error(error: urllib.error.HTTPError, key: str = "") -> ModelError:
     """The provider's refusal, with what it said (cut short). A chat template that cannot take tools or this message
     order comes back as a 400 about the template: that is a choice of model or server, so the message says so."""
-    detail = redact(error.read().decode(errors="replace"), key)[:300]
+    detail = getattr(error, "bw_body", None)
+    if detail is None:
+        detail = error.read().decode(errors="replace")
+    detail = redact(detail, key)[:300]
     hint = ""
     if error.code == 400 and "template" in detail.lower():
         hint = ("\nThis model's chat template does not fit the request (tool calls, or the order of the messages). "
@@ -81,12 +84,35 @@ def _json_complete(text: str) -> bool:
     return True
 
 
+def _completion_limits(env) -> tuple[str, int]:
+    """reasoning_effort and max_completion_tokens. Empty and 0 are left off the request.
+
+    Unset uses the same values a local tool-calling setup sends. ``off``, ``none`` or ``0``
+    sends nothing, so a provider that rejects the fields can be told to skip them.
+    """
+    reasoning = str(env.get("HARNESS_REASONING", "medium") or "").strip()
+    if reasoning.lower() in ("", "off", "none", "0"):
+        reasoning = ""
+    raw = str(env.get("HARNESS_MAX_COMPLETION_TOKENS", "16384") or "").strip()
+    if raw.lower() in ("", "off", "none"):
+        tokens = 0
+    else:
+        try:
+            tokens = int(raw)
+        except ValueError:
+            tokens = 0
+    return reasoning, max(tokens, 0)
+
+
 class ChatCompletions:
-    def __init__(self, base_url: str, model: str, api_key: str = "", timeout: float = 300):
+    def __init__(self, base_url: str, model: str, api_key: str = "", timeout: float = 300,
+                 reasoning: str = "medium", max_completion_tokens: int = 16384):
         self.base_url = base_url.rstrip("/")
         self.model = model
         self.api_key = api_key
         self.timeout = timeout
+        self.reasoning = "" if str(reasoning or "").strip().lower() in ("", "off", "none", "0") else str(reasoning)
+        self.max_completion_tokens = max(int(max_completion_tokens or 0), 0)
         self.context_size = 0
         self.vision = None  # whether the model reads pictures, when the server says; None when it does not
         self.reported_model = ""
@@ -103,9 +129,44 @@ class ChatCompletions:
         payload["stream"] = stream
         if stream:
             payload["stream_options"] = {"include_usage": True}
+        # A provider that rejects these is retried once without them (_drop_rejected).
+        if self.reasoning:
+            payload["reasoning_effort"] = self.reasoning
+        if self.max_completion_tokens:
+            payload["max_completion_tokens"] = self.max_completion_tokens
         body = json.dumps(payload).encode()
         return urllib.request.Request(f"{self.base_url}/chat/completions", data=body,
                                       headers=self._headers({"Content-Type": "application/json"}))
+
+    def _drop_rejected(self, error: urllib.error.HTTPError) -> bool:
+        """A 400 that names reasoning_effort or max_completion_tokens: leave that field off and retry."""
+        detail = getattr(error, "bw_body", None)
+        if detail is None:
+            detail = error.read().decode(errors="replace")
+            error.bw_body = detail
+        if error.code != 400:
+            return False
+        low = detail.lower()
+        dropped = False
+        if self.reasoning and "reasoning_effort" in low:
+            self.reasoning = ""
+            dropped = True
+        if self.max_completion_tokens and "max_completion_tokens" in low:
+            self.max_completion_tokens = 0
+            dropped = True
+        return dropped
+
+    def _open(self, messages: list[dict], stream: bool, tools: list[dict] | None, tool: str):
+        """The response. One retry without a completion field the server refused."""
+        tried = False
+        while True:
+            request = self._request(messages, stream, tools, tool)
+            try:
+                return open_url(request, timeout=self.timeout)
+            except urllib.error.HTTPError as error:
+                if tried or not self._drop_rejected(error):
+                    raise http_error(error, self.api_key) from error
+                tried = True
 
     def _headers(self, headers: dict | None = None) -> dict:
         """llama.cpp (--api-key) answers 401 on /models and /props without the Bearer key, and the
@@ -223,11 +284,10 @@ class ChatCompletions:
         cancelled stops paying for the rest of the answer. opened receives the response, so the
         caller can close the socket from another thread.
         """
-        request = self._request(messages, stream=True, tools=tools, tool=tool)
         calls: dict[int, dict] = {}
         complete: set[int] = set()
         try:
-            with open_url(request, timeout=self.timeout) as reply:
+            with self._open(messages, True, tools, tool) as reply:
                 if opened is not None:
                     opened(reply)
                 for raw in reply:
@@ -274,9 +334,8 @@ class ChatCompletions:
 
     def complete(self, messages: list[dict]) -> str:
         """The whole answer at once; for a background summary, where streaming buys nothing."""
-        request = self._request(messages, stream=False)
         try:
-            with open_url(request, timeout=self.timeout) as reply:
+            with self._open(messages, False, None, "") as reply:
                 body = json.loads(reply.read())
         except urllib.error.HTTPError as error:
             raise http_error(error, self.api_key) from error
@@ -459,5 +518,7 @@ def from_environment(env=None):
     # that points elsewhere sets HARNESS_MODEL_BASE_URL; the precheck then says plainly when nothing
     # answers there, instead of a turn that hangs.
     base = env.get("HARNESS_MODEL_BASE_URL") or "http://127.0.0.1:8081/v1"
+    reasoning, tokens = _completion_limits(env)
     return ChatCompletions(base, env.get("HARNESS_MODEL") or "local",
-                           env.get("HARNESS_MODEL_API_KEY") or "", timeout=stall)
+                           env.get("HARNESS_MODEL_API_KEY") or "", timeout=stall,
+                           reasoning=reasoning, max_completion_tokens=tokens)

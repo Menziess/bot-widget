@@ -213,11 +213,11 @@ SKIP_WHILE_FINDING = {"node_modules", "Library", "__pycache__"}  # shortcut: hid
 
 
 def find_files(workspace: str, name: str, limit: int = 50, path: str = "") -> str:
-    """Files and folders whose name matches *name* (a glob; plain words match anywhere in the name), in the home
-    folder or in *path*. The search goes one level deeper at a time and stops at the first level with a match. Secret files and
-    folders are skipped. Stops at the search time budget and says so."""
+    """Files and folders whose name matches *name* (a glob; plain words match anywhere in the name), in the
+    working folder or in *path*. The search goes one level deeper at a time and stops at the first level with a match. Secret files and
+    folders are skipped. Stops at the search time budget and says so. With no working folder and no path, the home folder is the root."""
     pattern = (name if any(c in name for c in "*?[") else f"*{name}*").lower()
-    root = _real_path(workspace, path) if path else os.path.expanduser("~")
+    root = _real_path(workspace, path) if path else (workspace or os.path.expanduser("~"))
     if _is_secret_path(root):
         raise ToolError("that path is private and is not searched")
     deadline = time.monotonic() + SEARCH_SECONDS
@@ -1169,13 +1169,13 @@ def workspace_builtins(workspace: str, edit: EditStore) -> list[Tool]:
              short_description="Search file contents by regex in the workspace. Read-only."),
         # ── edit ──
         Tool("find_files",
-             "Find files and folders by name across the home folder, or in path. A plain word matches anywhere in "
-             "the name; * and ? work. Skips secret and hidden folders.",
+             "Find files and folders by name in the working folder, or in path. A plain word matches anywhere in "
+             "the name; * and ? work. Skips secret and hidden folders. A relative name is in the working folder.",
              {"type": "object",
               "properties": {"name": {"type": "string"}, "path": {"type": "string"}, "limit": {"type": "integer"}},
               "required": ["name"]},
              lambda a: find_files(workspace, a["name"], int(a.get("limit") or 50), str(a.get("path") or "")),
-             short_description="Find files by name across the home folder. Read-only."),
+             short_description="Find files by name in the working folder. Read-only."),
         Tool("write_file",
              "Write a text file in any folder; outside the working folder it says so when it asks. Needs user permission. The content is written exactly as given: end it with a newline character when the file should end with a line break.",
              {"type": "object",

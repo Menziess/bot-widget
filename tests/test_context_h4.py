@@ -290,7 +290,7 @@ class TestCompressOldToolResults(unittest.TestCase):
         for i in range(30):
             store.add("user", f"Question {i}?")
             store.add("tool", "".join(f"line {i:02d} row {j:02d} payload data\n"
-                                      for j in range(20)))
+                                      for j in range(20)), call_id=f"c{i}")
             store.add("bot", f"Answer {i}.")
         store.set_summary("The user said SILVER-ORCHID-7 is the special token.")
         return store

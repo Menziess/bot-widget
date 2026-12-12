@@ -77,12 +77,13 @@ class TestFallbackUnknownWindow(unittest.TestCase):
         store.add("user", "hi")
         store.add("bot", "hello")
         for i in range(10):
-            store.add_tool_result(f"tool_{i}", f"Result {i}" * 20, f"/tmp/tool_{i}.txt")
+            store.add("bot", "", calls='[{"id": "c%d", "type": "function", "function": {"name": "read_file", "arguments": "{}"}}]' % i)
+            store.add("tool", f"Result {i}" * 20, call_id=f"c{i}")
         os.environ.pop("HARNESS_CONTEXT_TOKENS", None)
         context = build(store, "Bench", model_window=0)
         full = " ".join(m.get("content", "") for m in context)
-        # With fallback window we should see tool results from up to RESULT_KEEP=6 recent results
-        self.assertIn("[tool_9]", full)
+        self.assertIn("Result 9", full)
+        self.assertNotIn("Earlier tool results", full)
 
     def test_budget_fallback(self):
         """No model window → BUDGET_CHARS is derived from CONTEXT_TOKENS (32000)."""

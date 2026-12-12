@@ -113,22 +113,20 @@ class ShrinkingOldResults(unittest.TestCase):
         for i in range(n):
             self.store.add_tool_result(f"read_file{i}", f"R{i}" + "." * size, "full", "")
 
-    def test_with_room_every_result_is_shown_whole(self):
+    def test_a_tool_results_row_is_a_stub_not_a_user_line(self):
+        """A stored result is a tail stub. It is not folded into a user line."""
         self._results(3, 200)
-        text = "\n".join(m["content"] for m in context.build(self.store, "b"))
-        self.assertNotIn("(shortened)", text)
+        text = "\n".join(m.get("content") or "" for m in context.build(self.store, "b"))
+        self.assertIn("Earlier tool results", text)
+        self.assertNotIn("Tool outcomes", text)
 
-    def test_when_tight_old_results_shrink_and_the_newest_stay(self):
-        # Use the default window (result_keep=6). Results are so large that
-        # the pool (30 % of remaining budget) can only fit the newest one whole.
-        os.environ["HARNESS_CONTEXT_TOKENS"] = "32000"
-        self.addCleanup(os.environ.pop, "HARNESS_CONTEXT_TOKENS", None)
-        # Each result ~40 000 chars. The pool is ~35k, so only 1 fits whole.
-        self._results(6, 40000)
-        text = "\n".join(m["content"] for m in context.build(self.store, "b"))
-        self.assertIn("(shortened)", text)
-        self.assertIn("[read_file5]", text)  # the newest is whole
-        self.assertIn("[read_file0] (shortened)", text)
+    def test_a_native_tool_message_keeps_its_text(self):
+        self.store.add("bot", "", calls='[{"id": "c0", "type": "function", "function": {"name": "read_file", "arguments": "{}"}}]')
+        self.store.add("tool", "R0" + "." * 100, call_id="c0")
+        text = "\n".join(m.get("content") or "" for m in context.build(self.store, "b"))
+        self.assertIn("R0", text)
+        self.assertNotIn("Earlier tool results", text)
+        self.assertNotIn("(shortened)", text)
 
     def test_declined_and_failed_results_are_not_replayed(self):
         LeanAgent._note_tool(self.store, "shell", "declined by the user", "declined")

@@ -241,7 +241,7 @@ class SkillSession(unittest.IsolatedAsyncioTestCase):
         await self.say(agent, session, "Wat is 2 + 2?")
         main = agent.stores[session]
         self.assertEqual(main.get("skill_active"), "")
-        self.assertEqual(main.messages()[-1], {"role": "bot", "text": "Vier."})
+        self.assertEqual(main.messages()[-1], {"role": "bot", "text": "Vier.", "calls": "", "call_id": ""})
         self.assertNotIn("STEP ONE", model.sent[2], "the chat answered, without the skill")
 
     async def test_a_skill_that_waited_too_long_is_over_and_the_chat_answers(self):
@@ -271,7 +271,7 @@ class SkillSession(unittest.IsolatedAsyncioTestCase):
         self.assertIn("STEP ONE", model.sent[1])
         self.assertIn("JOB-FINISHED", model.sent[1])
         main = agent.stores[session]
-        self.assertEqual(main.messages()[-1], {"role": "bot", "text": "Geboekt."})
+        self.assertEqual(main.messages()[-1], {"role": "bot", "text": "Geboekt.", "calls": "", "call_id": ""})
         self.assertEqual(main.get("skill_active"), "")
 
     async def test_a_short_conversation_goes_to_the_skill_as_it_is_without_a_model_call(self):
