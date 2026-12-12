@@ -213,7 +213,10 @@ class ReadGuard(Guard):
     name = "read"
 
     def review(self, turn, step):
-        if turn.skill_on or not (READ_ASK.search(turn.user_text) and READ_PATH.search(turn.user_text)):
+        # A failed read returned nothing to quote; saying it failed closes the turn, and FailedToolGuard owns that.
+        if turn.skill_on or turn.tool_failed:
+            return None
+        if not (READ_ASK.search(turn.user_text) and READ_PATH.search(turn.user_text)):
             return None
         if not turn.called & READERS:
             return None
