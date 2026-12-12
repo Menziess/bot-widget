@@ -3,7 +3,7 @@
 import json
 import unittest
 
-from harness.agent.turn import Governor, LoopDetector, Step, Turn
+from harness.agent.turn import Governor, LoopDetector, Step, Turn, _verdict
 
 OFFERED = {"accessibility", "browser_tabs", "write_file", "shell", "edit"}
 
@@ -132,6 +132,14 @@ class Guards(unittest.TestCase):
         self.assertIsNone(Governor().review(asked, step("The port is 8081.")), "a quoted result ends the turn")
         self.assertIsNone(Governor().review(turn("What's in ~/notes/config.yaml?"), step("I looked at the config.")),
                           "a turn that read nothing is not sent back")
+
+    def test_an_obligation_outranks_a_failed_tool_report(self):
+        """A step that trips both checks votes once: the obligation (the user asked for a tool) is the stronger
+        signal, so the named-tool nudge goes out, not the failure report."""
+        verdict = _verdict(turn("Use browser_tabs tool", tool_failed=True), Governor(), LoopDetector(),
+                           step("It is in there."), [])
+        self.assertEqual(verdict.action, "nudge")
+        self.assertIn("browser_tabs", verdict.nudge.text)
 
     def test_each_guard_speaks_within_its_limit_so_a_turn_always_ends(self):
         governor = Governor()

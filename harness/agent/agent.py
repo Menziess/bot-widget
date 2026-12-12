@@ -46,7 +46,7 @@ from harness.agent.models import ModelError
 from harness.agent.procs import CANCEL
 from harness.agent.store import SessionStore, agent_dir
 from harness.agent.tools import TOOL_OUTPUT, Tool, ToolError, Tools
-from harness.agent.turn import Governor, LoopDetector, Step, Turn, call_key
+from harness.agent.turn import Governor, LoopDetector, Step, Turn, _verdict, call_key
 from harness.agent.workspace import (
     _diff_text,
     _real_path,
@@ -573,8 +573,9 @@ class LeanAgent:
                         "text_tail": step.text[-200:]}
                 if step.cancelled or not step.calls:
                     await self._abandon_pending(step)  # a cancel or a closing step keeps no reads running
-                    nudge = None if step.cancelled else governor.review(turn, step)
-                    if nudge:
+                    verdict = _verdict(turn, governor, loop, step, [])
+                    if verdict.action == "nudge":
+                        nudge = verdict.nudge
                         if nudge.keeps_text:
                             await say(step.chunks)
                         else:
@@ -603,9 +604,10 @@ class LeanAgent:
                     messages.append({"role": "tool", "tool_call_id": call["id"],
                                      "content": TOOL_OUTPUT + "\n" + result})
                 turn.tool_failed = bool(results) and all(str(result).startswith("The tool failed") for result in results)
-                if reasons := loop.check(step, results):
-                    notice = reasons[0].notice
-                    last["loop"] = reasons[0].subject
+                verdict = _verdict(turn, governor, loop, step, results)
+                if verdict.action == "stop":
+                    notice = verdict.reason.notice
+                    last["loop"] = verdict.reason.subject
                     break
                 if ending:
                     self._skill_ended = ending[0]

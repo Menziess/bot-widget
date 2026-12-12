@@ -106,6 +106,7 @@ class Guard:
 
     name = ""
     limit = 1
+    strength = 0  # when several guards fire on one step, the strongest vote wins; ties keep the list order
 
     def review(self, turn: Turn, step: Step) -> Nudge | None:
         raise NotImplementedError
@@ -149,6 +150,7 @@ class NamedToolGuard(Guard):
     """A tool the user asked for by name: only a call of it discharges the ask."""
 
     name = "named_tool"
+    strength = 1  # an obligation: the user asked for this, and only a call discharges it
 
     def review(self, turn, step):
         if turn.skill_on or step.text.strip().endswith("?"):
@@ -171,6 +173,7 @@ class ClaimGuard(Guard):
     """A closing promise or claim of work that this turn has no tool call for. One scan reads every claim."""
 
     name = "claim"
+    strength = 1  # an obligation: a promise or claim of work only a call discharges
     limit = len(CLAIMS)  # one nudge per claim, so a turn always ends
 
     def __init__(self):
@@ -211,6 +214,7 @@ class ReadGuard(Guard):
     """The user asked what is in something, the turn read it, and the closing text quotes none of it."""
 
     name = "read"
+    strength = 1  # an obligation: the answer must use what the read returned
 
     def review(self, turn, step):
         # A failed read returned nothing to quote; saying it failed closes the turn, and FailedToolGuard owns that.
@@ -235,7 +239,7 @@ class SkillGuard(Guard):
 
 
 class Governor:
-    """Runs the guards in order, each within its own limit. The first nudge wins.
+    """Runs the guards, each within its own limit. Every guard that fires votes; the strongest wins.
 
     H8 block 5: an empty reply or a 👍 are valid outcomes — the Governor returns
     None immediately without checking any guard.
@@ -251,14 +255,17 @@ class Governor:
         text = step.text.strip()
         if not text or text == "\U0001f44d":
             return None
+        winner: tuple[int, Guard, Nudge] | None = None
         for guard in self.guards:
             if self.used[guard.name] >= guard.limit:
                 continue
             nudge = guard.review(turn, step)
-            if nudge:
-                self.used[guard.name] += 1
-                return nudge
-        return None
+            if nudge and (winner is None or guard.strength > winner[0]):
+                winner = (guard.strength, guard, nudge)
+        if winner is None:
+            return None
+        self.used[winner[1].name] += 1
+        return winner[2]
 
     @property
     def nudged(self) -> bool:
@@ -333,3 +340,23 @@ def _kind(call: dict) -> str:
     except json.JSONDecodeError:
         words = []
     return f"shell {words[0]}" if words else name
+
+
+class Verdict(NamedTuple):
+    """What one step's checks decide: carry on, send the model back with a nudge, or stop the turn."""
+
+    action: str  # "continue", "nudge" or "stop"
+    nudge: Nudge | None = None  # what the model is told on a "nudge"
+    reason: LoopReason | None = None  # the budget a "stop" tripped, when a budget did
+
+
+def _verdict(turn: Turn, governor: Governor, loop: LoopDetector, step: Step, results: list) -> Verdict:
+    """Every check votes on this step and the strongest reason wins, so a new guard or budget needs no loop
+    change. The guards vote on a closing step (no calls); the loop budgets vote once the tools have run."""
+    if step.cancelled:
+        return Verdict("stop")
+    if step.calls:
+        reasons = loop.check(step, results)
+        return Verdict("stop", reason=reasons[0]) if reasons else Verdict("continue")
+    nudge = governor.review(turn, step)
+    return Verdict("nudge", nudge=nudge) if nudge else Verdict("stop")
