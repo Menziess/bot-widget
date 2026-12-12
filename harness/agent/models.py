@@ -298,7 +298,8 @@ class AnthropicMessages:
     """The Anthropic Messages API, with a cache mark on the stable prefix and on the newest turn.
 
     Anthropic caches only what a request marks, and it charges a quarter for a cached read, so the
-    system block (which never changes) and the last message (which makes the whole history a
+    system block (which never changes), the tool definitions (identical on every turn, and one mark
+    on the last tool caches them all) and the last message (which makes the whole history a
     cacheable prefix next time) carry the mark.
     """
 
@@ -334,6 +335,8 @@ class AnthropicMessages:
             body["tools"] = [{"name": spec["function"]["name"],
                               "description": spec["function"]["description"],
                               "input_schema": spec["function"]["parameters"]} for spec in tools]
+            # One mark on the last tool caches the whole tools array; the API caps breakpoints at four.
+            body["tools"][-1]["cache_control"] = {"type": "ephemeral"}
             if tool:
                 body["tool_choice"] = {"type": "tool", "name": tool}
         return body

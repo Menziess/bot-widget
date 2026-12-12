@@ -79,7 +79,10 @@ class FakeAnthropic:
 
     def usage(self, body: dict) -> dict:
         """A prefix the provider has already seen is a cache read; the rest is fresh input."""
-        stable = "".join(block["text"] for block in body.get("system") or []) + "\n"
+        tools = body.get("tools") or []
+        # A marked tools array is one cached prefix ahead of the system block (Anthropic's order).
+        stable = json.dumps(tools, sort_keys=True) if any(t.get("cache_control") for t in tools) else ""
+        stable += "".join(block["text"] for block in body.get("system") or []) + "\n"
         turns = body.get("messages") or []
         stable += "\n".join(json.dumps(turn, sort_keys=True) for turn in turns[:-1])
         fresh = json.dumps(turns[-1:], sort_keys=True)
