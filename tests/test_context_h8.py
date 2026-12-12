@@ -6,6 +6,7 @@ window the model reports.  Unknown window falls back to today's numbers.
 Tests are written first: they fail against the current code, pass after the change.
 """
 
+import json
 import os
 import shutil
 import sys
@@ -14,6 +15,9 @@ import unittest
 
 sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 
+from acp.schema import TextContentBlock
+
+from harness.agent.agent import LeanAgent
 from harness.agent.context import (
     BUDGET_CHARS,
     CONTEXT_TOKENS,
@@ -25,6 +29,8 @@ from harness.agent.context import (
     KEEP_TURNS as ORIG_KEEP_TURNS,
 )
 from harness.agent.store import SessionStore
+from harness.agent.tools import Tools
+from tests.test_h7_diffs import ScriptModel, _Conn
 
 # ── Helper ────────────────────────────────────────────────────────────────
 
@@ -202,6 +208,105 @@ class TestModuleConstants(unittest.TestCase):
 
     def test_stub_unchanged(self):
         self.assertEqual(RESULT_STUB, 160)
+
+
+# ── Test: a tool that ran drops its schema for the rest of the turn ──────
+
+class RecordingModel(ScriptModel):
+    """ScriptModel that records the tool names offered in every request."""
+
+    def __init__(self, scripts=()):
+        super().__init__(scripts)
+        self.tool_sets: list[set[str]] = []
+
+    def stream(self, messages, tools=None, stop=None, opened=None, tool=""):
+        self.tool_sets.append({spec["function"]["name"] for spec in tools or []})
+        yield from super().stream(messages, tools=tools, stop=stop, opened=opened, tool=tool)
+
+
+class TestUsedToolSchemaDropped(unittest.IsolatedAsyncioTestCase):
+    """A tool that ran correctly in a turn is not re-sent with its schema in that turn."""
+
+    async def test_used_tools_drop_from_the_next_request_of_the_turn(self):
+        os.environ["HARNESS_WORKSPACE"] = "off"
+        self.addCleanup(os.environ.pop, "HARNESS_WORKSPACE", None)
+        folder = tempfile.mkdtemp()
+        self.addCleanup(shutil.rmtree, folder, True)
+        with open(os.path.join(folder, "note.txt"), "w") as fh:
+            fh.write("hello")
+        calls = [
+            {"id": "c1", "type": "function", "function": {
+                "name": "read_file", "arguments": json.dumps({"path": os.path.join(folder, "note.txt")})}},
+            {"id": "c2", "type": "function", "function": {
+                "name": "list_dir", "arguments": json.dumps({"path": folder})}},
+        ]
+        scripts = [[("tool_calls", calls), ("finish", "tool_calls")],
+                   [("text", "Done."), ("finish", "stop")]]
+        model = RecordingModel(scripts)
+        agent = LeanAgent("st", model, folder=folder)
+        agent.on_connect(_Conn())
+        opened = await agent.new_session(cwd=folder)
+        await agent.prompt(opened.session_id, [TextContentBlock(type="text", text="Read note.txt and list the folder.")])
+        self.assertEqual(len(model.tool_sets), 2, "one request per step, two steps")
+        first, second = model.tool_sets
+        self.assertIn("read_file", first)
+        self.assertIn("list_dir", first)
+        self.assertNotIn("read_file", second, "a tool that ran drops its schema for the rest of the turn")
+        self.assertNotIn("list_dir", second)
+        self.assertIn("write_file", second, "tools that did not run stay offered")
+
+    async def test_a_failed_tool_keeps_its_schema(self):
+        os.environ["HARNESS_WORKSPACE"] = "off"
+        self.addCleanup(os.environ.pop, "HARNESS_WORKSPACE", None)
+        folder = tempfile.mkdtemp()
+        self.addCleanup(shutil.rmtree, folder, True)
+        calls = [{"id": "c1", "type": "function", "function": {
+            "name": "read_file", "arguments": json.dumps({"path": os.path.join(folder, "missing.txt")})}}]
+        scripts = [[("tool_calls", calls), ("finish", "tool_calls")],
+                   [("text", "The file was not found."), ("finish", "stop")]]
+        model = RecordingModel(scripts)
+        agent = LeanAgent("st", model, folder=folder)
+        agent.on_connect(_Conn())
+        opened = await agent.new_session(cwd=folder)
+        await agent.prompt(opened.session_id, [TextContentBlock(type="text", text="Read missing.txt")])
+        self.assertEqual(len(model.tool_sets), 2)
+        self.assertIn("read_file", model.tool_sets[1], "a failed run must offer the tool again")
+
+    async def test_a_new_turn_offers_every_tool_again(self):
+        os.environ["HARNESS_WORKSPACE"] = "off"
+        self.addCleanup(os.environ.pop, "HARNESS_WORKSPACE", None)
+        folder = tempfile.mkdtemp()
+        self.addCleanup(shutil.rmtree, folder, True)
+        with open(os.path.join(folder, "note.txt"), "w") as fh:
+            fh.write("hello")
+        calls = [{"id": "c1", "type": "function", "function": {
+            "name": "read_file", "arguments": json.dumps({"path": os.path.join(folder, "note.txt")})}}]
+        scripts = [[("tool_calls", calls), ("finish", "tool_calls")],
+                   [("text", "Done."), ("finish", "stop")],
+                   [("text", "You are welcome."), ("finish", "stop")]]
+        model = RecordingModel(scripts)
+        agent = LeanAgent("st", model, folder=folder)
+        agent.on_connect(_Conn())
+        opened = await agent.new_session(cwd=folder)
+        await agent.prompt(opened.session_id, [TextContentBlock(type="text", text="Read note.txt")])
+        await agent.prompt(opened.session_id, [TextContentBlock(type="text", text="Thanks")])
+        self.assertEqual(len(model.tool_sets), 3)
+        self.assertIn("read_file", model.tool_sets[2], "the next turn offers the tool again")
+
+
+class TestToolsUsedSet(unittest.TestCase):
+    """mark_used / reset_used on the Tools object itself."""
+
+    def test_mark_used_drops_the_schema_and_reset_used_brings_it_back(self):
+        tools = Tools()
+        names = {spec["function"]["name"] for spec in tools.specs()}
+        self.assertIn("read_file", names)
+        tools.mark_used("read_file")
+        names = {spec["function"]["name"] for spec in tools.specs()}
+        self.assertNotIn("read_file", names)
+        self.assertIn("list_dir", names, "only the used tool drops")
+        tools.reset_used()
+        self.assertIn("read_file", {spec["function"]["name"] for spec in tools.specs()})
 
 
 if __name__ == "__main__":

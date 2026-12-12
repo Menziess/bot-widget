@@ -336,7 +336,8 @@ class Tools:
         self.workspace = workspace  # realpath or None
         self.permission = permission
         self.hidden: set[str] = set()  # tools the model is not offered right now, for the skill that runs
-        self._specs: list[dict] | None = None  # cached tool-spec list, invalidated by hide()
+        self.used: set[str] = set()  # tools that ran correctly this turn: their shape is in the conversation, so the request drops the schema
+        self._specs: list[dict] | None = None  # cached tool-spec list, invalidated by hide() and mark_used()
         self._edit = None  # EditStore for undo
         self._stack = AsyncExitStack()
         self._session = None
@@ -442,10 +443,22 @@ class Tools:
             return self._specs
         # Sort by name so the list is byte-identical between turns regardless of registration order.
         self._specs = sorted(
-            (tool.spec() for tool in self.tools.values() if tool.name not in self.hidden),
+            (tool.spec() for tool in self.tools.values()
+             if tool.name not in self.hidden and tool.name not in self.used),
             key=lambda s: s["function"]["name"],
         )
         return self._specs
+
+    def mark_used(self, name: str) -> None:
+        """A tool ran correctly this turn; the model still sees its shape in the conversation, so the request
+        stops carrying its schema. A failed run keeps its schema."""
+        self.used.add(name)
+        self._specs = None  # invalidate cache
+
+    def reset_used(self) -> None:
+        """A new turn offers every tool again."""
+        self.used.clear()
+        self._specs = None
 
     def hide(self, patterns: list[str]) -> None:
         """Hide the tools that match these names or globs; an empty list shows everything again."""

@@ -505,6 +505,7 @@ class LeanAgent:
             self.tools.add(t)
         skill_on = bool(store.get("skill"))
         self.tools.hide([pattern for pattern in store.get("skill_deny").split(",") if pattern])
+        self.tools.reset_used()  # a new turn offers every tool again
         self._skill_ended = ""
         for name, what in SKILL_ENDINGS.items():
             if skill_on:
@@ -1066,6 +1067,7 @@ class LeanAgent:
         result = self._redact(result, values)
         await self._tool_call(session_id, call["id"], title, "completed", "completed")
         shown = self._note_tool(store, name, "ok", result)
+        self.tools.mark_used(name)
         if name == "read_file":
             read_stub.remember(store, read_stub.read_key(name, arguments), result)
         return shown
@@ -1203,6 +1205,7 @@ class LeanAgent:
                 return self._note_tool(store, name, f"failed: {error}",
                                        _failure_description(name, str(error)))
         await self._tool_call(session_id, call["id"], diff_title, "completed", "completed")
+        self.tools.mark_used(name)
         return self._note_tool(store, name, "ok", result)
 
     @staticmethod
