@@ -157,19 +157,23 @@ class EmptyReplyAndThumbsUp(unittest.TestCase):
 
 
 class Loops(unittest.TestCase):
+    def kinds(self, fired):
+        return [reasons[0].kind if reasons else "" for reasons in fired]
+
     def test_the_same_step_three_times_in_a_row_is_a_loop(self):
         loop = LoopDetector(3)
-        self.assertEqual([loop.stuck(step("", "shell")) for _ in range(3)], ["", "", "shell"])
+        self.assertEqual(self.kinds([loop.check(step("", "shell"), ["text"]) for _ in range(3)]),
+                         ["", "", "repeat"])
 
     def test_three_equal_calls_inside_one_step_are_one_step(self):
-        self.assertEqual(LoopDetector(3).stuck(step("", "shell", "shell", "shell")), "")
+        self.assertEqual(LoopDetector(3).check(step("", "shell", "shell", "shell"), ["text"]), [])
 
     def test_a_different_step_breaks_the_run_and_zero_turns_it_off(self):
         loop = LoopDetector(3)
         for names in (("shell",), ("edit",), ("shell",)):
-            self.assertEqual(loop.stuck(step("", *names)), "")
+            self.assertEqual(loop.check(step("", *names), ["text"]), [])
         off = LoopDetector(0)
-        self.assertEqual([off.stuck(step("", "shell")) for _ in range(5)], [""] * 5)
+        self.assertEqual([off.check(step("", "shell"), ["text"]) for _ in range(5)], [[]] * 5)
 
     def shell_step(self, command):
         call = {"id": "s", "function": {"name": "shell", "arguments": json.dumps({"command": command})}}
@@ -178,30 +182,39 @@ class Loops(unittest.TestCase):
     def test_the_same_kind_of_call_failing_in_a_row_is_a_loop_even_with_other_arguments(self):
         loop = LoopDetector(3)
         failed = ["The tool failed: no"]
-        stops = [loop.failed(self.shell_step(f"ls /x{n}"), failed) for n in range(3)]
-        self.assertEqual(stops, ["", "", "shell ls"])
+        fired = [loop.check(self.shell_step(f"ls /x{n}"), failed) for n in range(3)]
+        self.assertEqual([(r[0].kind, r[0].subject) if r else None for r in fired],
+                         [None, None, ("failed", "shell ls")])
 
     def test_a_success_or_another_program_breaks_the_failing_run(self):
         loop = LoopDetector(3)
         failed = ["The tool failed: no"]
         for command, result in (("ls a", failed), ("ls b", failed), ("ls c", ["fine"]), ("ls d", failed),
                                 ("ls e", failed), ("cat f", failed)):
-            self.assertEqual(loop.failed(self.shell_step(command), result), "")
+            self.assertEqual(loop.check(self.shell_step(command), result), [])
+
+    def read_step(self, path):
+        call = {"id": "r", "function": {"name": "read_file", "arguments": json.dumps({"path": path})}}
+        return Step(chunks=[""], calls=[call])
 
     def test_a_tool_that_succeeds_three_times_is_not_failing(self):
         loop = LoopDetector(3)
-        self.assertEqual([loop.failed(step("", "read_file"), ["text"]) for _ in range(4)], [""] * 4)
+        for n in range(4):
+            self.assertEqual([r.kind for r in loop.check(self.read_step(f"/f{n}"), ["text"])], [])
 
     def test_too_many_search_steps_in_a_row_end_the_turn(self):
         loop = LoopDetector(3, search_steps=3)
-        self.assertEqual([loop.searched(step("", "search")) for _ in range(3)], [False, False, True])
+        self.assertEqual([bool(loop.check(step("", "search"), ["text"])) for _ in range(3)],
+                         [False, False, True])
 
     def test_another_step_resets_the_search_count_and_zero_is_off(self):
         loop = LoopDetector(3, search_steps=3)
         for names in (("search",), ("search",), ("read_file",), ("search",), ("search",)):
-            self.assertFalse(loop.searched(step("", *names)))
+            self.assertEqual(loop.check(step("", *names), ["text"]), [])
         off = LoopDetector(3)
-        self.assertFalse(any(off.searched(step("", "search")) for _ in range(20)))
+        fired = [off.check(step("", "search"), ["text"]) for _ in range(20)]
+        self.assertNotIn("search", [reason.kind for reasons in fired for reason in reasons],
+                         "search_steps 0 turns the search budget off; only the repeat budget fires")
 
 
 class Verify(unittest.TestCase):

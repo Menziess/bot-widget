@@ -63,6 +63,7 @@ from harness.stream_text import fold_chunk, note_raw
 MAX_STEPS = 100  # default for HARNESS_MAX_STEPS: a tool loop that never settles must still end the turn
 SEARCH_STEPS = 10  # default for HARNESS_SEARCH_STEPS: this many steps of only searches in a row end the turn; 0 is off
 LOOP_REPEATS = 3  # default for HARNESS_LOOP_REPEATS: the same call with the same arguments this many times in a row
+FAIL_STEPS = 3  # default for HARNESS_FAIL_STEPS: one kind of call failing this many times in a row ends the turn
 # A skill is over when the model calls one of these. A message that ends without a call (a bare "let me look") gets
 # SKILL_NUDGES nudges to go on first.
 SKILL_ENDINGS = {"done": "Call this when the skill is finished and you have said the result.",
@@ -524,7 +525,8 @@ class LeanAgent:
                     offered=offered, skill_on=skill_on)
         governor = Governor()
         required = ""
-        loop = LoopDetector(_env_int("HARNESS_LOOP_REPEATS", LOOP_REPEATS), _env_int("HARNESS_SEARCH_STEPS", SEARCH_STEPS))
+        loop = LoopDetector(_env_int("HARNESS_LOOP_REPEATS", LOOP_REPEATS), _env_int("HARNESS_SEARCH_STEPS", SEARCH_STEPS),
+                            _env_int("HARNESS_FAIL_STEPS", FAIL_STEPS))
         started = time.monotonic()
         first = 0.0
         answer = []
@@ -591,12 +593,6 @@ class LeanAgent:
                 else:
                     progress.append(step.chunks)
                     await self._chunk(session_id, "thought", step.text)
-                if stuck := loop.stuck(step):
-                    await self._abandon_pending(step)  # the loop stops here; the reads of this step are never collected
-                    notice = (f"I stopped: I called {stuck} with the same arguments {loop.repeats} times in a row "
-                              "and that is not getting anywhere. Tell me what to try instead.")
-                    last["loop"] = stuck
-                    break
                 messages.append({"role": "assistant", "content": "", "tool_calls": step.calls})
                 # H6: execute tool calls with parallel reads, cheap-first, dedup, and guard-rails.
                 results = await self._execute_calls(session_id, store, step.calls, step.pending)
@@ -607,15 +603,9 @@ class LeanAgent:
                     messages.append({"role": "tool", "tool_call_id": call["id"],
                                      "content": TOOL_OUTPUT + "\n" + result})
                 turn.tool_failed = bool(results) and all(str(result).startswith("The tool failed") for result in results)
-                if failing := loop.failed(step, results):
-                    notice = (f"I stopped: {failing} failed {loop.repeats} times in a row, with different arguments "
-                              "each time. Tell me what to try instead.")
-                    last["loop"] = failing
-                    break
-                if loop.searched(step):
-                    notice = (f"I stopped: {loop.search_steps} searches in a row and no answer yet. Tell me where to "
-                              "look, or what to try instead.")
-                    last["loop"] = "search"
+                if reasons := loop.check(step, results):
+                    notice = reasons[0].notice
+                    last["loop"] = reasons[0].subject
                     break
                 if ending:
                     self._skill_ended = ending[0]

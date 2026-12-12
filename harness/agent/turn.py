@@ -228,44 +228,62 @@ class Governor:
         return bool(sum(self.used.values()))
 
 
+class LoopReason(NamedTuple):
+    """Why a step trips a budget: which one, what the loop is on, and the budget's size."""
+
+    kind: str  # "repeat", "failed" or "search"
+    subject: str  # the tool the repeat is on, the kind the failures are of, or "search"
+    budget: int
+
+    @property
+    def notice(self) -> str:
+        if self.kind == "repeat":
+            return (f"I stopped: I called {self.subject} with the same arguments {self.budget} times in a row "
+                    "and that is not getting anywhere. Tell me what to try instead.")
+        if self.kind == "failed":
+            return (f"I stopped: {self.subject} failed {self.budget} times in a row, with different arguments "
+                    "each time. Tell me what to try instead.")
+        return (f"I stopped: {self.budget} searches in a row and no answer yet. Tell me where to look, or what to "
+                "try instead.")
+
+
 class LoopDetector:
-    """The same step, tool calls and arguments alike, this many times in a row. 0 turns it off.
+    """One call per tool step: `check(step, results)` returns every budget that is over, in priority order.
 
-    One entry per step: the same call three times inside one answer is one step, not three in a row.
+    Each budget has its own size, one env var each: the same call with the same arguments this many times in a row
+    (HARNESS_LOOP_REPEATS), one kind of call failing this many times in a row (HARNESS_FAIL_STEPS), and too many
+    search steps in a row (HARNESS_SEARCH_STEPS). Below 2, or 0 for the search budget, turns that budget off.
 
-    The same kind of call failing in a row also counts, with other arguments each time, and so do too many search
-    steps in a row. `failed` and `searched` return the tool to stop on, or empty."""
+    One entry per step: the same call three times inside one answer is one step, not three in a row. A step in which
+    every call failed is one kind of failure: the tool name, and for shell the program that ran; any step with a
+    success starts the fail count again."""
 
-    def __init__(self, repeats: int, search_steps: int = 0):
+    def __init__(self, repeats: int = 0, search_steps: int = 0, fail_steps: int = 3):
         self.repeats = repeats
         self.search_steps = search_steps
+        self.fail_steps = fail_steps
         self.recent: list[str] = []
         self.kinds: list[str] = []
         self.searching = 0
 
-    def stuck(self, step: Step) -> str:
-        """The tool the loop is on, or empty."""
+    def check(self, step: Step, results: list) -> list[LoopReason]:
+        """Call once after the step's tools ran. Empty while every budget holds."""
+        reasons: list[LoopReason] = []
         self.recent.append("|".join(sorted({call_key(call) for call in step.calls})))
         if self.repeats > 1 and len(self.recent) >= self.repeats and len(set(self.recent[-self.repeats:])) == 1:
-            return (step.calls[-1].get("function") or {}).get("name") or "a tool"
-        return ""
-
-    def failed(self, step: Step, results: list) -> str:
-        """Called after the tools ran. A step in which every call failed is one kind of failure: the tool name, and for
-        shell the program that ran. Any step with a success starts the count again."""
+            reasons.append(LoopReason("repeat", (step.calls[-1].get("function") or {}).get("name") or "a tool",
+                                      self.repeats))
         if not step.calls or not all(str(result).startswith("The tool failed") for result in results):
             self.kinds.clear()
-            return ""
-        self.kinds.append("|".join(sorted({_kind(call) for call in step.calls})))
-        if self.repeats > 1 and len(self.kinds) >= self.repeats and len(set(self.kinds[-self.repeats:])) == 1:
-            return self.kinds[-1]
-        return ""
-
-    def searched(self, step: Step) -> bool:
-        """A step of only searches, too many in a row: the search is not converging."""
+        else:
+            self.kinds.append("|".join(sorted({_kind(call) for call in step.calls})))
+            if self.fail_steps > 1 and len(self.kinds) >= self.fail_steps and len(set(self.kinds[-self.fail_steps:])) == 1:
+                reasons.append(LoopReason("failed", self.kinds[-1], self.fail_steps))
         only_search = bool(step.calls) and step.tool_names <= SEARCHES
         self.searching = self.searching + 1 if only_search else 0
-        return self.search_steps > 0 and self.searching >= self.search_steps
+        if self.search_steps > 0 and self.searching >= self.search_steps:
+            reasons.append(LoopReason("search", "search", self.search_steps))
+        return reasons
 
 
 def _kind(call: dict) -> str:

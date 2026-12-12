@@ -53,7 +53,7 @@ class Steps(unittest.IsolatedAsyncioTestCase):
     async def test_the_same_call_three_times_in_a_row_stops_the_run(self):
         scripts = [[("tool_calls", [_call(i, n=1)]), ("finish", "tool_calls")] for i in range(10)]
         agent, model, text = await self._run(scripts)
-        self.assertEqual(len(self.pings), 2)  # the third identical call is never run
+        self.assertEqual(len(self.pings), 3)  # the third identical call runs, then the turn stops
         self.assertEqual(len(model.scripts), 7)  # three model steps were used
         self.assertIn("same arguments 3 times in a row", text)
 
