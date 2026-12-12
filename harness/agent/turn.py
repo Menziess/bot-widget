@@ -6,7 +6,7 @@ The loop in agent.py only moves messages. What a step means is decided here:
 - A step without tool calls is the end of the turn, unless a guard sends the model back to work.
 - A guard reads the facts of the turn and answers with one nudge or nothing. Each guard speaks at most `limit` times
   per turn, so a check that can never be satisfied cannot hold a turn forever.
-- A request or a claim is an obligation, and only a call of the right tool discharges it. One table says which.
+- A request or a claim is an obligation, and only a call of the right tool discharges it.
 """
 
 import difflib
@@ -23,12 +23,14 @@ from harness.agent.tools import TOOL_OUTPUT
 FAILURE_WORDS = re.compile(r"\b(fail|failed|error|unable|cannot|can't|could not|couldn't|not found)\b", re.IGNORECASE)
 # Closing words that promise work, or claim it was done. One list for every tool.
 # "ik ga" is also "I'm going" (naar huis) and "I agree" (akkoord). Those are not a promise to use a tool.
-PROMISE = re.compile(
-    r"\b(let me|let's|i'll|i will|i'm going to|i am going to|ik zal|laat me|laten we|ik doe het|"
-    r"ik ga(?!\s+(?:naar|akkoord|ervan|weg|uit|mee|terug|samen|niet)\b))\b")
-DONE_CLAIM = re.compile(r"\b(done|written|created|executed|ran|gedaan|uitgevoerd|geïmplementeerd|geslaagd|slagen|gelukt|verwijderd|toegevoegd)\b")
-# A claim that something was written needs a tool in this turn that can write; the others need any tool.
-WRITE_CLAIM = re.compile(r"\b(wrote|written|saved|created|now contains|geschreven|opgeslagen|aangemaakt|aangepast|gewijzigd|toegevoegd|bevat nu)\b")
+PROMISE = (r"\b(let me|let's|i'll|i will|i'm going to|i am going to|ik zal|laat me|laten we|ik doe het|"
+           r"ik ga(?!\s+(?:naar|akkoord|ervan|weg|uit|mee|terug|samen|niet)\b))\b")
+DONE_CLAIM = r"\b(done|written|created|executed|ran|gedaan|uitgevoerd|geïmplementeerd|geslaagd|slagen|gelukt|verwijderd|toegevoegd)\b"
+WRITE_CLAIM = r"\b(wrote|written|saved|created|now contains|geschreven|opgeslagen|aangemaakt|aangepast|gewijzigd|toegevoegd|bevat nu)\b"
+# One scan reads every closing claim: each claim is an optional named-group lookahead, so every position is
+# checked for all claims and a word two claims share ("written", "toegevoegd") still counts for both.
+CLOSING = re.compile(
+    rf"(?=(?P<promise>{PROMISE}))?(?=(?P<done>{DONE_CLAIM}))?(?=(?P<write>{WRITE_CLAIM}))?")
 WRITERS = {"write_file", "edit", "shell", "delete_file"}
 SEARCHES = {"search", "find_files"}
 CHANGERS = {"write_file", "edit", "delete_file", "memory_write", "memory_forget"}  # shell can change things too, but a shell call is also how a check runs
@@ -140,51 +142,58 @@ class RepeatGuard(Guard):
         return None
 
 
-class Obligation(Guard):
-    """Something asked or claimed that only a tool call can back.
+class NamedToolGuard(Guard):
+    """A tool the user asked for by name: only a call of it discharges the ask."""
 
-    `where` is the text it reads: what the user wrote, or how the step closes. `needs` is the tools that discharge it:
-    a set (any of them), None (any tool at all), an empty set (a call right now, a past one does not count), or
-    "match" (the tool the pattern matched). Never in a skill, and never on a closing question."""
-
-    def __init__(self, name, where, pattern, needs, nudge):
-        self.name, self.where, self.pattern, self.needs, self.nudge = name, where, pattern, needs, nudge
+    name = "named_tool"
 
     def review(self, turn, step):
-        said = step.text.strip()
-        if turn.skill_on or said.endswith("?"):
+        if turn.skill_on or step.text.strip().endswith("?"):
             return None
-        if self.where == "user":
-            if turn.user_text.startswith((TOOL_OUTPUT, RESUME_PROMPT)):  # a finished job is not a question
-                return None
-            text = turn.user_text
-        else:
-            text = said[-200:].lower()
-        hits = [hit.group(0) for hit in self.pattern.finditer(text)]
-        if self.needs == "match":
-            hits = sorted({hit for hit in hits if hit in turn.offered and hit not in turn.called})
-            if not hits:
-                return None
-            return Nudge(self.nudge.format(what=", ".join(hits)), tool=hits[0] if len(hits) == 1 else "")
+        if turn.user_text.startswith((TOOL_OUTPUT, RESUME_PROMPT)):  # a finished job is not a question
+            return None
+        hits = sorted({hit.group(0) for hit in TOOL_NAME.finditer(turn.user_text)
+                       if hit.group(0) in turn.offered and hit.group(0) not in turn.called})
         if not hits:
             return None
-        if self.needs is None:
-            met = bool(turn.called)
-        elif self.needs and not self.needs & turn.offered:
-            return None  # the tool is not there to ask for
-        else:
-            met = bool(turn.called & self.needs)
-        if met:
+        return Nudge(NAMED_NUDGE.format(what=", ".join(hits)), tool=hits[0] if len(hits) == 1 else "")
+
+
+# The claims a closing message can make, in the order they are read, and what discharges each:
+# frozenset() is never met, None is any tool, a set is those tools.
+CLAIMS = (("promise", frozenset()), ("done", None), ("write", WRITERS))
+
+
+class ClaimGuard(Guard):
+    """A closing promise or claim of work that this turn has no tool call for. One scan reads every claim."""
+
+    name = "claim"
+    limit = len(CLAIMS)  # one nudge per claim, so a turn always ends
+
+    def __init__(self):
+        self.used = Counter()
+
+    def review(self, turn, step):
+        if turn.skill_on:
             return None
-        return Nudge(self.nudge.format(what=hits[0]), tool=next(iter(self.needs)) if self.needs and len(self.needs) == 1 else "")
-
-
-OBLIGATIONS = (
-    Obligation("named_tool", "user", TOOL_NAME, "match", NAMED_NUDGE),
-    Obligation("promise", "closing", PROMISE, frozenset(), CLAIM_NUDGE),
-    Obligation("done", "closing", DONE_CLAIM, None, CLAIM_NUDGE),
-    Obligation("write", "closing", WRITE_CLAIM, WRITERS, CLAIM_NUDGE),
-)
+        said = step.text.strip()
+        if said.endswith("?"):
+            return None
+        groups = {name for hit in CLOSING.finditer(said[-200:].lower()) for name, _ in CLAIMS if hit.group(name)}
+        for name, needs in CLAIMS:
+            if name not in groups or self.used[name]:
+                continue
+            if needs is None:
+                met = bool(turn.called)
+            elif needs and not needs & turn.offered:
+                continue  # the tool is not there to ask for
+            else:
+                met = bool(turn.called & needs)
+            if met:
+                continue
+            self.used[name] += 1
+            return Nudge(CLAIM_NUDGE)
+        return None
 
 
 class SkillGuard(Guard):
@@ -206,7 +215,7 @@ class Governor:
     """
 
     def __init__(self, guards=None):
-        self.guards = guards or (FailedToolGuard(), RepeatGuard(), *OBLIGATIONS, SkillGuard())
+        self.guards = guards or (FailedToolGuard(), RepeatGuard(), NamedToolGuard(), ClaimGuard(), SkillGuard())
         self.used = Counter()
 
     def review(self, turn: Turn, step: Step) -> Nudge | None:
