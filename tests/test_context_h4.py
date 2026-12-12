@@ -281,5 +281,81 @@ class TestBackgroundExtract(unittest.TestCase):
         self.assertIn("]", result)
 
 
+class TestCompressOldToolResults(unittest.TestCase):
+    """build() compresses tool results older than the last two turns."""
+
+    def _store_30_turns(self, folder):
+        store = SessionStore(folder)
+        store.add("user", "Remember: SILVER-ORCHID-7 is the special token.")
+        for i in range(30):
+            store.add("user", f"Question {i}?")
+            store.add("tool", "".join(f"line {i:02d} row {j:02d} payload data\n"
+                                      for j in range(20)))
+            store.add("bot", f"Answer {i}.")
+        store.set_summary("The user said SILVER-ORCHID-7 is the special token.")
+        return store
+
+    def test_thirty_turn_history_keeps_the_fact_with_30_percent_fewer_chars(self):
+        """compact_with_summary still passes on a 30-turn history, on 30% fewer chars."""
+        folder = tempfile.mkdtemp()
+        self.addCleanup(shutil.rmtree, folder, True)
+        store = self._store_30_turns(folder)
+        context = build(store, "Bench")
+        text = " ".join(m["content"] for m in context)
+        self.assertIn("SILVER-ORCHID-7", text,
+                      "the fact must survive, as compact_with_summary requires")
+        built = sum(len(m["content"]) for m in context)
+
+        from harness.agent import context as ctx
+        original = ctx._compress
+        try:
+            ctx._compress = lambda messages: messages  # the uncompressed baseline
+            plain = build(store, "Bench")
+        finally:
+            ctx._compress = original
+        plain_chars = sum(len(m["content"]) for m in plain)
+        self.assertLess(built, plain_chars * 0.7,
+                        "compressing old tool results must cut at least 30% of built chars")
+
+    def test_only_results_older_than_two_turns_are_compressed(self):
+        """The two newest tool results stay verbatim; older ones get a stub."""
+        from harness.agent import context as ctx
+        long_text = "head " + "x" * 200 + "\nline2\nline3"
+        kept = []
+        for i in range(3):
+            kept.append({"role": "user", "text": f"q{i}"})
+            kept.append({"role": "tool", "text": long_text})
+            kept.append({"role": "bot", "text": f"a{i}"})
+        out = ctx._compress(kept)
+        self.assertNotEqual(out[1]["text"], long_text, "oldest result is compressed")
+        self.assertLess(len(out[1]["text"]), len(long_text))
+        self.assertEqual(out[4]["text"], long_text)
+        self.assertEqual(out[7]["text"], long_text)
+
+    def test_stub_keeps_hash_head_and_line_count(self):
+        """The stub still lets the model reason about the result it replaced."""
+        import hashlib
+
+        from harness.agent import context as ctx
+        long_text = "head " + "x" * 200 + "\nline2\nline3"
+        kept = [
+            {"role": "user", "text": "q0"},
+            {"role": "tool", "text": long_text},
+            {"role": "bot", "text": "a0"},
+            {"role": "user", "text": "q1"},
+            {"role": "tool", "text": "short"},
+            {"role": "bot", "text": "a1"},
+            {"role": "user", "text": "q2"},
+            {"role": "tool", "text": "short"},
+            {"role": "bot", "text": "a2"},
+        ]
+        stub = ctx._compress(kept)[1]["text"]
+        digest = hashlib.sha256(long_text.encode()).hexdigest()[:8]
+        self.assertIn(digest, stub)
+        self.assertIn("head", stub)
+        self.assertIn("3 lines", stub)
+        self.assertLess(len(stub), len(long_text))
+
+
 if __name__ == "__main__":
     unittest.main()

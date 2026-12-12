@@ -128,6 +128,8 @@ SUMMARY_WAIT_S = 20
 RESULT_KEEP = 6  # tool results from earlier turns offered to the next request
 RESULT_SHARE = 0.3  # of the room left after the pinned prefix; older results shrink to stubs beyond it
 RESULT_STUB = 160  # characters of a shortened result
+COMPRESS_AFTER_TURNS = 2  # tool results newer than this stay verbatim in the kept conversation
+COMPRESS_HEAD = 80  # characters of an older result the stub keeps verbatim
 _COMPLETION_MARGIN = 2048  # reserve space so the prompt cannot fill the whole window
 # Default character budget when the model window is unknown (tests still import this).
 BUDGET_CHARS = (CONTEXT_TOKENS - _COMPLETION_MARGIN) * 4
@@ -206,6 +208,27 @@ def fit(messages: list[dict], tools: list[dict] | None, model_window: int = 0) -
         del messages[start:end]
         changed += 1
     return changed
+
+
+def _stub(text: str) -> str:
+    """Compact form of a compressed tool result: hash, line count, first characters."""
+    import hashlib
+    digest = hashlib.sha256(text.encode()).hexdigest()[:8]
+    head = " ".join(text[:COMPRESS_HEAD].split())
+    return f"[{digest} | {len(text.splitlines())} lines] {head}…"
+
+
+def _compress(kept: list[dict]) -> list[dict]:
+    """Replace tool results older than the last COMPRESS_AFTER_TURNS turns with a stub.
+
+    The stub keeps a hash, the line count and the first characters, so the model can tell
+    what an older result was and ask for it again; the full text stays in the store.
+    """
+    users = [i for i, m in enumerate(kept) if m["role"] in ("user", "notice")]
+    cutoff = users[-min(COMPRESS_AFTER_TURNS, len(users))] if users else 0
+    return [{**m, "text": _stub(m["text"])}
+            if i < cutoff and m["role"] == "tool" and len(m["text"]) > COMPRESS_HEAD else m
+            for i, m in enumerate(kept)]
 
 
 def fill_ratio(reported: int, *, counted: bool, store, bot: str, model, workspace: str | None = None) -> float:
@@ -332,6 +355,7 @@ def build(store, bot: str, model_window: int = 0, model=None, workspace: str | N
 
     # ── Fill kept conversation (before per-turn tail) ──────────────
     recent = list(reversed(store.messages(limit=keep_turns * 2)))
+    recent = _compress(recent)
     remaining = budget - used
     kept: list[dict] = []
     for message in recent:
