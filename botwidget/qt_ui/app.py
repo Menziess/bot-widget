@@ -9,6 +9,7 @@ from PySide6.QtGui import QIcon
 from PySide6.QtWidgets import QApplication
 
 from botwidget import __version__, channel, lifecycle, remote, startup, updates
+from botwidget.cli import help_requested, print_help
 from botwidget.config import auto_update, remote_control
 from botwidget.instance import ensure_single_instance
 from botwidget.qt_ui.faces import Faces
@@ -59,6 +60,9 @@ def install_quit_signals(app, wake=None):
 
 
 def main():
+    if help_requested(sys.argv[1:]):
+        print_help()
+        return
     if "--version" in sys.argv[1:]:
         print(__version__)
         return

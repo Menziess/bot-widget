@@ -13,6 +13,13 @@ if sys.argv[1:2] == ["task"]:
 
     sys.exit(task_main(sys.argv[2:]))
 
+# Before Qt: --help used to fall through and open a widget.
+from botwidget.cli import help_requested, print_help
+
+if help_requested(sys.argv[1:]):
+    print_help()
+    sys.exit(0)
+
 from botwidget.qt_ui.app import main
 
 main()

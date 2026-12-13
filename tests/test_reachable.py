@@ -563,6 +563,18 @@ class SmallModules(unittest.TestCase):
 class Entry(unittest.TestCase):
     """Should start the widget's entry points without sitting in the event loop."""
 
+    def test_help_prints_usage_and_does_not_start_the_widget(self):
+        """Should print usage and return before any window exists."""
+        for flag in ("--help", "-h"):
+            with mock.patch.object(sys, "argv", ["botwidget", flag]), \
+                    mock.patch("builtins.print") as printed, \
+                    mock.patch.object(appmod, "QApplication") as application:
+                appmod.main()
+            text = " ".join(str(call.args) for call in printed.call_args_list)
+            self.assertIn("usage:", text)
+            self.assertIn("--help", text)
+            application.assert_not_called()
+
     def test_version_login_dev_and_a_quit(self):
         """Should print the version, flip the login item, and leave when Qt does."""
         with mock.patch.object(sys, "argv", ["botwidget", "--version"]), mock.patch("builtins.print") as printed:
