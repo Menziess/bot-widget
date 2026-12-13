@@ -8,7 +8,6 @@ import unittest
 from unittest import mock
 
 from harness.agent.agent import LeanAgent
-from harness.agent.turn import FAILED_NUDGE
 from tests.test_harness_direct import Block, Conn, ScriptModel
 
 
@@ -46,7 +45,9 @@ class FailedTool(unittest.IsolatedAsyncioTestCase):
             [call("read_file", path="nope.txt"), ("finish", "tool_calls")],
             [("text", "The file contains: hello."), ("finish", "stop")],
             [("text", "Reading failed: the file does not exist."), ("finish", "stop")]])
-        self.assertIn(FAILED_NUDGE, model.seen[-1])
+        sent = json.loads(model.seen[-1])
+        self.assertEqual(sent[-1]["content"], "failed_tool", "the nudge is the guard's code, not prose")
+        self.assertIn("Recent obligations", sent[0]["content"], "the system prompt explains the code")
         self.assertEqual(shown, "Reading failed: the file does not exist.")
 
     async def test_an_answer_that_owns_up_to_the_failure_needs_no_second_round(self):

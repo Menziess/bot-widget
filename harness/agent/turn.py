@@ -4,7 +4,8 @@ The loop in agent.py only moves messages. What a step means is decided here:
 
 - A step with tool calls is progress. Its text is commentary and never the answer.
 - A step without tool calls is the end of the turn, unless a guard sends the model back to work.
-- A guard reads the facts of the turn and answers with one nudge or nothing. Each guard speaks at most `limit` times
+- A guard reads the facts of the turn and answers with its code or nothing; the obligations block in
+  harness.agent.context tells the model what each code means. Each guard speaks at most `limit` times
   per turn, so a check that can never be satisfied cannot hold a turn forever.
 - A request or a claim is an obligation, and only a call of the right tool discharges it.
 """
@@ -37,19 +38,6 @@ READERS = SEARCHES | {"read_file", "list_dir"}
 CHANGERS = {"write_file", "edit", "delete_file", "memory_write", "memory_forget"}  # shell can change things too, but a shell call is also how a check runs
 
 TOOL_NAME = re.compile(r"\b[a-z]+(?:_[a-z]+)+\b|\b[a-z]+(?= tool\b)", re.IGNORECASE)
-
-FAILED_NUDGE = ("A tool call just failed and your last message does not say so. Either call it again with a fix, or "
-                "say plainly that it failed. Do not answer from earlier messages as if it had worked.")
-NAMED_NUDGE = ("The user asked you to use {what}, and this turn did not call it. Call it now, before you answer. "
-               "Do not answer from memory.")
-CLAIM_NUDGE = ("You ended on a promise, or on a claim of work that this turn has no tool call for. Do it now "
-               "with a tool call. If no tool can do it, say so plainly and do not invent a result.")
-READ_NUDGE = ("You called a read tool, but your answer does not use what it returned. Answer again and quote "
-              "what the file or search actually says.")
-REPEAT_NUDGE = ("That is the same message you already sent earlier, but the user asked something new. Answer the latest message. If it asks for work, do it now with a tool call.")
-SKILL_NUDGE = ("That message ended without a tool call. If the skill still has steps, do the next one now with a tool "
-               "call. If you are finished call done, if you wait for the user's answer call wait_for_user, and if the "
-               "user's message has nothing to do with this skill call not_for_me.")
 
 
 @dataclass
@@ -96,13 +84,13 @@ def call_key(call: dict) -> str:
 
 
 class Nudge(NamedTuple):
-    text: str  # what the model is told
+    code: str  # the guard's name, plus what it named; context.OBLIGATIONS explains the code to the model
     keeps_text: bool = False  # the message it answers is still a message for the user; otherwise a guess or a claim
     tool: str = ""  # the one tool the next request must call, when a single tool is what the guard asked for
 
 
 class Guard:
-    """A check on a step that would end the turn. review() returns a nudge for the model, or None."""
+    """A check on a step that would end the turn. review() returns the guard's code as a nudge, or None."""
 
     name = ""
     limit = 1
@@ -119,7 +107,7 @@ class FailedToolGuard(Guard):
 
     def review(self, turn, step):
         said = step.text.strip()
-        return Nudge(FAILED_NUDGE) if turn.tool_failed and said and not FAILURE_WORDS.search(said) else None
+        return Nudge(self.name) if turn.tool_failed and said and not FAILURE_WORDS.search(said) else None
 
 
 def _same_question(left: str, right: str) -> bool:
@@ -142,7 +130,7 @@ class RepeatGuard(Guard):
         for earlier_text in turn.earlier:
             previous = earlier_text.strip()
             if previous and difflib.SequenceMatcher(None, said, previous).ratio() >= 0.9:
-                return Nudge(REPEAT_NUDGE)
+                return Nudge(self.name)
         return None
 
 
@@ -161,7 +149,7 @@ class NamedToolGuard(Guard):
                        if hit.group(0) in turn.offered and hit.group(0) not in turn.called})
         if not hits:
             return None
-        return Nudge(NAMED_NUDGE.format(what=", ".join(hits)), tool=hits[0] if len(hits) == 1 else "")
+        return Nudge(f"{self.name}: {', '.join(hits)}", tool=hits[0] if len(hits) == 1 else "")
 
 
 # The claims a closing message can make, in the order they are read, and what discharges each:
@@ -198,7 +186,7 @@ class ClaimGuard(Guard):
             if met:
                 continue
             self.used[name] += 1
-            return Nudge(CLAIM_NUDGE)
+            return Nudge(self.name)
         return None
 
 
@@ -224,7 +212,7 @@ class ReadGuard(Guard):
             return None
         if not turn.called & READERS:
             return None
-        return Nudge(READ_NUDGE) if not QUOTED.search(step.text) else None
+        return Nudge(self.name) if not QUOTED.search(step.text) else None
 
 
 class SkillGuard(Guard):
@@ -235,7 +223,7 @@ class SkillGuard(Guard):
 
     def review(self, turn, step):
         # It asks whether the skill is over; what was said still counts.
-        return Nudge(SKILL_NUDGE, keeps_text=True) if turn.skill_on else None
+        return Nudge(self.name, keeps_text=True) if turn.skill_on else None
 
 
 class Governor:
@@ -346,7 +334,7 @@ class Verdict(NamedTuple):
     """What one step's checks decide: carry on, send the model back with a nudge, or stop the turn."""
 
     action: str  # "continue", "nudge" or "stop"
-    nudge: Nudge | None = None  # what the model is told on a "nudge"
+    nudge: Nudge | None = None  # the guard's code the model is told on a "nudge"
     reason: LoopReason | None = None  # the budget a "stop" tripped, when a budget did
 
 

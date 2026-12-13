@@ -397,5 +397,26 @@ class TestWriteTimeStub(unittest.TestCase):
         self.assertEqual(kept[0]["full"], "fine")
 
 
+class TestObligationsBlock(unittest.TestCase):
+    """Guard nudges are codes; one compact block in the system prompt explains them, built once."""
+
+    def test_obligations_block_is_in_the_system_prompt(self):
+        folder = tempfile.mkdtemp()
+        self.addCleanup(shutil.rmtree, folder, True)
+        store = SessionStore(folder)
+        store.add("user", "hi")
+        context = build(store, "TestBot", model_window=0)
+        full = " ".join(m["content"] for m in context if m["role"] == "system")
+        self.assertIn("Recent obligations", full)
+        for code in ("failed_tool", "named_tool", "claim", "read", "repeat", "skill"):
+            self.assertIn(code, full, f"the block must explain {code}")
+
+    def test_obligations_block_is_compact(self):
+        from harness.agent import context as ctx
+        self.assertLess(len(ctx.OBLIGATIONS), 900,
+                        "the block replaces six prose nudges; it must stay short")
+        self.assertLessEqual(ctx.estimate(ctx.OBLIGATIONS), 220)
+
+
 if __name__ == "__main__":
     unittest.main()

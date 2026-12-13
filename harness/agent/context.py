@@ -44,6 +44,23 @@ SYSTEM = (
     "When asked to change how this widget works and no setting does it, change its code, not just its config. "
 )
 
+# One compact block explaining every guard code: the guards in turn.py return a code, and this is
+# where the model reads what it means. Static text, so it stays in the cached prefix.
+OBLIGATIONS = (
+    "Recent obligations — a closing message that trips one gets its name back as a short message; "
+    "do what the name says, with a tool call, before answering.\n"
+    "- failed_tool: a tool call just failed and your message did not say so; retry it with a fix, or say "
+    "plainly that it failed.\n"
+    "- named_tool: a tool the user asked for by name that this turn did not call; call it now, never answer "
+    "from memory.\n"
+    "- claim: you ended on a promise or a claim of work no tool call in this turn backs; do it with a tool, or "
+    "say you cannot.\n"
+    "- read: your answer does not use what a read or search returned; quote what it actually says.\n"
+    "- repeat: your answer replays an earlier one to a new question; answer the latest message.\n"
+    "- skill: a skill step ended without a tool call; do the next step, or end it with done, wait_for_user or "
+    "not_for_me."
+)
+
 # Added to the prefix only when a workspace (and therefore shell) exists.
 JOB_RULES = (
     "Background shell: shell_background starts a command and returns at once, with the same "
@@ -307,7 +324,7 @@ def build(store, bot: str, model_window: int = 0, model=None, workspace: str | N
         used += len(text)
 
     # ── Pinned prefix (never evicted) ──────────────────────────────
-    system = SYSTEM.format(bot=bot)
+    system = SYSTEM.format(bot=bot) + "\n\n" + OBLIGATIONS
     if resolve_workspace(ws_path):
         system = system + "\n" + JOB_RULES
     facts_about_runtime = runtime_facts(model)

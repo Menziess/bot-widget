@@ -415,25 +415,26 @@ what the gate measures; the items after them are then A/B-gated on the larger su
   st gate in dotfiles lean-loop.sh and lean_loop_state.py) is dotfiles code, not part of this item: do not change
   dotfiles. Source: https://coding.sh/docs/experiments
 - **Guard/nudge ablation for Qwen4** (efficiency): seven separate items, one per nudge, in the order below. Each
-  removes one nudge from harness/agent/turn.py and updates the tests that assert it, leaving the other guards alone.
+  removes one guard from harness/agent/turn.py and its line in the obligations block in harness/agent/context.py,
+  and updates the tests that assert it, leaving the other guards alone.
   Why: every nudge costs an extra model call and was tuned on older models; Qwen4 may no longer need it. The audit
   method is to remove one guard at a time and keep the removal only if the gate does not get worse. Efficiency gate
   (at most one extra fail, lower mean tokens or steps). One try only: a removal that the gate rejects stays out.
   Source: https://x.com/dani_avila7/status/2128567822985146737 and
   https://max.nardit.com/articles/claude-code-harness-audit-older-model-assumptions
-  - **Ablate the FAILED nudge**: FAILED_NUDGE (FailedGuard 'failed_tool'), sent when a tool failed and the step's text
+  - **Ablate the FAILED nudge**: 'failed_tool' (FailedToolGuard), sent when a tool failed and the step's text
     does not say so.
   - **Ablate the GROUNDING nudge**: GROUNDING_NUDGE (Obligation 'grounding'), sent when the user names a path and the
     turn has not looked at anything.
-  - **Ablate the NAMED nudge**: NAMED_NUDGE (Obligation 'named_tool'), sent when the user names a tool the turn did
+  - **Ablate the NAMED nudge**: 'named_tool' (NamedToolGuard), sent when the user names a tool the turn did
     not call.
   - **Ablate the CHANGE nudge**: CHANGE_NUDGE (Obligation 'change'), sent when the user asks for a change and no
     writing tool ran.
-  - **Ablate the CLAIM nudge**: CLAIM_NUDGE (the three closing Obligations 'promise', 'done' and 'write'), sent when a
-    step ends on a promise or a claim of work with no tool call behind it.
+  - **Ablate the CLAIM nudge**: 'claim' (ClaimGuard, the three closing claims 'promise', 'done' and 'write'), sent
+    when a step ends on a promise or a claim of work with no tool call behind it.
   - **Ablate the VERIFY nudge**: VERIFY_NUDGE (VerifyGuard 'verify'), sent when something was changed and not looked
     at since.
-  - **Ablate the SKILL nudge**: SKILL_NUDGE (SkillGuard 'skill', limit 2), sent when a skill step ends without a tool
+  - **Ablate the SKILL nudge**: 'skill' (SkillGuard, limit 2), sent when a skill step ends without a tool
     call.
 - **edit safe for an empty new_string** (efficiency): in harness/agent/workspace.py make new_string optional in the edit
   tool (absent means delete old_string; schema 'required' becomes path and old_string; _ws_edit and agent.py line ~986

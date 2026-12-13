@@ -23,7 +23,7 @@ class Guards(unittest.TestCase):
 
     def test_a_tool_the_user_named_must_be_called(self):
         nudge = Governor().review(turn("Use your browser_tabs tool"), step("You have 3 tabs."))
-        self.assertIn("browser_tabs", nudge.text)
+        self.assertEqual(nudge.code, "named_tool: browser_tabs", "the nudge is the guard's code plus what it named")
         self.assertEqual(nudge.tool, "browser_tabs", "one tool was asked for: the next request has to call it")
         self.assertFalse(nudge.keeps_text, "a guess is not an answer")
         self.assertIsNone(Governor().review(turn("Use your browser_tabs tool", called={"browser_tabs"}),
@@ -70,7 +70,7 @@ class Guards(unittest.TestCase):
         self.assertIsNone(Governor().review(turn(), step("Is the file written yet?")), "a question claims nothing")
 
     def test_a_failure_the_closing_words_do_not_mention_is_sent_back_unless_they_own_up(self):
-        self.assertIn("failed", Governor().review(turn(tool_failed=True), step("It is in there.")).text)
+        self.assertEqual(Governor().review(turn(tool_failed=True), step("It is in there.")).code, "failed_tool")
         self.assertIsNone(Governor().review(turn(tool_failed=True), step("It failed: file not found.")))
 
     def test_dutch_claims_and_promises_are_caught(self):
@@ -98,7 +98,7 @@ class Guards(unittest.TestCase):
         earlier = ("The widget talks to the local model on port 8081.",)
         nudge = Governor().review(turn("What did you change?", earlier=earlier), step(earlier[0]))
         self.assertIsNotNone(nudge, "replaying an earlier answer word for word")
-        self.assertIn("same", nudge.text.lower(), "nudge must say the answer is the same as before")
+        self.assertEqual(nudge.code, "repeat", "the code names the guard; the obligations block says what to do")
 
         near = ("The widget talks to the local model on the port 8081.",)
         self.assertIsNotNone(Governor().review(turn("What did you change?", earlier=earlier), step(near[0])),
@@ -139,7 +139,7 @@ class Guards(unittest.TestCase):
         verdict = _verdict(turn("Use browser_tabs tool", tool_failed=True), Governor(), LoopDetector(),
                            step("It is in there."), [])
         self.assertEqual(verdict.action, "nudge")
-        self.assertIn("browser_tabs", verdict.nudge.text)
+        self.assertIn("browser_tabs", verdict.nudge.code)
 
     def test_each_guard_speaks_within_its_limit_so_a_turn_always_ends(self):
         governor = Governor()
@@ -150,6 +150,21 @@ class Guards(unittest.TestCase):
         skilled = turn(skill_on=True)
         self.assertEqual([bool(skill.review(skilled, step("Ok."))) for _ in range(3)], [True, True, False])
         self.assertTrue(skill.nudged)
+
+    def test_a_nudge_is_a_short_code_not_prose(self):
+        earlier = ("The widget talks to the local model on port 8081.",)
+        nudges = [
+            Governor().review(turn(tool_failed=True), step("It is in there.")),
+            Governor().review(turn("Use your browser_tabs tool"), step("You have 3 tabs.")),
+            Governor().review(turn(), step("Done, it is in there.")),
+            Governor().review(turn("What's in ~/notes/config.yaml?", called={"read_file"}),
+                              step("I looked at the config.")),
+            Governor().review(turn("What did you change?", earlier=earlier), step(earlier[0])),
+            Governor().review(turn(skill_on=True), step("I looked.")),
+        ]
+        for nudge in nudges:
+            self.assertIsNotNone(nudge)
+            self.assertLess(len(nudge.code), 40, "a code the obligations block explains, not a paragraph")
 
 
 class EmptyReplyAndThumbsUp(unittest.TestCase):

@@ -66,7 +66,7 @@ SEARCH_STEPS = 10  # default for HARNESS_SEARCH_STEPS: this many steps of only s
 LOOP_REPEATS = 3  # default for HARNESS_LOOP_REPEATS: the same call with the same arguments this many times in a row
 FAIL_STEPS = 3  # default for HARNESS_FAIL_STEPS: one kind of call failing this many times in a row ends the turn
 # A skill is over when the model calls one of these. A message that ends without a call (a bare "let me look") gets
-# SKILL_NUDGES nudges to go on first.
+# the skill guard's nudge code to go on first.
 SKILL_ENDINGS = {"done": "Call this when the skill is finished and you have said the result.",
                  "wait_for_user": "Call this when you have asked the user something and wait for the answer.",
                  "not_for_me": "Call this, and say nothing else, when the user's message has nothing to do with this "
@@ -584,7 +584,7 @@ class LeanAgent:
                             await self._chunk(session_id, "thought", step.text)
                         if step.text.strip():
                             messages.append({"role": "assistant", "content": step.text})
-                        messages.append({"role": "user", "content": nudge.text})
+                        messages.append({"role": "user", "content": nudge.code})
                         required = nudge.tool  # asked for one tool: the next request has to call it
                         continue
                     await say(step.chunks)
