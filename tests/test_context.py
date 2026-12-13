@@ -5,7 +5,56 @@ import tempfile
 import unittest
 
 from harness.agent import context
+from harness.agent.models import coalesce_system_messages
 from harness.agent.store import SessionStore
+
+
+class _LocalModel:
+    """Enough of a model for runtime_facts to say something."""
+
+    base_url = "http://127.0.0.1:8081/v1"
+    model = "local"
+    reported_model = "local"
+    model_owned_by = ""
+
+
+class StaticSystemPrefix(unittest.TestCase):
+    """The first system message is static text only, so the cached prefix stays byte-identical
+    between turns even when runtime facts or the workspace differ."""
+
+    def setUp(self):
+        self.dir = tempfile.mkdtemp()
+        self.addCleanup(shutil.rmtree, self.dir, True)
+        self.store = SessionStore(self.dir)
+        self.addCleanup(self.store.close)
+
+    def _systems(self, built):
+        return [message["content"] for message in built if message["role"] == "system"]
+
+    def test_the_first_message_is_static_text_when_facts_exist(self):
+        built = context.build(self.store, "Ada", model=_LocalModel())
+        self.assertEqual(built[0]["content"],
+                         context.SYSTEM.format(bot="Ada") + "\n\n" + context.OBLIGATIONS)
+        self.assertTrue(any("Runtime facts" in text for text in self._systems(built)[1:]),
+                        "runtime facts ride in a later system message, never in the first")
+
+    def test_the_first_message_is_static_when_a_workspace_exists(self):
+        built = context.build(self.store, "Ada", workspace=self.dir)
+        self.assertEqual(built[0]["content"],
+                         context.SYSTEM.format(bot="Ada") + "\n\n" + context.OBLIGATIONS)
+        self.assertTrue(any("Background shell" in text for text in self._systems(built)[1:]),
+                        "JOB_RULES ride in a later system message, never in the first")
+
+    def test_the_first_message_is_identical_with_and_without_model_and_workspace(self):
+        plain = context.build(self.store, "Ada")
+        full = context.build(self.store, "Ada", model=_LocalModel(), workspace=self.dir)
+        self.assertEqual(plain[0], full[0], "the cached prefix must not depend on model or workspace")
+
+    def test_coalescing_still_yields_one_leading_system_message(self):
+        built = context.build(self.store, "Ada", model=_LocalModel(), workspace=self.dir)
+        sent = coalesce_system_messages(built)
+        self.assertEqual(sent[0]["role"], "system")
+        self.assertEqual(sent[0]["content"], "\n\n".join(self._systems(built)))
 
 
 class ResultStubHeader(unittest.TestCase):

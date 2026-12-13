@@ -394,13 +394,14 @@ def build(store, bot: str, model_window: int = 0, model=None, workspace: str | N
         used += len(text)
 
     # ── Pinned prefix (never evicted) ──────────────────────────────
-    system = SYSTEM.format(bot=bot) + "\n\n" + OBLIGATIONS
+    # The first message is static text only, so the cached prefix stays byte-identical between
+    # turns; everything that can differ per session (job rules, runtime facts) is a later message.
+    _push("system", SYSTEM.format(bot=bot) + "\n\n" + OBLIGATIONS)
     if resolve_workspace(ws_path):
-        system = system + "\n" + JOB_RULES
+        _push("system", JOB_RULES)
     facts_about_runtime = runtime_facts(model)
     if facts_about_runtime:
-        system = system + "\n\n" + facts_about_runtime
-    _push("system", system)
+        _push("system", facts_about_runtime)
     if _WORKSPACE_RULES:
         _push("system", _WORKSPACE_RULES)
     if store.summary:
