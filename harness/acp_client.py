@@ -204,7 +204,7 @@ class AcpClient:
             meta = getattr(update, "field_meta", None) or {}
             extra = {name: getattr(update, name, None) for name in ("used", "size", "cost")}
             extra["compacted"] = bool(meta.get("compacted"))
-            for key in ("jobs", "followup", "jobs_only"):
+            for key in ("jobs", "followup", "jobs_only", "job"):
                 if key in meta:
                     extra[key] = meta[key]
             event = Update("usage", extra=extra)

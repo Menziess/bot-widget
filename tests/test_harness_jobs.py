@@ -539,7 +539,10 @@ class AgentJobs(unittest.IsolatedAsyncioTestCase):
         agent = self.agent(RecordingModel([]))
         await agent.load_session(self.folder, "s1")
         counts = [u.field_meta["jobs"] for u in agent.conn.updates if (u.field_meta or {}).get("jobs_only")]
+        labels = [u.field_meta.get("job") for u in agent.conn.updates if (u.field_meta or {}).get("jobs_only")]
         self.assertEqual(counts, [1])
+        self.assertTrue(labels and labels[0].startswith("Still running:"))
+        self.assertIn("python", labels[0])
 
     async def test_a_denied_ask_does_not_start_the_job(self):
         """Should refuse a background command when shell permission is denied."""

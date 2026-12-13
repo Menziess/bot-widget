@@ -27,10 +27,18 @@ class FailureDescription(unittest.TestCase):
         self.assertIn("The tool failed", result)
         self.assertIn("shell", result)
         self.assertIn("exit code 127", result)
-        self.assertIn("check the path or name", result)  # the hint: what to try
+        self.assertIn("not on PATH", result)
+        self.assertIn("Install it, or add its folder", result)
         # The raw output (which echoes the command) must not appear
         self.assertNotIn("command not found", result)
         self.assertNotIn("xyz", result)
+        self.assertNotIn("check the path or name", result)
+
+    def test_a_missing_file_keeps_the_generic_hint(self):
+        """Should not treat every 'not found' as a missing program."""
+        result = _failure_description("read_file", "not found")
+        self.assertIn("check the path or name", result)
+        self.assertNotIn("not on PATH", result)
 
     def test_git_failure_reports_exit_code_without_the_raw_message(self):
         error = ToolError("git failed (128): fatal: not a git repository")

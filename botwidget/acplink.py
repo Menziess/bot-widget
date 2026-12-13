@@ -43,21 +43,77 @@ def _slug(name: str) -> str:
     return re.sub(r"[^a-z0-9]+", "-", name.lower()).strip("-")
 
 
+# Markers, not a bare print: a login file may write a banner before the command, and an empty
+# print must not be read as a PATH. shortcut: a PATH that itself contains the end marker is cut
+# there; those characters are not a real PATH.
+_PATH_START = "__BWPATH_START__"
+_PATH_END = "__BWPATH_END__"
+# Prepended when the login shell cannot be read, and only when the folder exists.
+_FALLBACK_BINS = ("~/.local/bin", "~/bin", "/usr/local/bin", "~/.cargo/bin")
+
+
+def _path_between(text: str) -> str | None:
+    """The PATH between the markers, "" when the markers are there but empty, None when they are missing."""
+    start = text.rfind(_PATH_START)
+    if start < 0:
+        return None
+    start += len(_PATH_START)
+    end = text.find(_PATH_END, start)
+    if end < 0:
+        return None
+    return text[start:end]
+
+
+def _fallback_path() -> str:
+    """This process's PATH, with the usual user bins in front when they exist and are not already there."""
+    current = [part for part in os.environ.get("PATH", "").split(os.pathsep) if part]
+    seen = set(current)
+    extra = []
+    for raw in _FALLBACK_BINS:
+        folder = os.path.expanduser(raw)
+        if folder not in seen and os.path.isdir(folder):
+            extra.append(folder)
+            seen.add(folder)
+    return os.pathsep.join(extra + current)
+
+
 @functools.cache
 def login_path() -> tuple[str, str]:
-    """(PATH of the user's login shell, why it is missing). An app started from Finder only has the system PATH,
-    so programs from Homebrew, nvm or ~/.local/bin would look uninstalled."""
+    """(PATH for the agent, why the login shell was not used).
+
+    Login (`-l`), not interactive (`-i`). An interactive startup file can replace the shell
+    before `-c` runs, and the command then never prints: exit 0, no PATH. A miss keeps this
+    process's PATH plus the usual user bins that exist.
+    """
     if os.name == "nt":
         return "", ""
+    shell = os.environ.get("SHELL") or "/bin/sh"
+    script = f'printf "{_PATH_START}%s{_PATH_END}" "$PATH"'
+    problem = ""
     try:
-        done = subprocess.run([os.environ.get("SHELL") or "/bin/sh", "-ilc", 'printf "__PATH__%s" "$PATH"'],
-                              capture_output=True, text=True, timeout=5, stdin=subprocess.DEVNULL)
+        done = subprocess.run([shell, "-lc", script], capture_output=True, text=True, timeout=5,
+                              stdin=subprocess.DEVNULL)
     except subprocess.TimeoutExpired:
-        return "", "timed out"
+        problem = "timed out"
     except OSError as error:
-        return "", error.strerror or str(error)
-    found = done.stdout.rpartition("__PATH__")[2]
-    return (found, "") if found else ("", f"no PATH printed (exit {done.returncode})")
+        problem = error.strerror or str(error)
+    else:
+        found = _path_between(done.stdout)
+        if found:
+            return found, ""
+        problem = ("login shell PATH was empty" if found == ""
+                   else f"no PATH printed (exit {done.returncode})")
+    return _fallback_path(), problem
+
+
+def use_login_path(env: dict) -> None:
+    """Give the agent the login PATH. A miss is logged and never put in the bubble."""
+    path, problem = login_path()
+    if path:
+        env.setdefault("PATH", path)
+    if problem:
+        from botwidget.lifecycle import note
+        note(f"login shell PATH unavailable ({problem}); using a fallback")
 
 
 def _connections(config: dict) -> dict:
@@ -192,6 +248,7 @@ class AcpLink:
         self._sending = False
         self._followup = False  # a background job finished and the bot is reading the result
         self._jobs = 0
+        self._job_line = ""  # the command still running; a bare count is not shown
         self._tool = False  # a tool is running: the last thing the agent said was a tool, not a thought
         self.jobs_finished = 0  # counts up when a background job ends, so the face can react to the change
         self._said = False  # did this turn put any text in the bubble
@@ -361,13 +418,15 @@ class AcpLink:
 
     def note(self) -> str:
         """A grey line under the conversation: why it stopped, that a send is unsure, or how full the
-        context is. A running background job adds a short count, and nothing else."""
+        context is. A background job adds the command that is still running, and nothing else."""
         with self._lock:
             base = self._note or self._context
-            if not self._jobs:
-                return base
-            line = "1 background job" if self._jobs == 1 else f"{self._jobs} background jobs"
-            return f"{base} · {line}" if base else line
+            # A number alone ("1 background job") stays after the process is gone and says nothing
+            # the user can act on. The line is the command, and only while it is still running.
+            line = self._job_line if self._jobs and self._job_line else ""
+            if base and line:
+                return f"{base} · {line}"
+            return base or line
 
     def cancel(self) -> None:
         """Stop the turn that is answering. Starting up is not a turn: a cancel then would end the next one."""
@@ -412,6 +471,7 @@ class AcpLink:
                 self._activity = self._thought = self._note = self._context = self.failed = ""
                 self._sending = self._said = self._followup = self._interrupted = self.stopped = False
                 self._jobs = 0
+                self._job_line = ""
                 self._booting = False
         self._changed()
 
@@ -568,13 +628,7 @@ class AcpLink:
         room = self.room()
         os.makedirs(room, exist_ok=True)
         env = self._environment()
-        path, problem = await asyncio.to_thread(login_path)
-        if path:
-            env.setdefault("PATH", path)
-        elif problem:
-            with self._lock:
-                self._note = (f"Could not read your shell's PATH ({problem}), so programs outside the system "
-                              "folders may not be found.")
+        await asyncio.to_thread(use_login_path, env)
         client = AcpClient(*split_command(self.target), cwd=room, env=env,
                            allow=self._ask, on_update=self._updated,
                            widget=lambda method, params: self.widget(method, params) if self.widget else {})
@@ -666,10 +720,14 @@ class AcpLink:
             elif update.kind == "usage":
                 if update.extra.get("jobs_only"):
                     # A job count must not wipe the context meter.
+                    if "job" in update.extra:
+                        self._job_line = str(update.extra.get("job") or "")
                     if update.extra.get("jobs") is not None:
                         running = int(update.extra.get("jobs") or 0)
                         self.jobs_finished += max(0, self._jobs - running)
                         self._jobs = running
+                        if not running:
+                            self._job_line = ""
                     if update.extra.get("followup") is not None:
                         self._followup = bool(update.extra.get("followup"))
                         if not self._followup:

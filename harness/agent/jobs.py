@@ -210,6 +210,20 @@ class JobRunner:
         with self._lock:
             return sum(1 for job in self.jobs.values() if job.status == "running")
 
+    def running_line(self) -> str:
+        """The bubble's line for a job that is actually running. Empty when nothing is."""
+        with self._lock:
+            commands = [job.command.strip() for job in self.jobs.values()
+                        if job.status == "running" and job.command.strip()]
+        if not commands:
+            return ""
+        shown = " ".join(redact(commands[0], self.secrets).split())
+        if len(commands) > 1:
+            shown = f"{shown} (+{len(commands) - 1})"
+        if len(shown) > 80:
+            shown = shown[:79] + "…"
+        return f"Still running: {shown}"
+
     def _path(self, job_id: str, kind: str) -> str:
         return os.path.join(self.dir, f"{job_id}.{kind}")
 

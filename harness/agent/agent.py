@@ -118,6 +118,10 @@ def _failure_description(name: str, error_text: str) -> str:
     # The exit code only comes from the shape "shell failed (127)" or "git failed (128)".
     exit_match = re.search(r"failed \((\d+)\)", error_text)
     exit_code = exit_match.group(1) if exit_match else ""
+    # 127 is a missing program, whichever words the shell used ("command not found", "not found").
+    if exit_code == "127":
+        error_kind = "that program is not installed or not on PATH"
+        hint = "Install it, or add its folder to your PATH and open a new terminal."
 
     parts = ["The tool failed"]
     if name:
@@ -939,7 +943,8 @@ class LeanAgent:
         """A small note for the bubble: how many jobs are running, and whether a result is being read."""
         if self.conn is None:
             return
-        meta = {"jobs_only": True, "jobs": self.jobs.running_count() if self.jobs else 0}
+        count = self.jobs.running_count() if self.jobs else 0
+        meta = {"jobs_only": True, "jobs": count, "job": self.jobs.running_line() if self.jobs else ""}
         if followup is not None:
             meta["followup"] = followup
         update = UsageUpdate(session_update="usage_update", used=0, size=0, field_meta=meta)

@@ -306,20 +306,62 @@ class AcpTurns(unittest.TestCase):
         self.assertEqual(link.attention()["approvals"], [])
         self.assertTrue(link.send("next")[0], "the turn is over, so the next message goes out")
 
-    def test_the_login_shell_path_is_used_and_a_failure_is_only_reported(self):
+    def test_the_login_shell_path_is_used_and_a_miss_falls_back_without_a_bubble(self):
+        """Should read a login shell between markers, and on a miss keep a usable PATH out of the bubble."""
         acplink.login_path.cache_clear()
         if os.name == "nt":
             self.assertEqual(acplink.login_path(), ("", ""))
             acplink.login_path.cache_clear()
             return
-        done = mock.Mock(stdout="motd\n__PATH__/opt/homebrew/bin:/usr/bin", returncode=0)
-        with mock.patch.object(acplink.subprocess, "run", return_value=done):
+        done = mock.Mock(
+            stdout="motd\n__BWPATH_START__/opt/homebrew/bin:/usr/bin__BWPATH_END__\nbye", returncode=0)
+        with mock.patch.object(acplink.subprocess, "run", return_value=done) as run:
             acplink.login_path.cache_clear()
             self.assertEqual(acplink.login_path(), ("/opt/homebrew/bin:/usr/bin", ""))
-        with mock.patch.object(acplink.subprocess, "run", side_effect=acplink.subprocess.TimeoutExpired("zsh", 5)):
+            args = run.call_args.args[0]
+            self.assertIn("-lc", args)
+            self.assertNotIn("-i", args)
+            self.assertNotIn("-ilc", args)
+        with mock.patch.object(acplink.subprocess, "run", side_effect=acplink.subprocess.TimeoutExpired("bash", 5)):
             acplink.login_path.cache_clear()
-            self.assertEqual(acplink.login_path(), ("", "timed out"))
+            path, problem = acplink.login_path()
+            self.assertEqual(problem, "timed out")
+            self.assertTrue(path)
+        empty = mock.Mock(stdout="", stderr="no job control\n", returncode=0)
+        with mock.patch.object(acplink.subprocess, "run", return_value=empty), \
+                mock.patch.object(acplink, "_FALLBACK_BINS", ()), \
+                mock.patch.dict(os.environ, {"PATH": "/usr/bin:/bin"}):
+            acplink.login_path.cache_clear()
+            self.assertEqual(acplink.login_path(), ("/usr/bin:/bin", "no PATH printed (exit 0)"))
+        folder = tempfile.mkdtemp()
+        self.addCleanup(shutil.rmtree, folder, True)
+        with mock.patch.object(acplink.subprocess, "run", return_value=empty), \
+                mock.patch.object(acplink, "_FALLBACK_BINS", (folder,)), \
+                mock.patch.dict(os.environ, {"PATH": "/usr/bin"}):
+            acplink.login_path.cache_clear()
+            path, problem = acplink.login_path()
+            self.assertEqual(problem, "no PATH printed (exit 0)")
+            self.assertEqual(path.split(os.pathsep)[0], folder)
+            self.assertIn("/usr/bin", path.split(os.pathsep))
+        blank = mock.Mock(stdout="__BWPATH_START____BWPATH_END__", returncode=0)
+        with mock.patch.object(acplink.subprocess, "run", return_value=blank), \
+                mock.patch.object(acplink, "_FALLBACK_BINS", ()), \
+                mock.patch.dict(os.environ, {"PATH": "/usr/bin"}):
+            acplink.login_path.cache_clear()
+            self.assertEqual(acplink.login_path(), ("/usr/bin", "login shell PATH was empty"))
         acplink.login_path.cache_clear()
+
+    def test_a_missing_login_path_is_logged_and_stays_out_of_the_bubble(self):
+        """Should log the fallback and leave the bubble's note alone."""
+        link = self.link()
+        with mock.patch.object(acplink, "login_path",
+                                return_value=("/usr/bin:/home/me/.local/bin", "no PATH printed (exit 0)")), \
+                mock.patch("botwidget.lifecycle.note") as noted:
+            link.send("hello")
+            self.assertTrue(wait_for(lambda: not link.active()))
+        self.assertNotIn("PATH", link.note())
+        self.assertNotIn("Could not read", link.note())
+        self.assertTrue(any("fallback" in str(call.args) for call in noted.call_args_list))
 
     def test_a_running_turn_can_be_cancelled(self):
         link = self.link()
@@ -498,7 +540,11 @@ class AcpTurns(unittest.TestCase):
         self.assertEqual(link.note(), "")
         link._updated(Update("usage", extra={"used": 80, "size": 100}))
         link._updated(Update("usage", extra={"jobs_only": True, "jobs": 1, "followup": True}))
-        self.assertEqual(link.note(), "Context 80% full. · 1 background job")
+        self.assertEqual(link.note(), "Context 80% full.", "a count with no command is not shown")
+        self.assertNotIn("background job", link.note())
+        link._updated(Update("usage", extra={"jobs_only": True, "jobs": 1, "job": "Still running: sleep 5",
+                                             "followup": True}))
+        self.assertEqual(link.note(), "Context 80% full. · Still running: sleep 5")
         self.assertTrue(link._followup)
         woken = []
         link.on_change = lambda: woken.append(1)
