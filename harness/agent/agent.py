@@ -719,6 +719,9 @@ class LeanAgent:
                      # A cancel before the first usage chunk has no cache figure; 0 would look measured.
                      "estimated": not counted,
                      "cancelled": cancelled})
+        # Old tool results become stubs at every turn's end, before the summary trigger fires.
+        # The keep is the one the next request's build() uses: the agent builds with model_window=0.
+        store.stub_old_results(context._adaptive_result_keep(0))
         # After the answer is stored, and only then. This turn does not wait. The next request does,
         # briefly, unless this summary has already finished. A summary still in flight keeps the task.
         filled = context.fill_ratio(

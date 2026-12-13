@@ -14,6 +14,7 @@ import unittest
 
 sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 
+from harness.agent import context
 from harness.agent.context import build
 from harness.agent.store import SessionStore
 
@@ -124,6 +125,32 @@ class TestStablePrefix(unittest.TestCase):
         # The last message(s) differ.
         self.assertNotEqual(a[-1], b[-1],
                             "the tail must differ when tool results are added")
+
+    def test_tool_results_stubbed_before_summary(self):
+        """Old tool results are stubs at every turn's end, before the summary trigger fires:
+        the next request carries a stub for them, not the whole result, and the newest
+        results stay verbatim."""
+        store = self._make_store([("user", "hi"), ("bot", "hello")])
+        os.environ.pop("HARNESS_MEMORY_DIR", None)
+        # Ten results, each far longer than a stub, with a unique tail marker past the stub head.
+        for i in range(10):
+            text = "x" * (context.RESULT_STUB * 20) + f"TAIL{i}"
+            store.add_tool_result(f"tool{i}", text, text)
+        # The pass _record_turn runs at every turn's end.
+        trimmed = store.stub_old_results(context.RESULT_KEEP)
+        self.assertEqual(trimmed, 10 - context.RESULT_KEEP)
+
+        a = build(store, "Bot", model_window=32000)
+        b = build(store, "Bot", model_window=32000)
+        text = "\n".join(msg["content"] for msg in b)
+        for i in range(10 - context.RESULT_KEEP):
+            self.assertIn(f"[tool{i}] (shortened)", text,
+                          f"old result {i} must appear in the context as a stub")
+            self.assertNotIn(f"TAIL{i}", text,
+                             f"old result {i} must not appear verbatim")
+        self.assertIn("TAIL9", text, "the newest result must stay verbatim")
+        # The stubbing pass and build() do not change the store between turns.
+        self.assertEqual(a, b)
 
 
 class TestPrefixOrder(unittest.TestCase):

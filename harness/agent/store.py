@@ -13,6 +13,8 @@ import threading
 import time
 from functools import wraps
 
+from harness.agent import context
+
 SCHEMA = """
 create table if not exists messages (
     id integer primary key autoincrement,
@@ -93,11 +95,30 @@ class SessionStore:
         self.db.commit()
 
     @_locked
-    def tool_results(self, limit: int = 8) -> list[dict]:
-        """The newest tool results, oldest first. `full` is the complete answer."""
-        rows = self.db.execute("select name, shown, full, path from tool_results order by id desc limit ?",
-                               (limit,)).fetchall()[::-1]
-        return [{"name": n, "shown": sh, "full": fl, "path": pa} for n, sh, fl, pa in rows]
+    def tool_results(self, limit: int | None = 8) -> list[dict]:
+        """The newest tool results, oldest first. `full` is the complete answer; `limit` None takes
+        every stored result."""
+        sql = "select name, shown, full, path from tool_results order by id desc"
+        rows = self.db.execute(sql).fetchall() if limit is None else \
+            self.db.execute(sql + " limit ?", (limit,)).fetchall()
+        return [{"name": n, "shown": sh, "full": fl, "path": pa} for n, sh, fl, pa in rows[::-1]]
+
+    @_locked
+    def stub_old_results(self, keep: int) -> int:
+        """Trim the *shown* of tool results older than the newest *keep* to RESULT_STUB characters,
+        so a later build shows a stub instead of the whole result. Returns how many were trimmed.
+        The complete answer stays in *full*, and the spill path stays as it is."""
+        rows = self.db.execute("select id, shown from tool_results order by id desc limit -1 offset ?",
+                               (keep,)).fetchall()
+        stubbed = 0
+        for row_id, shown in rows:
+            if len(shown) > context.RESULT_STUB:
+                self.db.execute("update tool_results set shown = ? where id = ?",
+                                (shown[:context.RESULT_STUB], row_id))
+                stubbed += 1
+        if stubbed:
+            self.db.commit()
+        return stubbed
 
     @_locked
     def messages(self, limit: int | None = None) -> list[dict]:
