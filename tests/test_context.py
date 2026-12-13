@@ -1,4 +1,5 @@
 """What `context.build` puts in the request, beyond the per-phase modules."""
+import json
 import os
 import shutil
 import tempfile
@@ -55,6 +56,25 @@ class StaticSystemPrefix(unittest.TestCase):
         sent = coalesce_system_messages(built)
         self.assertEqual(sent[0]["role"], "system")
         self.assertEqual(sent[0]["content"], "\n\n".join(self._systems(built)))
+
+
+class PrefixCacheable(unittest.TestCase):
+    """build_prefix() is the cacheable part of the request."""
+
+    def setUp(self):
+        self.dir = tempfile.mkdtemp()
+        self.addCleanup(shutil.rmtree, self.dir, True)
+        self.store = SessionStore(self.dir)
+        self.addCleanup(self.store.close)
+
+    def test_build_prefix_called_twice_is_byte_identical(self):
+        """Should give byte-identical messages when called twice on the same store."""
+        self.store.add("user", "remember PROJECT-XY and decide the budget is 42")
+        self.store.set("facts", "PROJECT-XY stays")
+        first = context.build_prefix(self.store, "Ada", model=_LocalModel())
+        second = context.build_prefix(self.store, "Ada", model=_LocalModel())
+        self.assertTrue(first, "an empty prefix would prove nothing")
+        self.assertEqual(json.dumps(first), json.dumps(second))
 
 
 class ResultStubHeader(unittest.TestCase):
