@@ -337,7 +337,7 @@ class Tools:
         self.permission = permission
         self.hidden: set[str] = set()  # tools the model is not offered right now, for the skill that runs
         self.used: set[str] = set()  # tools that ran correctly this turn: their shape is in the conversation, so the request drops the schema
-        self._specs: list[dict] | None = None  # cached tool-spec list, invalidated by hide() and mark_used()
+        self._specs: list[dict] | None = None  # cached tool-spec list, rebuilt when the tool set changes
         self._edit = None  # EditStore for undo
         self._stack = AsyncExitStack()
         self._session = None
@@ -360,7 +360,7 @@ class Tools:
         if self._edit is None:
             self._edit = EditStore()
         for tool in workspace_builtins(resolved, self._edit):
-            self.tools[tool.name] = tool
+            self.add(tool)
 
     async def start(self) -> None:
         """Add the workspace tools and, while an MCP server waits to be discovered, the list_tools tool.
@@ -434,6 +434,12 @@ class Tools:
     def add(self, tool: Tool) -> None:
         """A tool that needs this session's store, such as pinning a fact."""
         self.tools[tool.name] = tool
+        self._specs = None  # the set changed: the next request is built fresh
+
+    def discard(self, name: str) -> None:
+        """Drop one tool from the set, such as a skill ending between turns."""
+        self.tools.pop(name, None)
+        self._specs = None
 
     def find(self, name: str) -> Tool | None:
         return None if name in self.hidden else self.tools.get(name)

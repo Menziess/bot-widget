@@ -45,6 +45,14 @@ class TestAsyncTasks(unittest.IsolatedAsyncioTestCase):
         self.assertTrue(result["ok"],
                         "topic_switch_recall should have 'Coral' in both answer and context")
 
+    async def test_f_many_tool_calls_passes(self):
+        """F: one turn makes twelve read_file calls; every call must land in the session."""
+        result = await benchmark._run_async_task("many_tool_calls",
+                                                benchmark.task_many_tool_calls)
+        self.assertTrue(result["ok"],
+                        "many_tool_calls should run 12 tool calls in one turn: "
+                        + result["reason"])
+
 
 class TestSyncTasks(unittest.TestCase):
     """Sync tasks (D, E) return the expected ok values."""
@@ -101,7 +109,7 @@ class TestRunAll(unittest.IsolatedAsyncioTestCase):
         report = await benchmark.run_all()
         self.assertEqual(report["suite"], "h2")
         self.assertEqual(report["mode"], "scripted")
-        self.assertEqual(len(report["tasks"]), 5)
+        self.assertEqual(len(report["tasks"]), 6)
         self.assertIn("summary", report)
         summary = report["summary"]
         self.assertIsInstance(summary["passed"], int)
@@ -116,6 +124,7 @@ class TestRunAll(unittest.IsolatedAsyncioTestCase):
         self.assertTrue(by_id["topic_switch_recall"])
         self.assertTrue(by_id["compact_without_summary"])
         self.assertTrue(by_id["compact_with_summary"])
+        self.assertTrue(by_id["many_tool_calls"])
 
     async def test_run_all_summary_matches_tasks(self):
         report = await benchmark.run_all()
@@ -139,7 +148,7 @@ class TestCLI(unittest.TestCase):
             with open(path) as fh:
                 report = json.load(fh)
             self.assertEqual(report["suite"], "h2")
-            self.assertEqual(len(report["tasks"]), 5)
+            self.assertEqual(len(report["tasks"]), 6)
             self.assertIn("summary", report)
         finally:
             os.unlink(path)

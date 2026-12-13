@@ -8,7 +8,7 @@ import tempfile
 import unittest
 
 from harness.acp_client import AcpClient
-from harness.agent.tools import TOOL_OUTPUT, ToolError, Tools, read_file
+from harness.agent.tools import TOOL_OUTPUT, Tool, ToolError, Tools, read_file
 from tests.fake_model import FakeModel
 
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
@@ -82,6 +82,27 @@ class SpecCache(unittest.TestCase):
         back = tools.specs()
         self.assertIsNot(restored, back, "hide([]) rebuilds too")
         self.assertIn("read_file", {s["function"]["name"] for s in back})
+
+    def test_add_invalidates_the_cache(self):
+        """A tool added after the first specs() call should appear in the next specs()."""
+        tools = Tools(workspace="/tmp")
+        first = tools.specs()
+        tools.add(Tool("extra_tool", "An extra tool.",
+                       {"type": "object", "properties": {}}, lambda _args: "ok"))
+        second = tools.specs()
+        self.assertIsNot(first, second, "add() changes the set and must invalidate the cache")
+        self.assertIn("extra_tool", {spec["function"]["name"] for spec in second})
+
+    def test_discard_invalidates_the_cache(self):
+        """Discarding a tool should drop it from the next specs()."""
+        tools = Tools(workspace="/tmp")
+        tools.add(Tool("extra_tool", "An extra tool.",
+                       {"type": "object", "properties": {}}, lambda _args: "ok"))
+        first = tools.specs()
+        tools.discard("extra_tool")
+        second = tools.specs()
+        self.assertIsNot(first, second, "discard() changes the set and must invalidate the cache")
+        self.assertNotIn("extra_tool", {spec["function"]["name"] for spec in second})
 
 
 class SpecTrim(unittest.TestCase):

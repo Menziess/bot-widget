@@ -512,7 +512,7 @@ class LeanAgent:
             if skill_on:
                 self.tools.add(Tool(name, what, {"type": "object", "properties": {}}, lambda _args: "Ok."))
             else:
-                self.tools.tools.pop(name, None)
+                self.tools.discard(name)
         return skill_on
 
     async def _answer(self, session_id: str, store: SessionStore) -> PromptResponse:

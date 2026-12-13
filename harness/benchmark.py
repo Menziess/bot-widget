@@ -7,6 +7,7 @@ B  tool_read            – scripted tool call reads a file containing a known t
 C  topic_switch_recall  – two user facts in one store, then ask for one back.
 D  compact_without_summary – long thread without a summary: the unique fact is in context.
 E  compact_with_summary  – same seed but a summary preserves the unique fact.
+F  many_tool_calls       – one turn makes twelve tool calls: the spec cache survives every step.
 
 Run
 ---
@@ -292,6 +293,44 @@ def task_compact_with_summary():
         shutil.rmtree(folder, True)
 
 
+async def task_many_tool_calls():
+    """F: one turn makes twelve read_file calls, so the turn crosses many model steps.
+
+    Each step rebuilds the tool specs (a used tool drops its schema), so the cached
+    list must stay correct while the tool set changes mid-turn. ok when every call ran.
+    """
+    folder = tempfile.mkdtemp()
+    try:
+        for i in range(12):
+            with open(os.path.join(folder, f"note{i}.txt"), "w") as fh:
+                fh.write(f"TOKEN-{i}\n")
+
+        def read_step(index):
+            def step(stop):
+                yield ("tool_calls", [{"id": f"t{index}", "function": {"name": "read_file",
+                                 "arguments": json.dumps({"path": os.path.join(folder, f"note{index}.txt")})}}])
+                yield ("usage", {"prompt_tokens": 20, "completion_tokens": 5,
+                                 "prompt_tokens_details": {"cached_tokens": 5}})
+            return step
+
+        scripts = [read_step(i) for i in range(12)]
+        scripts.append([("text", "All twelve notes read: TOKEN-0 through TOKEN-11."),
+                        ("usage", {"prompt_tokens": 25, "completion_tokens": 8,
+                                   "prompt_tokens_details": {"cached_tokens": 6}})])
+        model = ScriptModel(scripts)
+        model.reply = type("Reply", (), {"close": lambda self: None})()
+        agent = LeanAgent("Bench", model, folder=folder, tools=Tools("", workspace=folder))
+        session = (await agent.new_session(".")).session_id
+        answer, path_steps = await _run_turn(agent, session, "Read all twelve notes.")
+        store = agent.stores[session]
+        tool_count = sum(1 for m in store.messages() if m["role"] == "tool")
+        ok = tool_count >= 12
+        return {"ok": ok, "answer": answer, "path_steps": path_steps,
+                "reason": "" if ok else f"only {tool_count} tool calls landed in the turn"}
+    finally:
+        shutil.rmtree(folder, True)
+
+
 # ── Summary computation ────────────────────────────────────────────────
 
 def _median(values):
@@ -328,6 +367,7 @@ TASKS = [
     ("topic_switch_recall", task_topic_switch_recall, True),
     ("compact_without_summary", task_compact_without_summary, False),
     ("compact_with_summary", task_compact_with_summary, False),
+    ("many_tool_calls", task_many_tool_calls, True),
 ]
 
 
