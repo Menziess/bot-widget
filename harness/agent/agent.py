@@ -61,6 +61,7 @@ from harness.agent.workspace import (
 from harness.stream_text import fold_chunk, note_raw
 
 MAX_STEPS = 100  # default for HARNESS_MAX_STEPS: a tool loop that never settles must still end the turn
+TOOL_WRITE_STUB = 120  # characters of a spilled tool result the session keeps at write time; the whole output stays in the spill file
 SEARCH_STEPS = 10  # default for HARNESS_SEARCH_STEPS: this many steps of only searches in a row end the turn; 0 is off
 LOOP_REPEATS = 3  # default for HARNESS_LOOP_REPEATS: the same call with the same arguments this many times in a row
 FAIL_STEPS = 3  # default for HARNESS_FAIL_STEPS: one kind of call failing this many times in a row ends the turn
@@ -1419,13 +1420,21 @@ class LeanAgent:
     @staticmethod
     def _note_tool(store: SessionStore, name: str, outcome: str, answer: str) -> str:
         """One short line per call in the session, so a restart still knows what a tool did — or that
-        the user said no. The complete answer is kept too; the model is shown the answer itself, or its
-        head and tail with the path of a file that holds the rest when it is large."""
+        the user said no. The model is shown the answer itself, or its head and tail with the path of
+        a file that holds the rest when it is large. A large answer is stubbed at write time: the
+        session keeps TOOL_WRITE_STUB characters and the spill path, never the full output, so the
+        next turn replays the stub and the model reads the rest from the spill file when it needs it."""
         from harness.agent.spill import spill
         shown, path = spill(answer, name) if isinstance(answer, str) else (answer, "")
         store.add("tool", f"{name}: {' '.join(outcome.split())[:200]}")
         if outcome == "ok" and isinstance(answer, str) and answer:
-            store.add_tool_result(name, shown, answer, path)
+            if path:
+                note = f"… Full output: {path}"
+                head = " ".join(shown[:max(0, TOOL_WRITE_STUB - len(note) - 1)].split())
+                stub = f"{head} {note}".strip()
+                store.add_tool_result(name, stub, stub, path)
+            else:
+                store.add_tool_result(name, shown, answer, path)
         return shown
 
     def _approve_texts(self, name: str, arguments: dict) -> list[str]:

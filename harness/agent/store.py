@@ -86,7 +86,8 @@ class SessionStore:
 
     @_locked
     def add_tool_result(self, name: str, shown: str, full: str, path: str = "") -> None:
-        """One tool's complete answer, next to what the model was shown of it (head and tail when it spilled)."""
+        """One tool's answer kept in the session: *shown* is what the next turn replays; *full* is what
+        the store keeps for it — a stub with the spill path when the whole answer spilled to *path*."""
         self.db.execute("insert into tool_results (name, shown, full, path, ts) values (?, ?, ?, ?, ?)",
                         (name, shown, full[:MAX_STORED_RESULT], path, time.time()))
         self.db.commit()

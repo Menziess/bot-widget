@@ -357,5 +357,45 @@ class TestCompressOldToolResults(unittest.TestCase):
         self.assertLess(len(stub), len(long_text))
 
 
+class TestWriteTimeStub(unittest.TestCase):
+    """A large tool result is stubbed at write time: the session keeps a stub of at most 120
+    characters and a pointer to the spill file; the full output never goes into the store."""
+
+    def _store(self):
+        folder = tempfile.mkdtemp()
+        self.addCleanup(shutil.rmtree, folder, True)
+        spills = tempfile.mkdtemp()
+        self.addCleanup(shutil.rmtree, spills, True)
+        os.environ["HARNESS_SPILL_DIR"] = spills
+        self.addCleanup(os.environ.pop, "HARNESS_SPILL_DIR", None)
+        store = SessionStore(folder)
+        self.addCleanup(store.close)
+        return store
+
+    def test_stubbed_write_output_stays_under_120_chars_in_the_store(self):
+        from harness.agent.agent import LeanAgent
+        store = self._store()
+        shown = LeanAgent._note_tool(store, "shell", "ok", "head " + "x" * 20000 + " tail")
+        kept = store.tool_results()
+        self.assertEqual(len(kept), 1)
+        self.assertLessEqual(len(kept[0]["shown"]), 120,
+                             "what the next turn replays must be a short stub")
+        self.assertLessEqual(len(kept[0]["full"]), 120,
+                             "the full output must not be carried into the store")
+        self.assertIn(kept[0]["path"], kept[0]["shown"],
+                      "the stub points at the spill file that holds the whole output")
+        self.assertGreater(len(shown), 120,
+                           "the model still sees the head and tail in this turn")
+
+    def test_small_results_are_stored_whole(self):
+        """A result that does not spill is stored as it always was."""
+        from harness.agent.agent import LeanAgent
+        store = self._store()
+        LeanAgent._note_tool(store, "shell", "ok", "fine")
+        kept = store.tool_results()
+        self.assertEqual(kept[0]["shown"], "fine")
+        self.assertEqual(kept[0]["full"], "fine")
+
+
 if __name__ == "__main__":
     unittest.main()

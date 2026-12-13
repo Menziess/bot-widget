@@ -1,4 +1,5 @@
-"""Harness action 4: large tool output spills to a file; full results stay in the session; old ones shrink."""
+"""Harness action 4: large tool output spills to a file; the session keeps a short stub and the
+spill path, so the full output is never carried into the store; old results shrink at build time."""
 
 import json
 import os
@@ -70,8 +71,8 @@ class ReadingTheSpill(_SpillEnv):
         self.assertTrue(is_read_only_command(ws, f"rg 'line 3' {path}"))
 
 
-class AgentKeepsFullResults(_SpillEnv, unittest.IsolatedAsyncioTestCase):
-    async def test_model_sees_head_and_tail_and_the_session_keeps_everything(self):
+class AgentStubsLargeResults(_SpillEnv, unittest.IsolatedAsyncioTestCase):
+    async def test_model_sees_head_and_tail_and_the_session_keeps_a_stub(self):
         folder = tempfile.mkdtemp()
         ws = os.path.realpath(tempfile.mkdtemp())
         self.addCleanup(shutil.rmtree, folder, True)
@@ -91,9 +92,12 @@ class AgentKeepsFullResults(_SpillEnv, unittest.IsolatedAsyncioTestCase):
         self.assertLess(len(shown), 1300)
         self.assertTrue(shown.startswith("A") and shown.endswith("Z"))
         kept = store.tool_results()
-        self.assertEqual(kept[0]["full"], big)
+        self.assertLessEqual(len(kept[0]["shown"]), 120)
+        self.assertEqual(kept[0]["full"], kept[0]["shown"], "the full output is not carried into the store")
         self.assertTrue(os.path.exists(kept[0]["path"]))
-        # the next turn's request still carries what the model was shown, with the path
+        with open(kept[0]["path"]) as fh:
+            self.assertEqual(fh.read(), big)  # the whole output lives in the spill file
+        # the next turn's request carries the stub, with the path to read the rest
         text = "\n".join(m["content"] for m in context.build(store, "sp"))
         self.assertIn(kept[0]["path"], text)
 
