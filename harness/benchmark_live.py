@@ -11,7 +11,6 @@ The default model comes from ``from_environment`` (same as the agent).
 
 from __future__ import annotations
 
-import json
 import os
 import shutil
 import subprocess
@@ -23,7 +22,7 @@ from unittest import mock
 from harness.agent.agent import LeanAgent
 from harness.agent.store import SessionStore
 from harness.agent.tools import Tools
-from harness.benchmark import _run_turn
+from harness.benchmark import _run_turn, _usage_of
 
 
 def _cleanup(folder, agent=None):
@@ -57,23 +56,6 @@ def _model_from_env():
     env = dict(os.environ)
     env["HARNESS_MODEL_API_KEY"] = _load_key()
     return from_environment(env)
-
-
-def _usage_of(folder: str) -> dict:
-    path = os.path.join(folder, "usage.jsonl")
-    if not os.path.isfile(path):
-        return {}
-    last = ""
-    with open(path) as fh:
-        for line in fh:
-            if line.strip():
-                last = line
-    if not last:
-        return {}
-    try:
-        return json.loads(last)
-    except json.JSONDecodeError:
-        return {}
 
 
 def _metrics(folder: str, ok: bool, answer: str, path_steps: int, reason: str = "") -> dict:

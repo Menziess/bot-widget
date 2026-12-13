@@ -76,6 +76,30 @@ class ScriptModel:
 
 # ── Helpers ────────────────────────────────────────────────────────────
 
+# The measured columns every benchmark row carries, filled from the agent's usage line.
+_USAGE_COLUMNS = ("first_ms", "input_tokens", "output_tokens", "cached_tokens", "steps")
+
+
+def _usage_of(folder: str) -> dict:
+    """The turn's measured columns from the agent's usage line (one JSON object per turn).
+
+    The agent writes usage.jsonl after every turn, with the cached_tokens the model
+    reported. A task that ran no turn has no line, so every column is 0.
+    """
+    path = os.path.join(folder, "usage.jsonl")
+    last = ""
+    if os.path.isfile(path):
+        with open(path) as fh:
+            for line in fh:
+                if line.strip():
+                    last = line
+    try:
+        usage = json.loads(last) if last else {}
+    except json.JSONDecodeError:
+        usage = {}
+    return {key: usage.get(key) or 0 for key in _USAGE_COLUMNS}
+
+
 class _Block:
     """A minimal prompt block: LeanAgent reads ``.text`` from each item."""
 
@@ -108,9 +132,7 @@ async def _run_async_task(name, runner):
     answer = result.get("answer", "")
     path_steps = result.get("path_steps", 0)
     reason = result.get("reason", "") or ("check did not pass" if not ok else "")
-    extra = {k: result[k] for k in
-             ("first_ms", "input_tokens", "output_tokens", "cached_tokens", "steps")
-             if k in result}
+    extra = {k: result[k] for k in _USAGE_COLUMNS if k in result}
     return _make_result(name, ok=ok, answer=answer, path_steps=path_steps,
                         reason=reason, elapsed=elapsed, extra=extra)
 
@@ -129,9 +151,7 @@ def _run_sync_task(name, runner):
     answer = result.get("answer", "")
     path_steps = result.get("path_steps", 0)
     reason = result.get("reason", "") or ("check did not pass" if not ok else "")
-    extra = {k: result[k] for k in
-             ("first_ms", "input_tokens", "output_tokens", "cached_tokens", "steps")
-             if k in result}
+    extra = {k: result[k] for k in _USAGE_COLUMNS if k in result}
     return _make_result(name, ok=ok, answer=answer, path_steps=path_steps,
                         reason=reason, elapsed=elapsed, extra=extra)
 
@@ -151,7 +171,7 @@ def _make_result(name, ok, answer, path_steps, reason, elapsed, extra=None):
         "reason": reason,
     }
     if extra:
-        for key in ("first_ms", "input_tokens", "output_tokens", "cached_tokens", "steps"):
+        for key in _USAGE_COLUMNS:
             if key in extra and extra[key] is not None:
                 row[key] = extra[key]
     return row
@@ -181,7 +201,7 @@ async def task_short_answer():
         answer, path_steps = await _run_turn(agent, session,
                                               "What is the capital of France?")
         ok = "Paris" in answer
-        return {"ok": ok, "answer": answer, "path_steps": path_steps}
+        return {"ok": ok, "answer": answer, "path_steps": path_steps, **_usage_of(folder)}
     finally:
         shutil.rmtree(folder, True)
 
@@ -214,7 +234,7 @@ async def task_tool_read():
         answer, path_steps = await _run_turn(agent, session,
                                               "Read data.txt and tell me the code.")
         ok = "CORAL-TREE-19" in answer
-        return {"ok": ok, "answer": answer, "path_steps": path_steps}
+        return {"ok": ok, "answer": answer, "path_steps": path_steps, **_usage_of(folder)}
     finally:
         shutil.rmtree(folder, True)
 
@@ -243,7 +263,7 @@ async def task_topic_switch_recall():
         context = build(store, "Bench")
         context_text = " ".join(m.get("content", "") for m in context)
         ok = "Coral" in answer and "Coral" in context_text
-        return {"ok": ok, "answer": answer, "path_steps": path_steps}
+        return {"ok": ok, "answer": answer, "path_steps": path_steps, **_usage_of(folder)}
     finally:
         shutil.rmtree(folder, True)
 
@@ -326,7 +346,8 @@ async def task_many_tool_calls():
         tool_count = sum(1 for m in store.messages() if m["role"] == "tool")
         ok = tool_count >= 12
         return {"ok": ok, "answer": answer, "path_steps": path_steps,
-                "reason": "" if ok else f"only {tool_count} tool calls landed in the turn"}
+                "reason": "" if ok else f"only {tool_count} tool calls landed in the turn",
+                **_usage_of(folder)}
     finally:
         shutil.rmtree(folder, True)
 

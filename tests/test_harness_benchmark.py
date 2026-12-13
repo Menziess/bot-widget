@@ -126,6 +126,19 @@ class TestRunAll(unittest.IsolatedAsyncioTestCase):
         self.assertTrue(by_id["compact_with_summary"])
         self.assertTrue(by_id["many_tool_calls"])
 
+    async def test_run_all_reports_cached_tokens(self):
+        """The scripted tasks read the agent's usage line, so the cached column is non-zero.
+
+        The model reports cached tokens in every usage event; the benchmark must
+        pass them through instead of reporting a flat 0.
+        """
+        report = await benchmark.run_all()
+        by_id = {t["id"]: t for t in report["tasks"]}
+        self.assertGreater(by_id["short_answer"]["cached_tokens"], 0,
+                           "short_answer should report the cached tokens the scripted model sent")
+        self.assertGreater(by_id["tool_read"]["cached_tokens"], 0,
+                           "tool_read should report cached tokens across its two steps")
+
     async def test_run_all_summary_matches_tasks(self):
         report = await benchmark.run_all()
         tasks = report["tasks"]
