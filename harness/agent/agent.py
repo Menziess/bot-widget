@@ -564,7 +564,8 @@ class LeanAgent:
             if not self._checked and hasattr(self.model, "ready"):
                 await asyncio.to_thread(self.model.ready)
                 self._checked = True
-            messages = context.build(store, self.bot, model=self.model, workspace=self._workspace)
+            messages = context.build(store, self.bot, model=self.model, workspace=self._workspace,
+                                     tools=self.tools.specs())
             await self._usage(session_id, store)
             for _step in range(max_steps):
                 steps += 1
@@ -656,7 +657,8 @@ class LeanAgent:
                             store.db.commit()
                         store.set("summary", summary.strip())
                         # Rebuild the message list with the condensed history.
-                        messages = context.build(store, self.bot, model=self.model, workspace=self._workspace)
+                        messages = context.build(store, self.bot, model=self.model, workspace=self._workspace,
+                                                 tools=self.tools.specs())
                         # Retry once.
                         step = await self._step_or_retry_stall(session_id, store, messages, usage, governor.nudged, required)
                         cancelled = cancelled or step.cancelled
@@ -1656,7 +1658,7 @@ class LeanAgent:
 
         def pump() -> None:
             try:
-                specs = self.tools.specs()
+                specs = context.cap_schemas(self.tools.specs(), getattr(self.model, "context_size", 0))
                 context.fit(messages, specs, getattr(self.model, "context_size", 0))
                 for event in self.model.stream(messages, tools=specs, stop=stop,
                                                opened=lambda reply: self._replies.__setitem__(session_id, reply),

@@ -17,13 +17,16 @@ sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 
 from acp.schema import TextContentBlock
 
+from harness.agent import context as context_module
 from harness.agent.agent import LeanAgent
 from harness.agent.context import (
     BUDGET_CHARS,
     CONTEXT_TOKENS,
     RESULT_STUB,
+    _adaptive_schema_budget,
     _token_window,
     build,
+    cap_schemas,
 )
 from harness.agent.context import (
     KEEP_TURNS as ORIG_KEEP_TURNS,
@@ -208,6 +211,84 @@ class TestModuleConstants(unittest.TestCase):
 
     def test_stub_unchanged(self):
         self.assertEqual(RESULT_STUB, 160)
+
+    def test_schema_budget_default(self):
+        from harness.agent.context import SCHEMA_TOKEN_BUDGET
+        self.assertEqual(SCHEMA_TOKEN_BUDGET, 1500)
+
+
+# ── Test: per-turn tool schema budget ─────────────────────────────────────
+
+def _fat_tools(count: int = 4, desc_chars: int = 2000) -> list[dict]:
+    """Tools with long parameter descriptions — the shape MCP servers publish, and what
+    the schema budget exists for: built-in schemas carry none. Four tools so the stripped
+    structure stays under the 800-character budget a 4096 window gives."""
+    return [{"type": "function", "function": {
+        "name": f"fat_{i}", "description": "Does a thing.",
+        "parameters": {"type": "object",
+                       "properties": {"arg": {"type": "string", "description": "y" * desc_chars}},
+                       "required": ["arg"]}}}
+        for i in range(count)]
+
+
+class TestSchemaBudget(unittest.TestCase):
+    """SCHEMA_TOKEN_BUDGET caps the schema share of the window, so the pinned prefix
+    plus the schemas cannot eat the turns' room and force earlier compaction."""
+
+    def test_schema_chars_never_exceed_budget(self):
+        """50 turns at a 4096 window: the capped schemas stay within the budget,
+        and build() still fills recent turns."""
+        os.environ.pop("HARNESS_CONTEXT_TOKENS", None)
+        folder = tempfile.mkdtemp()
+        self.addCleanup(shutil.rmtree, folder, True)
+        store = SessionStore(folder)
+        _seed_store(store, 50)
+        tools = _fat_tools()
+        budget = _adaptive_schema_budget(4096) * 4
+        self.assertGreater(len(json.dumps(tools)), budget,
+                           "the fixture must start over budget, or the cap is not tested")
+        capped = cap_schemas(tools, 4096)
+        self.assertLessEqual(len(json.dumps(capped)), budget,
+                             "schema characters must never exceed the budget")
+        built = build(store, "Bench", model_window=4096, tools=tools)
+        self.assertGreater(_count_assistant_turns(built), 0,
+                           "the schema share must not starve the turns")
+
+    def test_names_and_required_stay_when_descriptions_shrink(self):
+        """Over budget the parameter descriptions go first; names, types and required
+        stay, so the model can still call the tools."""
+        capped = cap_schemas(_fat_tools(), 4096)
+        self.assertEqual({s["function"]["name"] for s in capped}, {f"fat_{i}" for i in range(4)})
+        for spec in capped:
+            params = spec["function"]["parameters"]
+            self.assertIn("arg", params["required"])
+            self.assertEqual(params["properties"]["arg"]["type"], "string")
+            self.assertLess(len(params["properties"]["arg"].get("description", "")), 2000,
+                            "the long description must be cut or dropped")
+
+    def test_turn_count_monotonic_with_schema_budget(self):
+        """A larger schema budget lets the schemas keep more room, so the kept turns
+        never grow with it."""
+        os.environ.pop("HARNESS_CONTEXT_TOKENS", None)
+        folder = tempfile.mkdtemp()
+        self.addCleanup(shutil.rmtree, folder, True)
+        store = SessionStore(folder)
+        for i in range(30):
+            store.add("user", f"u{i} " + "u" * 8000)
+            store.add("bot", f"b{i} " + "b" * 8000)
+        counts = []
+        original = context_module.SCHEMA_TOKEN_BUDGET
+        try:
+            context_module.SCHEMA_TOKEN_BUDGET = 500  # small share: schemas trimmed hard
+            built = build(store, "Bench", model_window=32000, tools=_fat_tools(6, 20000))
+            counts.append(_count_assistant_turns(built) + _count_user_turns(built))
+            context_module.SCHEMA_TOKEN_BUDGET = 100000  # large share: schemas kept whole
+            built = build(store, "Bench", model_window=32000, tools=_fat_tools(6, 20000))
+            counts.append(_count_assistant_turns(built) + _count_user_turns(built))
+        finally:
+            context_module.SCHEMA_TOKEN_BUDGET = original
+        self.assertGreater(counts[0], counts[1],
+                           f"turn counts must not grow with the schema budget: {counts}")
 
 
 # ── Test: a tool that ran drops its schema for the rest of the turn ──────

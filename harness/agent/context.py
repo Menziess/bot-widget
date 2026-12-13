@@ -145,6 +145,9 @@ SUMMARY_WAIT_S = 20
 RESULT_KEEP = 6  # tool results from earlier turns offered to the next request
 RESULT_SHARE = 0.3  # of the room left after the pinned prefix; older results shrink to stubs beyond it
 RESULT_STUB = 160  # characters of a shortened result
+# Token share the tool schemas may take of the window; scales with the window like KEEP_TURNS.
+# Schemas ride on every request, so a small window must not let them eat the turns' room.
+SCHEMA_TOKEN_BUDGET = 1500
 COMPRESS_AFTER_TURNS = 2  # tool results newer than this stay verbatim in the kept conversation
 COMPRESS_HEAD = 80  # characters of an older result the stub keeps verbatim
 _COMPLETION_MARGIN = 2048  # reserve space so the prompt cannot fill the whole window
@@ -174,6 +177,53 @@ def _adaptive_result_keep(model_window: int) -> int:
     """
     window = _token_window(model_window)
     return max(1, round(6 * window / 32000))
+
+
+def _adaptive_schema_budget(model_window: int) -> int:
+    """Tokens the tool schemas may take, scaled to the model's context window.
+
+    When the window is zero the fallback defaults (32 000 → SCHEMA_TOKEN_BUDGET) apply.
+    """
+    window = _token_window(model_window)
+    return max(200, round(SCHEMA_TOKEN_BUDGET * window / 32000))
+
+
+_SCHEMA_DESC_MIN = 16  # characters a kept parameter description is cut to, before it is dropped
+
+
+def cap_schemas(tools: list[dict] | None, model_window: int = 0) -> list[dict]:
+    """Tool schemas whose parameter descriptions are cut until they fit the schema budget.
+
+    The schemas ride on every request, so over budget they must not eat the room for turns.
+    Parameter descriptions go first — names, types and required stay, so the model can still
+    call the tools. The longest description is halved each pass, down to _SCHEMA_DESC_MIN
+    characters, then dropped. The input is not changed; shortcut: when the descriptions are
+    spent and the structure alone is still over budget, the schemas stay over — dropping a
+    tool would change what the model can do, which is not this budget's call.
+    """
+    import json
+    if not tools:
+        return []
+    budget = _adaptive_schema_budget(model_window) * 4
+    if len(json.dumps(tools)) <= budget:
+        return list(tools)
+    specs = json.loads(json.dumps(tools))
+    while len(json.dumps(specs)) > budget:
+        target = None
+        for spec in specs:
+            properties = ((spec.get("function") or {}).get("parameters") or {}).get("properties") or {}
+            for prop in properties.values():
+                if isinstance(prop.get("description"), str) and (
+                        target is None or len(prop["description"]) > len(target["description"])):
+                    target = prop
+        if target is None:
+            break
+        desc = target["description"]
+        if len(desc) > _SCHEMA_DESC_MIN * 2 + 1:
+            target["description"] = desc[:max(_SCHEMA_DESC_MIN, len(desc) // 2)] + "…"
+        else:
+            del target["description"]
+    return specs
 
 
 def _token_window(model_window: int = 0) -> int:
@@ -275,7 +325,8 @@ def meter(store, bot: str, size: int = 0, model=None, workspace: str | None = No
     return used, size or fallback
 
 
-def build(store, bot: str, model_window: int = 0, model=None, workspace: str | None = None) -> list[dict]:
+def build(store, bot: str, model_window: int = 0, model=None, workspace: str | None = None,
+          tools: list[dict] | None = None) -> list[dict]:
     """The messages to send: system, summary, facts, then the newest turns that fit.
 
     A stored tool line is folded into the next user turn. A system line in the middle of the
@@ -292,11 +343,16 @@ def build(store, bot: str, model_window: int = 0, model=None, workspace: str | N
     facts) is never evicted.  Older turns without a summary are kept as a BACKGROUND extract
     so nothing vanishes between turns.
 
+    `tools` are the schemas that ride along with the request. Their capped character share
+    (cap_schemas) is reserved before the recent turns are filled, so the schemas and the
+    pinned prefix together cannot eat the turns' room and force earlier compaction.
+
     Block order for prompt-cache hits: the stable prefix (system text, workspace rules,
     summary, facts, skill, background extract, memory retrieval, kept conversation) is
     byte-identical between turns when nothing in the store changes. Per-turn items
     (reminder, newest tool results) go at the very end so only the tail changes.
     """
+    import json
     import os
 
     from harness.agent.workspace import load_context_paths, load_workspace_rules, resolve_workspace
@@ -313,6 +369,10 @@ def build(store, bot: str, model_window: int = 0, model=None, workspace: str | N
         _WORKSPACE_RULES += load_context_paths(extra)
 
     budget = _budget_chars(model_window)
+    schema_reserve = 0
+    if tools:
+        tools = cap_schemas(tools, model_window)
+        schema_reserve = len(json.dumps(tools))
     used = 0
     messages: list[dict] = []
     keep_turns = _adaptive_keep_turns(model_window)
@@ -374,6 +434,10 @@ def build(store, bot: str, model_window: int = 0, model=None, workspace: str | N
     recent = list(reversed(store.messages(limit=keep_turns * 2)))
     recent = _compress(recent)
     remaining = budget - used
+    if schema_reserve:
+        # The schema share never takes the whole room the prefix leaves: as in fit(), the
+        # turns keep at least half of what is left, so a small window still carries them.
+        remaining = max(remaining - schema_reserve, max(remaining, 0) // 2)
     kept: list[dict] = []
     for message in recent:
         msg_len = len(message["text"])
