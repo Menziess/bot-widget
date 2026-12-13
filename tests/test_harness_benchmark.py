@@ -54,25 +54,33 @@ class TestAsyncTasks(unittest.IsolatedAsyncioTestCase):
                         + result["reason"])
 
 
-class TestSyncTasks(unittest.TestCase):
-    """Sync tasks (D, E) return the expected ok values."""
+class TestCompactTasks(unittest.IsolatedAsyncioTestCase):
+    """Compact tasks (D, E) run through the agent loop and measure path_steps + usage."""
 
-    def test_d_compact_without_summary_passes(self):
+    async def test_d_compact_without_summary_passes(self):
         """D: without a summary, older turns are kept via BACKGROUND extract — ok must be True."""
-        result = benchmark._run_sync_task("compact_without_summary",
-                                          benchmark.task_compact_without_summary)
+        result = await benchmark._run_async_task("compact_without_summary",
+                                                benchmark.task_compact_without_summary)
         self.assertTrue(result["ok"],
                         "compact_without_summary should keep older turns via BACKGROUND")
         self.assertIn("id", result)
         self.assertIn("reason", result)
+        self.assertEqual(result["path_steps"], 1,
+                         "D should run one model step through the agent loop")
+        self.assertGreater(result["input_tokens"], 0,
+                           "D should record usage from the turn it ran")
 
-    def test_e_compact_with_summary_passes(self):
+    async def test_e_compact_with_summary_passes(self):
         """E: with a summary that preserves the fact, ok should be True."""
-        result = benchmark._run_sync_task("compact_with_summary",
-                                          benchmark.task_compact_with_summary)
+        result = await benchmark._run_async_task("compact_with_summary",
+                                                benchmark.task_compact_with_summary)
         self.assertTrue(result["ok"],
                         "compact_with_summary should keep 'SILVER-ORCHID-7' "
                         "via the summary")
+        self.assertEqual(result["path_steps"], 1,
+                         "E should run one model step through the agent loop")
+        self.assertGreater(result["input_tokens"], 0,
+                           "E should record usage from the turn it ran")
 
 
 class TestSummary(unittest.TestCase):

@@ -50,11 +50,13 @@ class ScriptModel:
         }
         self.ready_calls = 0
         self.reply = None
+        self.seen = []  # the messages every request carried, for checks on what the model got
 
     def ready(self):
         self.ready_calls += 1
 
     def stream(self, messages, tools=None, stop=None, opened=None):
+        self.seen.append(list(messages))  # fit() mutates in place, so keep a copy of this request
         step = self.scripts.pop(0)
         if opened is not None and self.reply is not None:
             opened(self.reply)
@@ -69,7 +71,8 @@ class ScriptModel:
             yield event
 
     def complete(self, messages):
-        if isinstance(self.scripts[-1], BaseException):
+        # A background summary runs after the turn consumed every script.
+        if self.scripts and isinstance(self.scripts[-1], BaseException):
             raise self.scripts.pop()
         return ""
 
@@ -137,25 +140,6 @@ async def _run_async_task(name, runner):
                         reason=reason, elapsed=elapsed, extra=extra)
 
 
-def _run_sync_task(name, runner):
-    """Run a sync task and return a metric dict."""
-    start = time.monotonic()
-    try:
-        result = runner()
-    except Exception as exc:
-        elapsed = (time.monotonic() - start) * 1000
-        return _make_result(name, ok=False, answer="", path_steps=0,
-                            reason=str(exc)[:200], elapsed=elapsed)
-    elapsed = (time.monotonic() - start) * 1000
-    ok = result.get("ok", False)
-    answer = result.get("answer", "")
-    path_steps = result.get("path_steps", 0)
-    reason = result.get("reason", "") or ("check did not pass" if not ok else "")
-    extra = {k: result[k] for k in _USAGE_COLUMNS if k in result}
-    return _make_result(name, ok=ok, answer=answer, path_steps=path_steps,
-                        reason=reason, elapsed=elapsed, extra=extra)
-
-
 def _make_result(name, ok, answer, path_steps, reason, elapsed, extra=None):
     """Build one task's metric dict. *extra* may override measured fields (live mode)."""
     row = {
@@ -175,14 +159,6 @@ def _make_result(name, ok, answer, path_steps, reason, elapsed, extra=None):
             if key in extra and extra[key] is not None:
                 row[key] = extra[key]
     return row
-
-
-async def _run_task(name, runner, is_async=True):
-    """Dispatch to the right runner type."""
-    if is_async:
-        return await _run_async_task(name, runner)
-    else:
-        return _run_sync_task(name, runner)
 
 
 # ── Task runners ───────────────────────────────────────────────────────
@@ -268,11 +244,12 @@ async def task_topic_switch_recall():
         shutil.rmtree(folder, True)
 
 
-def task_compact_without_summary():
-    """D: long thread, no summary, the unique fact should still appear in context.
+async def task_compact_without_summary():
+    """D: long thread, no summary, the unique fact should still reach the model.
 
     H4 fixed this: older turns are now kept as a BACKGROUND extract when no summary
-    exists yet, so nothing vanishes between turns.
+    exists yet, so nothing vanishes between turns. The turn runs through the agent
+    loop; ok when the fact is in the messages the model actually received.
     """
     folder = tempfile.mkdtemp()
     try:
@@ -282,19 +259,31 @@ def task_compact_without_summary():
             store.add("user", f"Filler question {i}?")
             store.add("bot", f"Filler answer {i}.")
         # No summary is set.
-        context = build(store, "Bench")
-        context_text = " ".join(m.get("content", "") for m in context)
-        ok = "SILVER-ORCHID-7" in context_text
-        return {"ok": ok, "answer": "", "path_steps": 0,
-                "reason": "" if ok else "older turns dropped before summary exists"}
+        model = ScriptModel([
+            [("text", "SILVER-ORCHID-7."),
+             ("usage", {"prompt_tokens": 15, "completion_tokens": 6,
+                        "prompt_tokens_details": {"cached_tokens": 3}})]
+        ])
+        agent = LeanAgent("Bench", model, folder=folder, tools=Tools("", workspace=folder))
+        session = (await agent.new_session(".")).session_id
+        agent.stores[session] = store
+        answer, path_steps = await _run_turn(agent, session,
+                                              "What is the special token I asked you to remember?")
+        sent = " ".join(m.get("content", "") for msgs in model.seen for m in msgs)
+        ok = "SILVER-ORCHID-7" in sent
+        return {"ok": ok, "answer": answer, "path_steps": path_steps,
+                "reason": "" if ok else "older turns dropped before summary exists",
+                **_usage_of(folder)}
     finally:
+        store.close()  # the background summary may still hold the store; close before the folder goes
         shutil.rmtree(folder, True)
 
 
-def task_compact_with_summary():
+async def task_compact_with_summary():
     """E: same seed, but a summary preserves the unique fact.
 
-    ok iff context.build contains the fact (in summary or messages).
+    The turn runs through the agent loop; ok when the fact is in the messages the
+    model actually received (in the summary or the kept turns).
     """
     folder = tempfile.mkdtemp()
     try:
@@ -304,12 +293,23 @@ def task_compact_with_summary():
             store.add("user", f"Filler question {i}?")
             store.add("bot", f"Filler answer {i}.")
         store.set_summary("The user said SILVER-ORCHID-7 is the special token.")
-        context = build(store, "Bench")
-        context_text = " ".join(m.get("content", "") for m in context)
-        ok = "SILVER-ORCHID-7" in context_text
-        return {"ok": ok, "answer": "", "path_steps": 0,
-                "reason": "" if ok else "fact dropped even with summary"}
+        model = ScriptModel([
+            [("text", "SILVER-ORCHID-7."),
+             ("usage", {"prompt_tokens": 15, "completion_tokens": 6,
+                        "prompt_tokens_details": {"cached_tokens": 3}})]
+        ])
+        agent = LeanAgent("Bench", model, folder=folder, tools=Tools("", workspace=folder))
+        session = (await agent.new_session(".")).session_id
+        agent.stores[session] = store
+        answer, path_steps = await _run_turn(agent, session,
+                                              "What is the special token I asked you to remember?")
+        sent = " ".join(m.get("content", "") for msgs in model.seen for m in msgs)
+        ok = "SILVER-ORCHID-7" in sent
+        return {"ok": ok, "answer": answer, "path_steps": path_steps,
+                "reason": "" if ok else "fact dropped even with summary",
+                **_usage_of(folder)}
     finally:
+        store.close()  # the background summary may still hold the store; close before the folder goes
         shutil.rmtree(folder, True)
 
 
@@ -381,23 +381,22 @@ def _summary(tasks):
 
 # ── Task registry ──────────────────────────────────────────────────────
 
-# Each entry is (name, runner, is_async).
+# Each entry is (name, runner).
 TASKS = [
-    ("short_answer", task_short_answer, True),
-    ("tool_read", task_tool_read, True),
-    ("topic_switch_recall", task_topic_switch_recall, True),
-    ("compact_without_summary", task_compact_without_summary, False),
-    ("compact_with_summary", task_compact_with_summary, False),
-    ("many_tool_calls", task_many_tool_calls, True),
+    ("short_answer", task_short_answer),
+    ("tool_read", task_tool_read),
+    ("topic_switch_recall", task_topic_switch_recall),
+    ("compact_without_summary", task_compact_without_summary),
+    ("compact_with_summary", task_compact_with_summary),
+    ("many_tool_calls", task_many_tool_calls),
 ]
 
 
 async def run_all():
     """Run every task in the suite and return the full report dict."""
     results = []
-    for name, runner, is_async in TASKS:
-        result = await _run_task(name, runner, is_async)
-        results.append(result)
+    for name, runner in TASKS:
+        results.append(await _run_async_task(name, runner))
     return {"suite": "h2", "mode": "scripted", "tasks": results, "summary": _summary(results)}
 
 
