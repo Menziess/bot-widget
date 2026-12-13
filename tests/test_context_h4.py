@@ -358,8 +358,8 @@ class TestCompressOldToolResults(unittest.TestCase):
 
 
 class TestWriteTimeStub(unittest.TestCase):
-    """A large tool result is stubbed at write time: the session keeps a stub of at most 120
-    characters and a pointer to the spill file; the full output never goes into the store."""
+    """A large tool result is stubbed at write time: the session keeps 120 characters besides
+    the spill path; the full output never goes into the store."""
 
     def _store(self):
         folder = tempfile.mkdtemp()
@@ -378,14 +378,36 @@ class TestWriteTimeStub(unittest.TestCase):
         shown = LeanAgent._note_tool(store, "shell", "ok", "head " + "x" * 20000 + " tail")
         kept = store.tool_results()
         self.assertEqual(len(kept), 1)
-        self.assertLessEqual(len(kept[0]["shown"]), 120,
-                             "what the next turn replays must be a short stub")
-        self.assertLessEqual(len(kept[0]["full"]), 120,
+        self.assertTrue(kept[0]["shown"].startswith("head"))
+        self.assertTrue(kept[0]["shown"].endswith(kept[0]["path"]))
+        self.assertLessEqual(len(kept[0]["shown"]) - len(kept[0]["path"]), 120,
+                             "what the next turn replays, apart from the path, must be a short stub")
+        self.assertLessEqual(len(kept[0]["full"]) - len(kept[0]["path"]), 120,
                              "the full output must not be carried into the store")
         self.assertIn(kept[0]["path"], kept[0]["shown"],
                       "the stub points at the spill file that holds the whole output")
         self.assertGreater(len(shown), 120,
                            "the model still sees the head and tail in this turn")
+
+    def test_a_long_spill_path_still_keeps_a_head(self):
+        """Should keep a head of the output when the spill directory is longer than the stub budget.
+
+        macOS puts temp files under a long /var/folders path. Counting that path against the
+        120 left the stored line with no head, and longer than 120.
+        """
+        from harness.agent.agent import TOOL_WRITE_STUB, LeanAgent
+        store = self._store()
+        long = os.path.join(os.environ["HARNESS_SPILL_DIR"], "p" * 80)
+        os.makedirs(long)
+        os.environ["HARNESS_SPILL_DIR"] = long
+        LeanAgent._note_tool(store, "shell", "ok", "head " + "x" * 20000 + " tail")
+        kept = store.tool_results()
+        path = kept[0]["path"]
+        self.assertGreater(len(path), TOOL_WRITE_STUB)
+        self.assertTrue(kept[0]["shown"].startswith("head"))
+        self.assertTrue(kept[0]["shown"].endswith(path))
+        self.assertLessEqual(len(kept[0]["shown"]) - len(path), TOOL_WRITE_STUB)
+        self.assertGreater(len(kept[0]["shown"]), TOOL_WRITE_STUB)
 
     def test_small_results_are_stored_whole(self):
         """A result that does not spill is stored as it always was."""

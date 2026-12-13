@@ -1474,9 +1474,12 @@ class LeanAgent:
         store.add("tool", text, call_id=call_id)
         if outcome == "ok" and isinstance(answer, str) and answer:
             if path:
-                note = f"… Full output: {path}"
-                head = " ".join(shown[:max(0, TOOL_WRITE_STUB - len(note) - 1)].split())
-                stub = f"{head} {note}".strip()
+                # The path length follows the temp dir (short under /tmp, long on macOS).
+                # Budget the head against the fixed label so the path is kept whole.
+                label = "… Full output: "
+                note = f"{label}{path}"
+                head = " ".join(shown[:max(0, TOOL_WRITE_STUB - len(label) - 1)].split())
+                stub = f"{head} {note}".strip() if head else note
                 store.add_tool_result(name, stub, stub, path)
             else:
                 store.add_tool_result(name, shown, answer, path)

@@ -92,7 +92,10 @@ class AgentStubsLargeResults(_SpillEnv, unittest.IsolatedAsyncioTestCase):
         self.assertLess(len(shown), 1300)
         self.assertTrue(shown.startswith("A") and shown.endswith("Z"))
         kept = store.tool_results()
-        self.assertLessEqual(len(kept[0]["shown"]), 120)
+        # The path is extra: a long macOS temp dir used to push the whole line past 120 and drop the head.
+        self.assertTrue(kept[0]["shown"].startswith("A"))
+        self.assertTrue(kept[0]["shown"].endswith(kept[0]["path"]))
+        self.assertLessEqual(len(kept[0]["shown"]) - len(kept[0]["path"]), 120)
         self.assertEqual(kept[0]["full"], kept[0]["shown"], "the full output is not carried into the store")
         self.assertTrue(os.path.exists(kept[0]["path"]))
         with open(kept[0]["path"]) as fh:
