@@ -53,6 +53,13 @@ class TestAsyncTasks(unittest.IsolatedAsyncioTestCase):
                         "many_tool_calls should run 12 tool calls in one turn: "
                         + result["reason"])
 
+    async def test_g_tool_specs_trim_passes(self):
+        """G: the request carries only the tools the turn names; the schemas are smaller than the baseline."""
+        result = await benchmark._run_async_task("tool_specs_trim",
+                                                benchmark.task_tool_specs_trim)
+        self.assertTrue(result["ok"],
+                        "tool_specs_trim should trim the request's tool list: " + result["reason"])
+
 
 class TestCompactTasks(unittest.IsolatedAsyncioTestCase):
     """Compact tasks (D, E) run through the agent loop and measure path_steps + usage."""
@@ -117,14 +124,14 @@ class TestRunAll(unittest.IsolatedAsyncioTestCase):
         report = await benchmark.run_all()
         self.assertEqual(report["suite"], "h2")
         self.assertEqual(report["mode"], "scripted")
-        self.assertEqual(len(report["tasks"]), 6)
+        self.assertEqual(len(report["tasks"]), 7)
         self.assertIn("summary", report)
         summary = report["summary"]
         self.assertIsInstance(summary["passed"], int)
         self.assertIsInstance(summary["failed"], int)
 
     async def test_run_all_expected_ok_values(self):
-        """A, B, C, D, E all pass — H4 fixed compact_without_summary."""
+        """A through G all pass — H4 fixed compact_without_summary."""
         report = await benchmark.run_all()
         by_id = {t["id"]: t["ok"] for t in report["tasks"]}
         self.assertTrue(by_id["short_answer"])
@@ -133,6 +140,7 @@ class TestRunAll(unittest.IsolatedAsyncioTestCase):
         self.assertTrue(by_id["compact_without_summary"])
         self.assertTrue(by_id["compact_with_summary"])
         self.assertTrue(by_id["many_tool_calls"])
+        self.assertTrue(by_id["tool_specs_trim"])
 
     async def test_run_all_reports_cached_tokens(self):
         """The scripted tasks read the agent's usage line, so the cached column is non-zero.
@@ -169,7 +177,7 @@ class TestCLI(unittest.TestCase):
             with open(path) as fh:
                 report = json.load(fh)
             self.assertEqual(report["suite"], "h2")
-            self.assertEqual(len(report["tasks"]), 6)
+            self.assertEqual(len(report["tasks"]), 7)
             self.assertIn("summary", report)
         finally:
             os.unlink(path)

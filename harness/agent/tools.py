@@ -32,6 +32,19 @@ _TRIMMED = {
        for action in ("click", "scroll", "type", "key", "drag", "window")},
 }
 
+# The last tools used keep their spec across turns, so a follow-up does not lose them.
+_RECENT_KEEP = 4
+
+# Words shorter than this name no tool: "me", "run", "sh" are stopwords and filename fragments,
+# and a match on them once dropped shell from the turn that needed to run a command.
+_MIN_WORD = 4
+
+
+def _words(text: str) -> set[str]:
+    """The long-enough lowercase words of a text; a tool name splits on its underscores, so one
+    helper reads both sides of the match."""
+    return {word for word in re.findall(r"[a-z]+", (text or "").lower()) if len(word) >= _MIN_WORD}
+
 
 class ToolError(Exception):
     """The tool could not do what was asked; the reason goes back to the model as text."""
@@ -337,6 +350,8 @@ class Tools:
         self.permission = permission
         self.hidden: set[str] = set()  # tools the model is not offered right now, for the skill that runs
         self.used: set[str] = set()  # tools that ran correctly this turn: their shape is in the conversation, so the request drops the schema
+        self.query = ""  # the current turn's words, for specs(turn)'s trim
+        self.recent: list[str] = []  # the last tools used, kept across turns so a follow-up does not lose them
         self._specs: list[dict] | None = None  # cached tool-spec list, rebuilt when the tool set changes
         self._edit = None  # EditStore for undo
         self._stack = AsyncExitStack()
@@ -444,21 +459,43 @@ class Tools:
     def find(self, name: str) -> Tool | None:
         return None if name in self.hidden else self.tools.get(name)
 
-    def specs(self) -> list[dict]:
+    def specs(self, turn=None) -> list[dict]:
+        """The tool specs a request carries.
+
+        With a turn the list is trimmed to what the turn's words need: a tool stays when one of the
+        words of its name (four letters or more) appears in the user's message, or when the tool is
+        among the last used. A turn that names no tool, a skill, and a finished job's notice keep
+        every spec: a brief may need any tool, and a notice is not the user's words. Without a turn
+        the cached list is returned, so the steps of one turn carry the same tools.
+        """
+        if turn is not None:
+            text = turn.user_text or ""
+            self.query = "" if turn.skill_on or text.startswith(TOOL_OUTPUT) else text
+            self._specs = None  # the turn changed: rebuild the trimmed list
         if self._specs is not None:
             return self._specs
+        full = self._all_specs()
+        words = _words(self.query)
+        kept = [spec for spec in full
+                if not words or _words(spec["function"]["name"]) & words
+                or spec["function"]["name"] in self.recent]
+        self._specs = kept or full
+        return self._specs
+
+    def _all_specs(self) -> list[dict]:
         # Sort by name so the list is byte-identical between turns regardless of registration order.
-        self._specs = sorted(
+        return sorted(
             (tool.spec() for tool in self.tools.values()
              if tool.name not in self.hidden and tool.name not in self.used),
             key=lambda s: s["function"]["name"],
         )
-        return self._specs
 
     def mark_used(self, name: str) -> None:
         """A tool ran correctly this turn; the model still sees its shape in the conversation, so the request
         stops carrying its schema. A failed run keeps its schema."""
         self.used.add(name)
+        self.recent.append(name)
+        self.recent[:] = self.recent[-_RECENT_KEEP:]  # only the last few stay
         self._specs = None  # invalidate cache
 
     def reset_used(self) -> None:

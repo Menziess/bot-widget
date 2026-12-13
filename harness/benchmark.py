@@ -8,6 +8,7 @@ C  topic_switch_recall  – two user facts in one store, then ask for one back.
 D  compact_without_summary – long thread without a summary: the unique fact is in context.
 E  compact_with_summary  – same seed but a summary preserves the unique fact.
 F  many_tool_calls       – one turn makes twelve tool calls: the spec cache survives every step.
+G  tool_specs_trim       – a turn that names one tool pays for that schema only.
 
 Run
 ---
@@ -51,12 +52,14 @@ class ScriptModel:
         self.ready_calls = 0
         self.reply = None
         self.seen = []  # the messages every request carried, for checks on what the model got
+        self.tool_seen = []  # the tool schemas every request carried, for checks on the trim
 
     def ready(self):
         self.ready_calls += 1
 
     def stream(self, messages, tools=None, stop=None, opened=None):
         self.seen.append(list(messages))  # fit() mutates in place, so keep a copy of this request
+        self.tool_seen.append(tools or [])
         step = self.scripts.pop(0)
         if opened is not None and self.reply is not None:
             opened(self.reply)
@@ -352,6 +355,38 @@ async def task_many_tool_calls():
         shutil.rmtree(folder, True)
 
 
+async def task_tool_specs_trim():
+    """G: a turn that names one tool pays for that tool's schema only.
+
+    The request's tool list is trimmed to the tools the turn's words name, so a
+    read turn carries read_file and not the browser or desktop tools. The task
+    measures the saving: the estimated tokens of the request's tool definitions
+    against every builtin's definitions. ok when the named tool is offered, an
+    unrelated one is not, and the schemas are smaller than the baseline.
+    """
+    folder = tempfile.mkdtemp()
+    try:
+        model = ScriptModel([
+            [("text", "The note says hello."),
+             ("usage", {"prompt_tokens": 10, "completion_tokens": 5,
+                        "prompt_tokens_details": {"cached_tokens": 2}})]
+        ])
+        tools = Tools("", workspace=folder)
+        agent = LeanAgent("Bench", model, folder=folder, tools=tools)
+        session = (await agent.new_session(".")).session_id
+        baseline = estimate(json.dumps(tools.specs()))  # every builtin, before the turn trims
+        answer, path_steps = await _run_turn(agent, session, "Read note.txt and tell me what is in it")
+        requested = model.tool_seen[0] if model.tool_seen else []
+        offered = {spec["function"]["name"] for spec in requested}
+        saved = baseline - estimate(json.dumps(requested))
+        ok = "read_file" in offered and "browser_tabs" not in offered and saved > 0
+        return {"ok": ok, "answer": answer, "path_steps": path_steps,
+                "reason": "" if ok else f"tool schemas not trimmed (saved {saved} tokens)",
+                **_usage_of(folder)}
+    finally:
+        shutil.rmtree(folder, True)
+
+
 # ── Summary computation ────────────────────────────────────────────────
 
 def _median(values):
@@ -389,6 +424,7 @@ TASKS = [
     ("compact_without_summary", task_compact_without_summary),
     ("compact_with_summary", task_compact_with_summary),
     ("many_tool_calls", task_many_tool_calls),
+    ("tool_specs_trim", task_tool_specs_trim),
 ]
 
 

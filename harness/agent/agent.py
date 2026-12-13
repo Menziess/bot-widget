@@ -565,7 +565,7 @@ class LeanAgent:
                 await asyncio.to_thread(self.model.ready)
                 self._checked = True
             messages = context.build(store, self.bot, model=self.model, workspace=self._workspace,
-                                     tools=self.tools.specs())
+                                     tools=self.tools.specs(turn))
             await self._usage(session_id, store)
             for _step in range(max_steps):
                 steps += 1
@@ -658,7 +658,7 @@ class LeanAgent:
                         store.set("summary", summary.strip())
                         # Rebuild the message list with the condensed history.
                         messages = context.build(store, self.bot, model=self.model, workspace=self._workspace,
-                                                 tools=self.tools.specs())
+                                                 tools=self.tools.specs(turn))
                         # Retry once.
                         step = await self._step_or_retry_stall(session_id, store, messages, usage, governor.nudged, required)
                         cancelled = cancelled or step.cancelled

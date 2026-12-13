@@ -334,7 +334,7 @@ class TestUsedToolSchemaDropped(unittest.IsolatedAsyncioTestCase):
         self.assertIn("list_dir", first)
         self.assertNotIn("read_file", second, "a tool that ran drops its schema for the rest of the turn")
         self.assertNotIn("list_dir", second)
-        self.assertIn("write_file", second, "tools that did not run stay offered")
+        self.assertIn("memory_read", second, "a tool the turn's words name stays offered though it did not run")
 
     async def test_a_failed_tool_keeps_its_schema(self):
         os.environ["HARNESS_WORKSPACE"] = "off"
