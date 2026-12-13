@@ -475,6 +475,9 @@ def build(store, bot: str, model_window: int = 0, model=None, workspace: str | N
         messages.append({"role": "user", "text": "Tool outcomes:\n" + "\n".join(pending)})
 
     # ── Per-turn tail: reminder ────────────────────────────────────
+    # Everything before this point is the stable prefix: it carries cache: True so the
+    # provider caches it; the tail below changes per turn and stays unmarked.
+    tail_start = len(messages)
     reminder = store.get("reminder")
     if reminder:
         _push("system", reminder)
@@ -503,8 +506,9 @@ def build(store, bot: str, model_window: int = 0, model=None, workspace: str | N
     # user turn because a system message is pulled to the front and would not be the thing to answer.
     roles = {"system": "system", "user": "user", "bot": "assistant", "assistant": "assistant",
              "notice": "user"}
-    return _coalesce_runs([{"role": roles[message["role"]], "content": message["text"]}
-                           for message in messages])
+    return _coalesce_runs([{"role": roles[message["role"]], "content": message["text"],
+                            **({"cache": True} if index < tail_start else {})}
+                           for index, message in enumerate(messages)])
 
 
 def _coalesce_runs(messages: list[dict]) -> list[dict]:

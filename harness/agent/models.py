@@ -34,11 +34,18 @@ def coalesce_system_messages(messages: list[dict]) -> list[dict]:
     covered. System texts stay system (not rewritten as user notes) and keep their order, joined
     with a blank line. The input list is not changed, so a turn that is still appending tool
     results keeps its own copy.
+
+    The cache flag rides along: the merged system message keeps cache: True only when every
+    merged system message carried it, because per-turn text (a reminder, newest tool results)
+    merged in would change the merged text on every turn, and a changing prefix is not worth
+    caching.
     """
     texts: list[str] = []
     rest: list[dict] = []
+    stable = True
     for message in messages:
         if message.get("role") == "system":
+            stable = stable and bool(message.get("cache"))
             content = message.get("content") or ""
             if content:
                 texts.append(content)
@@ -46,7 +53,10 @@ def coalesce_system_messages(messages: list[dict]) -> list[dict]:
             rest.append(message)
     if not texts:
         return list(rest)
-    return [{"role": "system", "content": "\n\n".join(texts)}, *rest]
+    merged = {"role": "system", "content": "\n\n".join(texts)}
+    if stable:
+        merged["cache"] = True
+    return [merged, *rest]
 
 
 def http_error(error: urllib.error.HTTPError, key: str = "") -> ModelError:
