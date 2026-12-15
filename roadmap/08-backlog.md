@@ -44,7 +44,7 @@ Where in the code: the system prompt in `harness/agent/context.py` (the instruct
 
 Smallest first step: change that one sentence so a question whether the bot can see or read something (an open tab, a window, a file) means: call the matching tool now (`browser_tabs` / `browser_read` for a tab, `accessibility` for a window, `read_file` for a file) and answer with what it shows, briefly. Tests: in `tests/test_context.py`, the built system prompt carries the new rule and no longer sends every see/read question to the working folder only; the stable-prefix tests stay green. The live benchmark gate shows whether it costs steps.
 
-- [ ] **Kun je X zien/lezen means use the tool** (feature) See this section.
+- [-] **Kun je X zien/lezen means use the tool** (feature) See this section. _(given-up 2026-12-15 after 3 tries: gate: DROP passed 43->41/25 mean steps 37.4->33.4 mean input_tokens 132880->125322 (5+5 alternating; feature: at most one extra fail, mean tokens and steps up a)_
 
 ### 2. Words glued together with a capital mid-word
 
