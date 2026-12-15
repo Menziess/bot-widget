@@ -70,6 +70,26 @@ class StaticSystemPrefix(unittest.TestCase):
         self.assertEqual(sent[0]["content"], "\n\n".join(self._systems(built)))
 
 
+class SeeReadQuestionMeansTool(unittest.TestCase):
+    """'Kun je X zien/lezen' is a request to use the tool, not to explain or search the folder."""
+
+    def setUp(self):
+        self.dir = tempfile.mkdtemp()
+        self.addCleanup(shutil.rmtree, self.dir, True)
+        self.store = SessionStore(self.dir)
+        self.addCleanup(self.store.close)
+
+    def test_the_prompt_sends_a_see_or_read_question_to_the_matching_tool(self):
+        text = context.build(self.store, "Ada")[0]["content"]
+        self.assertIn("kun je X zien/lezen", text)
+        self.assertIn("call the matching tool now", text)
+        self.assertIn("browser_tabs", text)
+        self.assertIn("browser_read", text)
+        self.assertIn("accessibility", text)
+        self.assertIn("read_file", text)
+        self.assertNotIn("look in the working folder first", text)
+
+
 class PrefixCacheable(unittest.TestCase):
     """build_prefix() is the cacheable part of the request."""
 
