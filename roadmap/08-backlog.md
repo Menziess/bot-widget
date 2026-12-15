@@ -164,3 +164,51 @@ Stefan's interaction preferences of 2026-11-30 include: smooth drag into and out
 Source: Stefan, 2026-11-30, in General's notes.
 
 Status: unclear.
+
+## Stefan's points, 2026-12-15: Skydive features
+
+Source: Stefan, 2026-12-15 (t1588u): research OpenAI Skydive and give bot-widget the same features: speech, computer use, instant arbitrary widgets shown on the desktop, and very fast responses, possibly together with a decision/Jev model.
+
+What Skydive is (launched 2026-12-14 in the ChatGPT desktop app for macOS, from the team of Sky, which OpenAI bought in October 2025): you speak or type, and it sees the screen and clicks, types and scrolls in your apps in real time. Sources: https://openai.com/index/meet-skydive/ , https://learn.chatgpt.com/docs/features/skydive , https://help.openai.com/en/articles/20001745-using-skydive-on-your-mac , https://venturebeat.com/orchestration/openai-unveils-skydive-a-persistent-audio-visual-agent-that-controls-your-entire-computer-by-voice-in-near-realtime . OpenAI says the speed comes from one model, GPT-6.1 Terra, that gets a live video feed of the whole desktop instead of screenshot round trips, and your voice as streamed audio tokens; it publishes no separate small router or decision model. A small decision model in front is Stefan's own idea (he asked on 2026-12-03 to look at a Qwen decision/classifier model in the Jev category, which must not replace the main chat model).
+
+Local first: every item runs on the local model on the PC where it can (the local server at http://127.0.0.1:8080/v1). Quality stays ahead of speed, except where an item says speed is the goal. Measure before and after.
+
+### 9. Speech: talk to the bot and hear it answer
+
+Skydive: voice or typing, switchable in one session (Cmd+D); in voice mode the microphone audio goes straight into the model as audio tokens, and it can start on the first step while you are still talking (sources above).
+
+bot-widget today: no speech input or output. The "speech bubble" in the code is only the chat bubble. The PC has `pw-record` and `arecord`; no speech model (whisper, vosk, piper) is installed. The widget depends on PySide6-Essentials only, which has no QtMultimedia.
+
+Smallest first step: measure whether the local server accepts audio input (`/props` modalities, with the API key), without changing the server. If it does not, try a small local speech-to-text model that turns a push-to-talk recording into text for the existing input field, and record its size, VRAM and word error on a few Dutch and English sentences. Tests: a recorded wav becomes the text sent to the bot; a failed transcription shows an error and sends nothing; typed input is unchanged. Spoken answers (text to speech) come after that.
+
+Status: open.
+
+### 10. Computer use at Skydive speed (extends "Desktop computer use" in 05-roadmap.md)
+
+Skydive: sees the screen as live video, clicks, types and scrolls across apps, starts before you finish speaking, and can be steered mid-task; moving your mouse or typing takes over; Stop, or Esc twice, ends it (sources above).
+
+bot-widget today: the pointer and keyboard tools exist (`computer_click`, `computer_scroll`, `computer_type`, `computer_key`, `computer_drag`, `computer_window`, each behind Accept), plus a read-only `accessibility` tool. On Stefan's PC the session is Wayland and `xdotool`, `ydotool`, `wtype` and `wmctrl` are all missing, so a global click says so and does nothing. `/dev/uinput` is `root:root` 0660, so writing to it would need a permission change by Stefan. AT-SPI lists app names only; there is no control tree, no screen capture for the model, and no "see what changed". The open Linux and Windows items and "Do what a user does" stay in [05-roadmap.md](05-roadmap.md); this item does not repeat them.
+
+Smallest first step: a read-only measurement on Linux: time from a request to the first computer action and per action, with the accessibility tree as the view and a screenshot only as fallback (the 2026-11-21 design). Record what blocks input on Wayland and list the options for Stefan (for example installing `ydotool` or a uinput rule, both need his ok) instead of installing anything. Tests: the timing is logged per action; a blocked backend reports the reason; approvals still ask for every pointer or keyboard action.
+
+Status: open.
+
+### 11. Instant widgets on the desktop: the bot draws or shows UI on screen
+
+Skydive: answers with on-screen text, drawings, pointers and annotations on an overlay above your apps, for example circling where to click; you can ask it to change text or background colour, and clear a drawing by asking or with its X (sources above). The sources show text, drawings and annotations; they do not show arbitrary interactive widgets.
+
+bot-widget today: the bots, the speech bubble and the thinking cloud are always-on-top overlay windows (`botwidget/qt_ui/bubble_window.py`, `face.py`), and the bubble renders markdown blocks (`botwidget/markdown.py`). There is no tool for the bot to put its own text, shape or panel anywhere on the screen.
+
+Smallest first step: one new tool that shows a short text note or a circle at a screen position in a click-through overlay window, and a way to clear it (command or X). Tests (offscreen): the tool shows the note at the given position; clear removes it; clicks pass through; a bad position or empty text is refused. Interactive panels (buttons, fields) come after that.
+
+Status: open.
+
+### 12. Very fast responses, possibly with a small decision model
+
+Skydive: action response 17x faster on Default and 26x on Fastest than the same model in existing ChatGPT computer use; about 2 minutes per OSWorld 2.1 task versus 11 minutes, at similar accuracy. OpenAI credits a rebuilt inference stack, the live video feed and streamed audio; safety checks run in two stages, a quick check first (sources above).
+
+bot-widget today: streamed answers, and the usage log records milliseconds to the first token. The lean-loop backlog has "Decision-graph controller skips model calls on known tool results" (pending), which saves model calls inside a turn; that is related but different. No decision/Jev model is wired in.
+
+Smallest first step: measure the baseline on the local model: time to first visible text and to the first action for a fixed set of short requests (chat, a lookup, a computer action). Then, only as a proposal to measure: a small local classifier (Jev category, or a small Qwen classifier) decides "answer directly / needs tools / needs computer use" and can give a short first reply, while the main model keeps doing the work. The GPU is nearly full (RTX 5070 Ti: 15246 of 16303 MiB used, about 14920 MiB by the Strata model server), so measure whether a second model fits, or runs on CPU, before proposing it. Tests: the baseline numbers are logged; a routed request reaches the same result as without routing; a wrong route falls back to the main model.
+
+Status: open.
