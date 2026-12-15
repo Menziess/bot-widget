@@ -260,6 +260,7 @@ class FaceWindow(QWidget):
     start_command = Signal(str)  # the bot asked for a slash command to be run, as if typed: on the UI thread
     wake = Signal()  # the agent has news (a message or a question): look now, from any thread
     grok_polled = Signal()  # Grok Bot was asked for new answers
+    reset_chat = Signal()  # forget the conversation, from any thread: runs reset on the UI thread
     stop_turn = Signal()  # stop the turn that is answering, from any thread: runs _stop_turn on the UI thread
 
     def __init__(self, agent_id: str, name: str,
@@ -386,6 +387,7 @@ class FaceWindow(QWidget):
         self.bubble.command.connect(self._menu_command)
         self.bubble.stop.connect(self._stop_turn)
         self.stop_turn.connect(self._stop_turn)
+        self.reset_chat.connect(self.reset)
         self._thinking = ThinkingRow(self)
 
         if spot:
