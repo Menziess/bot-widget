@@ -35,6 +35,11 @@ _TRIMMED = {
 # The last tools used keep their spec across turns, so a follow-up does not lose them.
 _RECENT_KEEP = 4
 
+# The tools that act on the machine stay offered whatever the words of a turn and after they ran: one
+# incidental word ("status" in a question about a ticket) once matched only git_status and left the bot
+# with no shell, and a shell that dropped after its first command left it calling edit three times.
+_CORE = {"shell", "read_file", "write_file", "edit", "list_dir", "search", "find_files"}
+
 # Words shorter than this name no tool: "me", "run", "sh" are stopwords and filename fragments,
 # and a match on them once dropped shell from the turn that needed to run a command.
 _MIN_WORD = 4
@@ -479,7 +484,7 @@ class Tools:
         With a turn the list is trimmed to what the turn's words need: a tool stays when one of the
         words of its name (four letters or more) appears in the user's message, or when the tool is
         among the last used. A turn that names no tool, a skill, and a finished job's notice keep
-        every spec: a brief may need any tool, and a notice is not the user's words. Without a turn
+        every spec: a brief may need any tool, and a notice is not the user's words. The core tools always stay. Without a turn
         the cached list is returned, so the steps of one turn carry the same tools.
         """
         if turn is not None:
@@ -490,9 +495,10 @@ class Tools:
             return self._specs
         full = self._all_specs()
         words = _words(self.query)
-        kept = [spec for spec in full
-                if not words or _words(spec["function"]["name"]) & words
-                or spec["function"]["name"] in self.recent]
+        named = [spec for spec in full
+                 if not words or _words(spec["function"]["name"]) & words
+                 or spec["function"]["name"] in self.recent]
+        kept = [spec for spec in full if spec in named or spec["function"]["name"] in _CORE] if named else []
         self._specs = kept or full
         return self._specs
 
@@ -500,7 +506,7 @@ class Tools:
         # Sort by name so the list is byte-identical between turns regardless of registration order.
         visible = []
         for tool in self.tools.values():
-            if tool.name in self.hidden or tool.name in self.used:
+            if tool.name in self.hidden or (tool.name in self.used and tool.name not in _CORE):
                 continue
             if tool.name == "ask_bot" and not _offer_ask_bot(tool):
                 continue

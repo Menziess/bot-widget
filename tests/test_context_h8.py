@@ -309,7 +309,7 @@ class RecordingModel(ScriptModel):
 class TestUsedToolSchemaDropped(unittest.IsolatedAsyncioTestCase):
     """A tool that ran correctly in a turn is not re-sent with its schema in that turn."""
 
-    async def test_used_tools_drop_from_the_next_request_of_the_turn(self):
+    async def test_core_tools_stay_offered_after_they_ran(self):
         os.environ["HARNESS_WORKSPACE"] = "off"
         self.addCleanup(os.environ.pop, "HARNESS_WORKSPACE", None)
         folder = tempfile.mkdtemp()
@@ -333,8 +333,8 @@ class TestUsedToolSchemaDropped(unittest.IsolatedAsyncioTestCase):
         first, second = model.tool_sets
         self.assertIn("read_file", first)
         self.assertIn("list_dir", first)
-        self.assertNotIn("read_file", second, "a tool that ran drops its schema for the rest of the turn")
-        self.assertNotIn("list_dir", second)
+        self.assertIn("read_file", second, "a core tool stays offered: the next step may need it again")
+        self.assertIn("list_dir", second)
         self.assertIn("memory_read", second, "a tool the turn's words name stays offered though it did not run")
 
     async def test_a_failed_tool_keeps_its_schema(self):
@@ -382,13 +382,15 @@ class TestToolsUsedSet(unittest.TestCase):
     def test_mark_used_drops_the_schema_and_reset_used_brings_it_back(self):
         tools = Tools()
         names = {spec["function"]["name"] for spec in tools.specs()}
-        self.assertIn("read_file", names)
-        tools.mark_used("read_file")
+        self.assertIn("vault_list", names)
+        tools.mark_used("vault_list")
         names = {spec["function"]["name"] for spec in tools.specs()}
-        self.assertNotIn("read_file", names)
+        self.assertNotIn("vault_list", names)
         self.assertIn("list_dir", names, "only the used tool drops")
+        tools.mark_used("read_file")
+        self.assertIn("read_file", {spec["function"]["name"] for spec in tools.specs()}, "a core tool stays")
         tools.reset_used()
-        self.assertIn("read_file", {spec["function"]["name"] for spec in tools.specs()})
+        self.assertIn("vault_list", {spec["function"]["name"] for spec in tools.specs()})
 
 
 if __name__ == "__main__":

@@ -48,6 +48,25 @@ class Builtins(unittest.TestCase):
                         "writes and shell must require permission")
 
 
+class CoreToolsStay(unittest.TestCase):
+    def test_an_incidental_word_does_not_leave_the_turn_without_a_shell(self):
+        from types import SimpleNamespace
+        folder = tempfile.mkdtemp()
+        self.addCleanup(shutil.rmtree, folder, True)
+        from harness.agent.workspace import EditStore, workspace_builtins
+        tools = Tools()
+        for tool in workspace_builtins(folder, EditStore()):
+            tools.add(tool)
+        turn = SimpleNamespace(user_text="Haal een Jira werkitem op en geef key en status.", skill_on=False)
+        names = {spec["function"]["name"] for spec in tools.specs(turn)}
+        self.assertIn("git_status", names)
+        self.assertNotIn("delete_file", names, "the turn is still trimmed")
+        tools.mark_used("shell")
+        self.assertLessEqual({"shell", "read_file", "write_file", "edit"}, names)
+        names = {spec["function"]["name"] for spec in tools.specs()}
+        self.assertIn("shell", names, "a shell that ran is offered again: the next command needs it")
+
+
 class SpecCache(unittest.TestCase):
     """Specs should be cached and only recomputed when hide() changes the set."""
 
