@@ -151,8 +151,10 @@ def _all_bots() -> list:
     bots = list(list_bots()) if source_enabled("openbot") else []
     if gbot_installed() and source_enabled("grokbot"):
         target = grokbot.target()
-        bots.append({"id": grokbot.face_id(target), "name": target, "threadId": None,
-                     "hue": None, "seed": grokbot.face_id(target), "status": "ready"})
+        # No grokbot_target means no single Grok face: a made-up name would be someone else's bot.
+        if target:
+            bots.append({"id": grokbot.face_id(target), "name": target, "threadId": None,
+                         "hue": None, "seed": grokbot.face_id(target), "status": "ready"})
     if hermesbot.is_hermes_installed() and source_enabled("hermesbot"):
         bots.append({"id": hermesbot.face_id(), "name": "Hermes Bot", "threadId": None,
                      "hue": None, "seed": hermesbot.face_id(), "status": "ready"})
@@ -372,7 +374,7 @@ class Faces(QObject):
         """
         target = grokbot.target()
         live = getattr(self, "live_avatar", None)
-        if live and self.grok_avatars.get(target) != live:
+        if target and live and self.grok_avatars.get(target) != live:
             self.grok_avatars[target] = live
             self._save()
         self.avatar = grokbot.pick_avatar(live, target, self.grok_avatars)

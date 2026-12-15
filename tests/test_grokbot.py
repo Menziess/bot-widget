@@ -474,11 +474,11 @@ class Sending(FakeGbot):
 
 
 class Target(unittest.TestCase):
-    """Should talk to the bot of widget.json, and to General without one."""
+    """Should talk to the bot named in widget.json, and to nobody when that key is absent."""
 
-    def test_the_bot_comes_from_widget_json_or_general(self):
+    def test_the_bot_comes_from_widget_json_or_is_blank(self):
         from unittest import mock
-        for saved, expected in (({}, "General"), ({"grokbot_target": "Team"}, "Team")):
+        for saved, expected in (({}, ""), ({"grokbot_target": "Team"}, "Team")):
             with self.subTest(expected=expected):
                 with mock.patch.object(grokbot, "widget_config", return_value=saved):
                     self.assertEqual(grokbot.target(), expected)

@@ -38,7 +38,9 @@ def serve(faces) -> ThreadingHTTPServer:
             if self.headers.get("Authorization") != f"Bearer {token}":
                 return self._reply(403, {"error": "bad token"})
             if bot == "":
-                return self._reply(200, {"bots": list(faces.faces)})
+                listed = [{"id": fid, "name": getattr(face, "bot_name", "") or fid}
+                          for fid, face in faces.faces.items()]
+                return self._reply(200, {"bots": list(faces.faces), "faces": listed})
             face = faces.faces.get(bot)
             if face is None or face.link is None:
                 return self._reply(404, {"error": f"no running bot {bot!r}", "bots": list(faces.faces)})
@@ -69,6 +71,14 @@ def serve(faces) -> ThreadingHTTPServer:
         json.dump({"port": server.server_address[1], "token": token}, fh)
     threading.Thread(target=server.serve_forever, daemon=True).start()
     return server
+
+
+def try_call(path: str, body: dict | None = None) -> dict | None:
+    """The widget's answer, or None when it is not there. Never exits the process."""
+    try:
+        return _call(path, body)
+    except SystemExit:
+        return None
 
 
 def _call(path: str, body: dict | None = None) -> dict:

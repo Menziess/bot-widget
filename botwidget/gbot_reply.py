@@ -1,8 +1,9 @@
-"""Ask a Grok Bot and bring the reply back into the widget chat that asked.
+"""Ask another bot and bring the reply back into the widget chat that asked.
 
-gbot send goes first. When it does not accept the message, the same question goes
-out through the wake webhook with a [reply:<id>] tag and one line that says how to
-answer. `botwidget reply <id> <text>` delivers that answer into the chat that asked,
+A bot of this widget gets the question in its own chat. A name listed in widget.json
+`outside_bots` is a Grok bot: gbot send goes first, and when that does not accept the
+message the same question goes out through the wake webhook with a [reply:<id>] tag.
+Any other name is refused. `botwidget reply <id> <text>` delivers a webhook answer
 the same way `botwidget ask` does. The thread is read only when `gbot doctor`
 reports gateway auth: without it, polling never sees the reply.
 """
@@ -17,7 +18,7 @@ import time
 import uuid
 
 from botwidget import grokbot, openbot
-from botwidget.config import named_text, widget_config
+from botwidget.config import UNLINKED_ID, named_text, widget_config
 
 try:
     import fcntl
@@ -110,8 +111,235 @@ def timeout_line(bot: str, timeout_s: float, correlation: str) -> str:
     return f"No reply from {bot} within {timeout_s:g}s (correlation {correlation})."
 
 
-def ask_bot(bot: str, text: str) -> str:
-    """Ask `bot` and return at once. The reply arrives in this chat later."""
+def outside_bots(config: dict | None = None) -> list[str]:
+    """Grok bot names listed in widget.json `outside_bots`. Absent, or anything else, is nobody."""
+    data = widget_config() if config is None else config
+    raw = data.get("outside_bots")
+    if not isinstance(raw, list):
+        return []
+    names = []
+    seen: set[str] = set()
+    for item in raw:
+        text = item.strip() if isinstance(item, str) else ""
+        if text and text.lower() not in seen:
+            seen.add(text.lower())
+            names.append(text)
+    return names
+
+
+def _keys(bots: list[dict]) -> set[str]:
+    keys: set[str] = set()
+    for bot in bots:
+        keys.add(bot["id"].lower())
+        keys.add(bot["name"].lower())
+    return keys
+
+
+def collect_faces(configured: list, running: list, origin: str) -> tuple[list[dict], dict | None]:
+    """Other bots of this widget, and this face when `origin` is one of them.
+
+    A Grok face is not one of them: that bot is reached only through `outside_bots`.
+    The placeholder face is not a bot.
+    """
+    by_id: dict[str, dict] = {}
+    order: list[str] = []
+    for bot in list(configured) + list(running):
+        if not isinstance(bot, dict):
+            continue
+        ident = str(bot.get("id") or "").strip()
+        if not ident or grokbot.is_grok(ident) or ident == UNLINKED_ID:
+            continue
+        name = str(bot.get("name") or "").strip() or ident
+        if ident not in by_id:
+            order.append(ident)
+            by_id[ident] = {"id": ident, "name": name}
+        elif by_id[ident]["name"] == ident and name != ident:
+            by_id[ident]["name"] = name
+    faces = [by_id[ident] for ident in order]
+    self_bot = next((bot for bot in faces if bot["id"] == origin), None)
+    return [bot for bot in faces if bot["id"] != origin], self_bot
+
+
+def _running_faces() -> list[dict]:
+    """Faces the widget is serving. Empty unless remote control is on.
+
+    That switch is the door a question goes through. With it off, the temp file of a
+    widget that happens to be running is not this bot's list (a test would see it too).
+    """
+    from botwidget.config import remote_control
+    if not remote_control():
+        return []
+    from botwidget import remote
+    data = remote.try_call("")
+    if not isinstance(data, dict):
+        return []
+    rows = data.get("faces")
+    if isinstance(rows, list):
+        found = []
+        for row in rows:
+            if not isinstance(row, dict) or not isinstance(row.get("id"), str) or not row["id"].strip():
+                continue
+            ident = row["id"].strip()
+            name = row.get("name")
+            label = name.strip() if isinstance(name, str) and name.strip() else ident
+            found.append({"id": ident, "name": label})
+        return found
+    found = []
+    for ident in data.get("bots") or []:
+        if isinstance(ident, str) and ident.strip():
+            ident = ident.strip()
+            found.append({"id": ident, "name": ident})
+    return found
+
+
+def split_roster() -> tuple[list[dict], list[str], dict | None]:
+    """(other bots of this widget, outside names, this face or None)."""
+    from botwidget import acplink
+    from botwidget.config import remote_control
+    configured = [{"id": bot["id"], "name": bot["name"]} for bot in acplink.configured_bots()]
+    running = _running_faces() if remote_control() else []
+    others, self_bot = collect_faces(configured, running, origin_of())
+    taken = _keys(others)
+    if self_bot:
+        taken |= _keys([self_bot])
+    outside = [name for name in outside_bots() if name.lower() not in taken]
+    return others, outside, self_bot
+
+
+def _label(bot: dict, bots: list[dict]) -> str:
+    name = bot["name"] or bot["id"]
+    same = [other for other in bots if (other["name"] or other["id"]).lower() == name.lower()]
+    if len(same) > 1:
+        return f"{name} ({bot['id']})"
+    return name
+
+
+def _who(others: list[dict], outside: list[str]) -> str:
+    parts = []
+    if others:
+        parts.append("bots of this widget: " + ", ".join(_label(bot, others) for bot in others))
+    if outside:
+        parts.append("outside bots: " + ", ".join(outside))
+    return "; ".join(parts)
+
+
+def wording_for(others: list[dict], outside: list[str]) -> tuple[str, str, str]:
+    """Long description, the short one the model sees, and the context line.
+
+    All three are empty when there is nobody to ask, so the tool and the line stay hidden together.
+    """
+    who = _who(others, outside)
+    if not who:
+        return "", "", ""
+    short = (
+        f"Ask another bot ({who}). A bot of this widget is asked in its own chat. An outside name is asked "
+        "through gbot, then the wake webhook only if gbot does not accept it. Any other name is refused. "
+        "The reply arrives in this chat. Needs permission."
+    )
+    description = short + " This turn does not wait. A bot cannot ask itself."
+    line = f"To ask another bot, use ask_bot with its name ({who}). The reply comes back into this chat."
+    return description, short, line
+
+
+def ask_wording() -> tuple[str, str, str]:
+    others, outside, _self = split_roster()
+    return wording_for(others, outside)
+
+
+def ask_context_line() -> str:
+    """The system line that names ask_bot, or "" when the tool is not offered."""
+    return ask_wording()[2]
+
+
+def _find(name: str, bots: list[dict]) -> dict | None:
+    key = name.strip().lower()
+    by_id = [bot for bot in bots if bot["id"].lower() == key]
+    if by_id:
+        return by_id[0]
+    by_name = [bot for bot in bots if bot["name"].lower() == key]
+    if len(by_name) > 1:
+        ids = ", ".join(bot["id"] for bot in by_name)
+        raise ValueError(f"{name} names more than one bot ({ids}). Ask with the id.")
+    if by_name:
+        return by_name[0]
+    return None
+
+
+def _face_call(path: str, body: dict | None = None):
+    from botwidget import remote
+    return remote.try_call(path, body)
+
+
+def deliver_to_face(bot: dict, text: str, origin: str, *, deliver=None, call=None, sleep=None,
+                    now=None, timeout_s: float | None = None) -> None:
+    """Put `text` in that face's chat and deliver what it answers back to `origin`."""
+    send = deliver_ask if deliver is None else deliver
+    call = _face_call if call is None else call
+    sleep = time.sleep if sleep is None else sleep
+    now = time.monotonic if now is None else now
+    timeout = reply_timeout_s() if timeout_s is None else timeout_s
+    label = bot.get("name") or bot["id"]
+    ident = bot["id"]
+
+    def tell(line: str) -> None:
+        try:
+            send(origin, line)
+        except Exception:
+            return
+
+    snapshot = call(ident)
+    if not isinstance(snapshot, dict) or "messages" not in snapshot:
+        error = snapshot.get("error") if isinstance(snapshot, dict) else ""
+        tell(error or f"Could not reach {label}. The widget is not running, or remote control is off.")
+        return
+    before = len(snapshot.get("messages") or [])
+    sent = call("send", {"bot": ident, "text": text})
+    if not isinstance(sent, dict) or sent.get("ok") is not True:
+        error = sent.get("error") if isinstance(sent, dict) else ""
+        tell(error or f"Could not ask {label}.")
+        return
+    start = now()
+    while True:
+        # Wait before the first read: send can return before the turn is marked active.
+        remaining = timeout - (now() - start)
+        if remaining <= 0:
+            tell(f"No reply from {label} within {timeout:g}s.")
+            return
+        step = min(1.0, remaining)
+        stamp = now()
+        sleep(step)
+        if now() <= stamp:
+            start -= step
+        chat = call(ident)
+        if not isinstance(chat, dict) or "messages" not in chat:
+            tell(f"Could not read the reply from {label}.")
+            return
+        if chat.get("approvals") or not chat.get("active"):
+            break
+    lines = []
+    failed = str(chat.get("failed") or "").strip()
+    if failed:
+        lines.append(failed)
+    for message in (chat.get("messages") or [])[before:]:
+        if isinstance(message, dict) and message.get("role") == "bot":
+            body = str(message.get("text") or "").strip()
+            if body:
+                lines.append(body)
+    if chat.get("approvals"):
+        lines.append(f"{label} is waiting for approval.")
+    if not lines:
+        note = str(chat.get("note") or "").strip()
+        lines.append(note or f"No reply from {label}.")
+    tell("\n".join(lines))
+
+
+def ask_bot(bot: str, text: str, *, block: bool = False, deliver=None, call=None, sleep=None, now=None,
+            timeout_s: float | None = None, roster=None, deliver_inside=None, outside_ask=None) -> str:
+    """Ask `bot` and return at once. The reply arrives in this chat later.
+
+    Another bot of this widget is asked in its own chat. A name in `outside_bots` goes
+    through gbot. A bot cannot ask itself, and an unknown name is not sent anywhere.
+    """
     name = str(bot or "").strip()
     question = str(text or "").strip()
     if not name or not question:
@@ -119,8 +347,46 @@ def ask_bot(bot: str, text: str) -> str:
     origin = origin_of()
     if not origin:
         raise ValueError("This chat has no id to receive the reply.")
-    ask(name, question, origin=origin, block=False)
-    return f"Asked {name}. The reply will arrive in this chat."
+    others, outside, self_bot = split_roster() if roster is None else roster
+    if _find(name, [self_bot] if self_bot else []) is not None:
+        raise ValueError("A bot cannot ask itself.")
+    inside = _find(name, others)
+    if inside is not None:
+        if deliver_inside is not None:
+            deliver_inside(inside, question, origin)
+        else:
+            opts = {}
+            if deliver is not None:
+                opts["deliver"] = deliver
+            if call is not None:
+                opts["call"] = call
+            if sleep is not None:
+                opts["sleep"] = sleep
+            if now is not None:
+                opts["now"] = now
+            if timeout_s is not None:
+                opts["timeout_s"] = timeout_s
+
+            def go():
+                deliver_to_face(inside, question, origin, **opts)
+
+            if block:
+                go()
+            else:
+                threading.Thread(target=go, name="ask-bot", daemon=True).start()
+        return f"Asked {inside['name']}. The reply will arrive in this chat."
+    canonical = next((item for item in outside if item.lower() == name.lower()), None)
+    if canonical is None:
+        who = _who(others, outside)
+        if who:
+            raise ValueError(f"No bot named {name} is available. ask_bot reaches {who}.")
+        raise ValueError(f"No bot named {name} is available.")
+    send = ask if outside_ask is None else outside_ask
+    kwargs = {"origin": origin, "block": block}
+    if deliver is not None:
+        kwargs["deliver"] = deliver
+    send(canonical, question, **kwargs)
+    return f"Asked {canonical}. The reply will arrive in this chat."
 
 
 def tagged_message(text: str, correlation: str, python: str) -> str:

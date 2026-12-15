@@ -371,14 +371,29 @@ class GrokAvatarFallback(unittest.TestCase):
         faces.live_avatar = {"shape": "blob", "color": "black"}
         saved = []
         faces._save = lambda: saved.append(dict(faces.grok_avatars))
-        with mock.patch.object(grokbot, "widget_config", return_value={}):
+        with mock.patch.object(grokbot, "widget_config", return_value={"grokbot_target": "Ada"}):
             faces._take_grok_avatar()
             self.assertEqual(faces.avatar, {"shape": "blob", "color": "black"})
-            self.assertEqual(saved, [{"General": {"shape": "blob", "color": "black"}}])
+            self.assertEqual(saved, [{"Ada": {"shape": "blob", "color": "black"}}])
             faces.live_avatar = None  # no route this time: the face keeps the last answer
             faces._take_grok_avatar()
         self.assertEqual(faces.avatar, {"shape": "blob", "color": "black"})
         self.assertEqual(len(saved), 1, "nothing new to save")
+
+    def test_an_unnamed_grok_target_is_not_stored(self):
+        from unittest import mock
+
+        from botwidget.qt_ui.faces import Faces
+        faces = Faces.__new__(Faces)
+        faces._naps = {}
+        faces.faces, faces.grok_avatars = {}, {}
+        faces.live_avatar = {"shape": "blob", "color": "black"}
+        saved = []
+        faces._save = lambda: saved.append(dict(faces.grok_avatars))
+        with mock.patch.object(grokbot, "widget_config", return_value={}):
+            faces._take_grok_avatar()
+        self.assertEqual(saved, [])
+        self.assertEqual(faces.grok_avatars, {})
 
     def test_the_bots_page_holds_the_arc_until_that_page_closes(self):
         """Should keep the arc up for /bots and hide it when that page closes, not when the pointer merely leaves."""
@@ -1167,6 +1182,31 @@ class AcpFace(unittest.TestCase):
             bots = self.faces._all_bots()
         self.assertEqual([(bot["id"], bot["name"]) for bot in bots if bot["id"].startswith("acp:")],
                          [("acp:local-bot", "Local Bot")])
+
+    def test_a_missing_grok_target_adds_no_grok_face(self):
+        mock = self._mock
+        with mock.patch.object(self.acplink, "widget_config", return_value={}), \
+                mock.patch.object(self.faces, "list_bots", return_value=[]), \
+                mock.patch.object(self.faces, "gbot_installed", return_value=True), \
+                mock.patch.object(self.faces, "source_enabled", return_value=True), \
+                mock.patch.object(self.faces, "hermesbot") as hermes, \
+                mock.patch.object(self.faces.grokbot, "widget_config", return_value={}):
+            hermes.is_hermes_installed.return_value = False
+            bots = self.faces._all_bots()
+        self.assertFalse([bot for bot in bots if str(bot["id"]).startswith("grok:")])
+
+    def test_a_named_grok_target_is_the_grok_face(self):
+        mock = self._mock
+        saved = {"grokbot_target": "Ada"}
+        with mock.patch.object(self.acplink, "widget_config", return_value={}), \
+                mock.patch.object(self.faces, "list_bots", return_value=[]), \
+                mock.patch.object(self.faces, "gbot_installed", return_value=True), \
+                mock.patch.object(self.faces, "source_enabled", return_value=True), \
+                mock.patch.object(self.faces, "hermesbot") as hermes, \
+                mock.patch.object(self.faces.grokbot, "widget_config", return_value=saved):
+            hermes.is_hermes_installed.return_value = False
+            bots = self.faces._all_bots()
+        self.assertIn(("grok:Ada", "Ada"), [(bot["id"], bot["name"]) for bot in bots])
 
 
 class UpdateTick(unittest.TestCase):

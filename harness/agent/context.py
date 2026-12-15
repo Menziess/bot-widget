@@ -24,7 +24,6 @@ SYSTEM = (
     "When a step fails or a condition is missing, fix it yourself and carry on if you can undo the fix; tell the user "
     "afterwards. Before anything you cannot undo (deleting or overwriting data, spending money, sending messages), stop "
     "and ask — even if it is the only way forward. "
-    "To ask another bot, use ask_bot with its name. The reply comes back into this chat. "
     "Never make up facts, data or tool results: say what you could not find or do, and do not guess. "
     "Never report something as done, open or running unless a tool call did it: no tool call means you did not do it — say so. "
     "An older tool call does not make it true now: check with a tool before saying something is open or running, and when the user says it is not, check instead of repeating the claim. "
@@ -73,6 +72,25 @@ JOB_RULES = (
 
 # Hosts that mean the model server is on this machine, not a remote API.
 _LOCAL_HOSTS = {"127.0.0.1", "localhost", "::1", "0.0.0.0"}
+
+# The ask_bot sentence is inserted here when there is someone to ask, and left out otherwise.
+_ASK_AT = "even if it is the only way forward. "
+
+
+def system_text(bot: str) -> str:
+    """The static instructions, plus the ask_bot line when that tool is offered.
+
+    The line names the real targets. With nobody to ask it is absent, so the cached prefix
+    does not mention a tool the model was not given.
+    """
+    text = SYSTEM.format(bot=bot)
+    from botwidget.gbot_reply import ask_context_line
+    line = ask_context_line()
+    if not line:
+        return text
+    if _ASK_AT not in text:
+        return text + " " + line
+    return text.replace(_ASK_AT, _ASK_AT + line + " ", 1)
 
 
 def _runtime_host(base_url: str) -> str:
@@ -399,7 +417,7 @@ def build_prefix(store, bot: str, model=None, workspace: str | None = None,
     def _push(text: str) -> None:
         messages.append({"role": "system", "text": text})
 
-    _push(SYSTEM.format(bot=bot) + "\n\n" + OBLIGATIONS)
+    _push(system_text(bot) + "\n\n" + OBLIGATIONS)
     if resolve_workspace(ws_path):
         _push(JOB_RULES)
     facts_about_runtime = runtime_facts(model)

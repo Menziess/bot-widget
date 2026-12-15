@@ -44,7 +44,9 @@ class RemoteTest(unittest.TestCase):
         with tempfile.TemporaryDirectory() as folder, mock.patch.object(remote, "INFO", os.path.join(folder, "i")):
             server = remote.serve(faces)
             try:
-                self.assertEqual(remote._call("")["bots"], ["acp:x"])
+                listed = remote._call("")
+                self.assertEqual(listed["bots"], ["acp:x"])
+                self.assertEqual(listed["faces"], [{"id": "acp:x", "name": "acp:x"}])
                 self.assertTrue(remote._call("send", {"bot": "acp:x", "text": "hi"})["ok"])
                 self.assertEqual(remote._call("acp:x")["messages"][0]["text"], "hi")
                 self.assertIn("error", remote._call("nope"))
@@ -84,6 +86,10 @@ class RemoteTest(unittest.TestCase):
             with self.assertRaises(SystemExit) as stopped:
                 remote._call("")
         self.assertIn("remote_control", str(stopped.exception))
+
+    def test_try_call_does_not_exit_when_nothing_answers(self):
+        with tempfile.TemporaryDirectory() as folder, mock.patch.object(remote, "INFO", os.path.join(folder, "none")):
+            self.assertIsNone(remote.try_call(""))
 
 
 if __name__ == "__main__":

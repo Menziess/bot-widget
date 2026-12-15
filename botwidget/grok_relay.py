@@ -58,7 +58,7 @@ def new_topic() -> str:
 
 
 def chief_prompt(topic: str) -> str:
-    """One pasteable instruction for General so every Grok bot shares this relay."""
+    """One pasteable instruction so every Grok bot shares this relay."""
     topic = topic.strip()
     return (
         f"Bot Widget linked Grok bots on ntfy topic {topic} (https://ntfy.sh/{topic}). "

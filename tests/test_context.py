@@ -4,6 +4,7 @@ import os
 import shutil
 import tempfile
 import unittest
+from unittest import mock
 
 from harness.agent import context
 from harness.agent.models import coalesce_system_messages
@@ -45,6 +46,17 @@ class StaticSystemPrefix(unittest.TestCase):
                          context.SYSTEM.format(bot="Ada") + "\n\n" + context.OBLIGATIONS)
         self.assertTrue(any("Background shell" in text for text in self._systems(built)[1:]),
                         "JOB_RULES ride in a later system message, never in the first")
+
+    def test_the_ask_line_names_real_targets_and_is_absent_without_them(self):
+        built = context.build(self.store, "Ada")
+        self.assertNotIn("ask_bot", built[0]["content"])
+        others = [{"id": "acp:bea", "name": "Bea"}]
+        with mock.patch("botwidget.gbot_reply.split_roster", return_value=(others, ["Nia"], None)):
+            named = context.build(self.store, "Ada")
+        text = named[0]["content"]
+        self.assertIn("bots of this widget: Bea", text)
+        self.assertIn("outside bots: Nia", text)
+        self.assertNotIn("General", text)
 
     def test_the_first_message_is_identical_with_and_without_model_and_workspace(self):
         plain = context.build(self.store, "Ada")

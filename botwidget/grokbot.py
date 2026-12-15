@@ -17,7 +17,6 @@ from botwidget.config import named_text, widget_config
 from botwidget.link_poll import PolledLink
 
 PREFIX = "grok:"
-DEFAULT_TARGET = "General"
 
 
 def face_id(target: str) -> str:
@@ -63,7 +62,7 @@ def _by_name(mapping, target: str) -> dict | None:
 
 def configured_avatar(target: str) -> dict | None:
     """The avatar widget.json names for this bot under grokbot_avatars, e.g.
-    {"General": {"shape": "blob", "color": "black"}}: for when Grok Bot cannot be asked."""
+    {"Ada": {"shape": "blob", "color": "black"}}: for when Grok Bot cannot be asked."""
     return _by_name(widget_config().get("grokbot_avatars"), target)
 
 
@@ -79,8 +78,8 @@ def is_grok(agent_id: str) -> bool:
 
 
 def target() -> str:
-    """The Grok Bot the widget talks to."""
-    return named_text(widget_config(), "grokbot_target", DEFAULT_TARGET)
+    """The Grok bot named in widget.json under grokbot_target, or "" when that key is absent."""
+    return named_text(widget_config(), "grokbot_target", "")
 
 
 def run(args: list, timeout: float, wake: bool = False) -> Result:

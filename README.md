@@ -98,9 +98,9 @@ The placeholder bot is the face you get before you have added a bot. Without Ope
 
 The widget can also talk to one bot of Grok Bot. It does that with the `gbot` command, so the Grok Bot app on this computer has to be running and signed in.
 
-- The bot is the one named in `grokbot_target` in widget.json, General without it
+- The bot is the one named in `grokbot_target` in widget.json. With that key absent, the Grok face has no bot name and is not added
 - After you send a message the widget asks for the answer every 5 seconds, for 10 minutes at the most, then stops asking
-- A bot of your own asks another bot with ask_bot. The reply comes back into that same chat. gbot send goes first. When it does not accept the message, the question goes out through the wake webhook with a `[reply:<id>]` tag and one line that names the reply command. The thread is read only when `gbot doctor` reports `gateway auth: present`, every few seconds until the answer shows or `gbot_reply_timeout_s` runs out (ten minutes when that key is absent). Without gateway auth the thread is not read. The chat says so when nothing comes back. The chat that receives the answer is this bot, or `gbot_reply_origin` when that key is set. Putting the answer into the chat uses the same door as `botwidget ask`, so remote control has to be on
+- A bot of your own asks another bot with ask_bot. With no other bot of this widget and no `outside_bots` list, ask_bot is not offered. The reply comes back into the chat that asked. Another entry in `acp_bots`, or another face this widget is showing (not a Grok face, and not itself), gets the question in its own chat. A name in `outside_bots` is a Grok bot outside this widget, for example `"outside_bots": ["Ada"]`. That list is absent until you add it. gbot send goes first, and when that does not accept the message the question goes out through the wake webhook with a `[reply:<id>]` tag and one line that names the reply command. A name that is neither is not asked, and the webhook is not used. `grokbot_target` does not add a name to that list. The thread is read only when `gbot doctor` reports `gateway auth: present`, every few seconds until the answer shows or `gbot_reply_timeout_s` runs out (ten minutes when that key is absent). Without gateway auth the thread is not read. The chat says so when nothing comes back. The chat that receives the answer is this bot, or `gbot_reply_origin` when that key is set. Putting the answer into the chat uses the same door as `botwidget ask`, so remote control has to be on
 - Opening the bubble looks once for what came in; with nothing to wait for it does not ask at all
 - The first look shows only the latest 5 answers as history
 - Only sending may start the Grok Bot app; looking for answers never starts or focuses it
@@ -109,8 +109,8 @@ The widget can also talk to one bot of Grok Bot. It does that with the `gbot` co
 - The next message you send tries again
 - /bots switches the Grok face on or off, like the faces of the other bots
 - The Grok face wears the avatar Grok Bot gives the bot: its own shape (blob, hex, cloud, clover, sparkle, house, square and the rest) and colour; it moves and blinks like the other faces
-- Without an answer from Grok Bot the face takes `grokbot_avatars` in widget.json, e.g. `{"General": {"shape": "blob", "color": "black"}}`, and else the avatar Grok Bot gave last time
-- The widget can also read live status from a relay. The channel is `grok_relay` in widget.json, either a topic name or a full URL. With that key missing or blank, the widget does not subscribe. A roster on the channel lists each bot by name, plus team, color, face and chat_url when they are sent, and each bot gets a Grok face whose shape and colour come from face and color. A status line for that bot (`start`, `done`, `stuck` or `needs_you`) is shown on its face. Stuck and needs_you also light the notification dot; start and done do not. The bubble shows that summary, and Accept or Decline only when a question or approval is actually waiting. Connections → Link Grok bots creates the channel and copies one chief prompt for General.
+- Without an answer from Grok Bot the face takes `grokbot_avatars` in widget.json, e.g. `{"Ada": {"shape": "blob", "color": "black"}}`, and else the avatar Grok Bot gave last time
+- The widget can also read live status from a relay. The channel is `grok_relay` in widget.json, either a topic name or a full URL. With that key missing or blank, the widget does not subscribe. A roster on the channel lists each bot by name, plus team, color, face and chat_url when they are sent, and each bot gets a Grok face whose shape and colour come from face and color. A status line for that bot (`start`, `done`, `stuck` or `needs_you`) is shown on its face. Stuck and needs_you also light the notification dot; start and done do not. The bubble shows that summary, and Accept or Decline only when a question or approval is actually waiting. Connections → Link Grok bots creates the channel and copies one chief prompt to paste to the Grok bot you talk to.
 
 ## A bot of your own
 
@@ -296,7 +296,7 @@ botwidget decline acp:local REQUEST_ID --as stefan
 
 - Bots lists the ids of the bots that are running
 - Ask sends the text, waits until the bot is done (at most 5 minutes) and prints what it said
-- Reply delivers an answer a Grok bot was asked for: `botwidget reply <id> "<answer>"`. The id is the one in `[reply:<id>]`. An unknown or expired id exits with an error. It uses the same door as ask, so remote control has to be on. `botwidget ask <origin> "<id> <answer>"` delivers the same way when that id is still waiting
+- Reply delivers an answer an outside bot was asked for: `botwidget reply <id> "<answer>"`, run on the machine whose widget asked. The id is the one in `[reply:<id>]`. An unknown or expired id exits with an error. It uses the same door as ask, so remote control has to be on. `botwidget ask <origin> "<id> <answer>"` delivers the same way when that id is still waiting
 - Read prints the conversation, the activity, the approvals that wait and the grey note under the conversation, as JSON
 - Approve and decline answer a question that waits, by the request id that Read and Ask show
 - The argument --as is required and names who answered

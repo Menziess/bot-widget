@@ -270,6 +270,17 @@ def _ask_bot(bot: str, text: str) -> str:
         raise ToolError(str(error)) from error
 
 
+def _offer_ask_bot(tool: Tool) -> bool:
+    """Point ask_bot at the bots that exist right now. False hides it: the description would be a lie."""
+    from botwidget.gbot_reply import ask_wording
+    description, short, _line = ask_wording()
+    if not description:
+        return False
+    tool.description = description
+    tool.short_description = short
+    return True
+
+
 def builtins() -> list[Tool]:
     return [
         Tool("read_file", "Read a text file. Read-only.", {
@@ -320,11 +331,7 @@ def builtins() -> list[Tool]:
              lambda arguments: browser_read(str(arguments.get("title") or "")),
              short_description="Read one Chrome tab, starting the normal Chrome when none is running. Read-only."),
         Tool("ask_bot",
-             "Ask another bot by name. The reply is delivered into this chat the same way a message typed to this "
-             "bot is. gbot is tried first; when that fails, the question goes out through the wake webhook with a "
-             "reply tag and the other bot answers with botwidget reply. The thread is read only when gbot doctor "
-             "reports gateway auth. If nothing arrives before the timeout, this chat gets a clear note. This turn "
-             "does not wait. Needs the user's permission.",
+             "Ask another bot by name. The reply comes back into this chat. Needs the user's permission.",
              {"type": "object", "properties": {"bot": {"type": "string"}, "text": {"type": "string"}},
               "required": ["bot", "text"]},
              lambda arguments: _ask_bot(str(arguments.get("bot") or ""), str(arguments.get("text") or "")),
@@ -457,7 +464,14 @@ class Tools:
         self._specs = None
 
     def find(self, name: str) -> Tool | None:
-        return None if name in self.hidden else self.tools.get(name)
+        if name in self.hidden:
+            return None
+        tool = self.tools.get(name)
+        if tool is None:
+            return None
+        if tool.name == "ask_bot" and not _offer_ask_bot(tool):
+            return None
+        return tool
 
     def specs(self, turn=None) -> list[dict]:
         """The tool specs a request carries.
@@ -484,11 +498,14 @@ class Tools:
 
     def _all_specs(self) -> list[dict]:
         # Sort by name so the list is byte-identical between turns regardless of registration order.
-        return sorted(
-            (tool.spec() for tool in self.tools.values()
-             if tool.name not in self.hidden and tool.name not in self.used),
-            key=lambda s: s["function"]["name"],
-        )
+        visible = []
+        for tool in self.tools.values():
+            if tool.name in self.hidden or tool.name in self.used:
+                continue
+            if tool.name == "ask_bot" and not _offer_ask_bot(tool):
+                continue
+            visible.append(tool.spec())
+        return sorted(visible, key=lambda spec: spec["function"]["name"])
 
     def mark_used(self, name: str) -> None:
         """A tool ran correctly this turn; the model still sees its shape in the conversation, so the request
