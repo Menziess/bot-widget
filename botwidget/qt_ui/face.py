@@ -1566,7 +1566,8 @@ class FaceWindow(QWidget):
 
     def _sync_bubble(self, chat: dict, force: bool = False, replace_menu: bool = False, show_field: bool = False):
         """Cloud during a running turn, the conversation as long as the bubble is pinned or fresh."""
-        self._working = bool(chat.get("activity")) or self._has_attention()
+        # A turn the face did not start (remote ask, a finished job) shows no activity until the model's first word.
+        self._working = bool(chat.get("activity")) or self._has_attention() or bool(chat.get("turn"))
         self._waiting = bool(chat.get("waiting"))
         # OpenBot: the last turn failed (a spent provider, say). The face shows it like Grok Bot offline.
         self._failed_note = chat.get("failed") or ""

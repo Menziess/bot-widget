@@ -112,11 +112,13 @@ class AcpTurns(unittest.TestCase):
         ok, error = link.send("slow down")
         self.assertTrue(ok, error)
         self.assertTrue(link.active(), "the face keeps drawing while the turn runs")
+        self.assertTrue(link.chat()["turn"], "the face shows Thinking before the first thought arrives")
         self.assertTrue(wait_for(lambda: link.chat()["activity"].startswith("step")))
         link.cancel()
         self.assertTrue(wait_for(lambda: not link.active()))
         chat = link.chat()
         self.assertEqual(chat["activity"], "")
+        self.assertFalse(chat["turn"])
         self.assertEqual([message["role"] for message in chat["messages"]], ["user", "bot"])
         self.assertIn("part 0", chat["messages"][-1]["text"])
 
@@ -680,7 +682,7 @@ class AcpFace(unittest.TestCase):
             self.assertIs(window.link, window.acp)
             self.assertIsNone(window.grok)
             self.assertIsNone(window.hermes)
-            self.assertEqual(window._latest(), {"messages": [], "activity": "", "failed": "", "approvals": []})
+            self.assertEqual(window._latest(), {"messages": [], "activity": "", "failed": "", "turn": False, "approvals": []})
 
 
 class LoopClosed(unittest.TestCase):

@@ -330,7 +330,7 @@ class AcpLink:
         with self._lock:
             messages = [dict(message) for message in self.messages]
             return {"messages": messages, "activity": self._activity, "failed": self.failed,
-                    "approvals": self._approval_rows()}
+                    "turn": self._sending or self._followup, "approvals": self._approval_rows()}
 
     def available_commands(self) -> tuple:
         """Skill commands the agent advertised, as (name, description). Empty until an update arrives."""

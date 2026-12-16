@@ -305,7 +305,7 @@ Instead of a command line interface of its own, the widget serves these calls on
 
 - Ask stops and says so when the bot needs an approval, and prints the command that answers it
 - A question that nobody answers within 10 minutes is declined
-- The bubble does not animate for a message sent this way, the conversation is there when you open it
+- The face shows "Thinking" while the bot works on a message sent this way, and the conversation is there when you open it
 - With the widget not running the commands say so and exit
 
 Every answer to a question is logged, whoever gave it.
