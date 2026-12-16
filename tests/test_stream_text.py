@@ -83,13 +83,7 @@ class CJKGlue(unittest.TestCase):
 
 
 class GluedCapital(unittest.TestCase):
-    def test_a_capital_after_a_lowercase_letter_gets_a_space(self):
-        # The model can split a word across two pieces ("moet" + "Ik"); the stage must not glue them.
-        self.assertEqual(fold_chunk("moet", "Ik"), "moet Ik")
-        self.assertEqual(fold_chunk("tabs", "Opsommen"), "tabs Opsommen")
-        self.assertEqual(fold_chunk("denk", "Ik"), "denk Ik")
-
-    def test_an_identifier_written_in_pieces_is_not_split(self):
+    def test_the_pieces_inside_one_model_call_are_kept_as_written(self):
         def fold(*pieces):
             text = ""
             for piece in pieces:
@@ -97,17 +91,9 @@ class GluedCapital(unittest.TestCase):
             return text
 
         self.assertEqual(fold("`", "Details", "Step", ".tsx", "`"), "`DetailsStep.tsx`")
-        self.assertEqual(fold("```\nclass Det", "ails", "Step", ":\n```"), "```\nclass DetailsStep:\n```")
         self.assertEqual(fold("in web/src/", "Details", "Step", ".tsx"), "in web/src/DetailsStep.tsx")
-        self.assertEqual(fold("`a` en ", "moet", "Ik"), "`a` en moet Ik", "prose outside the code still gets its space")
-
-    def test_a_space_the_model_already_gave_is_kept(self):
-        self.assertEqual(fold_chunk("moet", " ik"), "moet ik")
-        self.assertEqual(fold_chunk("tabs", " Opsommen"), "tabs Opsommen")
-
-    def test_an_all_capital_tail_stays_an_acronym(self):
-        self.assertEqual(fold_chunk("mac", "OS"), "macOS")
-        self.assertEqual(fold_chunk("i", "OS"), "iOS")
+        self.assertEqual(fold("use", "Context"), "useContext")
+        self.assertEqual(fold("mac", "OS"), "macOS")
 
     def test_another_model_call_still_starts_a_new_paragraph(self):
         self.assertEqual(fold_chunk("Ok.", "Next", new_step=True), "Ok.\n\nNext")

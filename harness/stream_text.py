@@ -97,15 +97,6 @@ def _clean_cjk(already: str, merged: str) -> str:
     return _drop_stray_cjk(merged)
 
 
-def _in_code(text: str) -> bool:
-    """The end of *text* is inside a code span or fence, or in a path or name: "Details" + "Step" there is one
-    identifier that the model happened to write in two pieces."""
-    tail = text[-_WINDOW:]
-    if tail.count("```") % 2 or tail.rsplit("\n", 1)[-1].count("`") % 2:
-        return True
-    return bool(re.search(r"[\w-]*[/._\d][\w./-]*$", tail))
-
-
 def fold_chunk(current: str, chunk: str, tool_names: set[str] | None = None, endings=(),
                new_step: bool = False) -> str:
     """The bubble text after one more piece.
@@ -122,15 +113,9 @@ def fold_chunk(current: str, chunk: str, tool_names: set[str] | None = None, end
         merged = chunk
         already = current if current and chunk.startswith(current) else ""
     else:
-        # The first words of another model call are another paragraph: "Ok.Next" is two sentences glued.
-        # A capital right after a lowercase letter is a glued word ("moetIk", "tabsOpsommen"), so a space goes
-        # between them — but an all-capital tail stays an acronym ("mac" + "OS" stays "macOS").
-        if new_step and not current[-1].isspace() and not chunk[0].isspace():
-            glue = "\n\n"
-        elif current[-1].islower() and chunk[0].isupper() and chunk[1:2].islower() and not _in_code(current):
-            glue = " "
-        else:
-            glue = ""
+        # The first words of another model call are another paragraph: "Ok.Next" is two sentences glued. Inside one
+        # call the pieces are the model's own text: "Details" + "Step" is a file name, not two words.
+        glue = "\n\n" if new_step and not current[-1].isspace() and not chunk[0].isspace() else ""
         merged = current + glue + chunk
         already = current
     cleaned = _strip_leak(_clean_cjk(already, merged), endings)
