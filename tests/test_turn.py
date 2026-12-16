@@ -17,6 +17,18 @@ def step(text="", *names):
     return Step(chunks=[text], calls=calls)
 
 
+class MemoryAge(unittest.TestCase):
+    def test_a_memory_says_how_old_it_is(self):
+        import time
+
+        from harness.agent.context import _age
+        now = time.time()
+        self.assertEqual(_age(now - 60), "today")
+        self.assertEqual(_age(now - 3 * 86400), "3 days ago")
+        self.assertEqual(_age(now - 21 * 86400), "3 weeks ago")
+        self.assertEqual(_age(now - 90 * 86400), "3 months ago")
+
+
 class Guards(unittest.TestCase):
     def test_an_answer_with_nothing_wrong_ends_the_turn(self):
         self.assertIsNone(Governor().review(turn(), step("It is 14 degrees.")))
@@ -68,6 +80,11 @@ class Guards(unittest.TestCase):
         self.assertIsNotNone(Governor().review(turn(called={"list_dir"}), step("The file is written.")))
         self.assertIsNone(Governor().review(turn(called={"write_file"}), step("The file is written.")))
         self.assertIsNone(Governor().review(turn(), step("Is the file written yet?")), "a question claims nothing")
+
+    def test_a_done_claim_after_a_change_that_nothing_read_back_or_ran_is_sent_back(self):
+        self.assertEqual(Governor().review(turn(called={"edit"}, unchecked=True), step("Done, the bug is fixed.")).code,
+                         "claim")
+        self.assertIsNone(Governor().review(turn(called={"edit", "shell"}), step("Done, the bug is fixed.")))
 
     def test_a_failure_the_closing_words_do_not_mention_is_sent_back_unless_they_own_up(self):
         self.assertEqual(Governor().review(turn(tool_failed=True), step("It is in there.")).code, "failed_tool")

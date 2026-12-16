@@ -20,9 +20,44 @@ from harness.agent.workspace import (
     migrate_approved,
     rule_matches,
     save_approvals,
+    shell_texts,
     workspace_builtins,
 )
 from tests.test_h7_diffs import ScriptModel, _Conn
+
+
+class FolderKeys(unittest.TestCase):
+    RULE = "shell python3 @ /w/scripts/"
+
+    def covers(self, command, workspace="/home"):
+        return all(rule_matches(self.RULE, text) for text in shell_texts(command, workspace) if not text.startswith("shell cd"))
+
+    def test_a_script_in_the_folder_or_below_is_covered(self):
+        self.assertTrue(self.covers("python3 /w/scripts/a.py"))
+        self.assertTrue(self.covers("python3 /w/scripts/sub/dir/a.py --x 1"))
+        self.assertFalse(self.covers("python3 /w/scriptsX/a.py"))
+        self.assertFalse(self.covers("python3 /tmp/a.py /w/scripts/b"))
+
+    def test_a_part_after_cd_runs_in_that_folder(self):
+        self.assertTrue(self.covers("cd /w/scripts/sub && python3 -m unittest t"))
+        self.assertTrue(self.covers("cd /w/scripts && python3 sub/a.py"))
+        self.assertFalse(self.covers("cd /w/scripts/../other && python3 a.py"))
+        self.assertFalse(self.covers("python3 -m unittest t"))
+        self.assertTrue(self.covers("python3 -m unittest t", workspace="/w/scripts"))
+
+    def test_c_code_is_covered_only_when_every_path_it_names_is_in_the_folder(self):
+        self.assertTrue(self.covers("python3 -c \"open('/w/scripts/a.py')\""))
+        self.assertFalse(self.covers("python3 -c \"open('/etc/x'); open('/w/scripts/a.py')\""))
+        self.assertFalse(self.covers("python3 -c \"import os; os.system('x')\""))
+
+    def test_the_program_is_still_matched_by_word(self):
+        self.assertFalse(rule_matches(self.RULE, "shell python3.12 /w/scripts/a.py\x00/home"))
+        self.assertFalse(rule_matches(self.RULE, "shell node /w/scripts/a.js"))
+
+    def test_the_folder_is_not_part_of_what_a_regex_or_plain_key_sees(self):
+        text = shell_texts("git status", "/w")[0]
+        self.assertTrue(rule_matches("shell git status", text))
+        self.assertTrue(rule_matches("/^shell git status$/", text))
 
 
 class Keys(unittest.TestCase):

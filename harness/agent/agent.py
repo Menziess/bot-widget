@@ -46,7 +46,7 @@ from harness.agent.models import ModelError
 from harness.agent.procs import CANCEL
 from harness.agent.store import SessionStore, agent_dir
 from harness.agent.tools import TOOL_OUTPUT, Tool, ToolError, Tools
-from harness.agent.turn import Governor, LoopDetector, Step, Turn, _verdict, call_key
+from harness.agent.turn import CHECKERS, FILE_WRITERS, Governor, LoopDetector, Step, Turn, _verdict, call_key
 from harness.agent.workspace import (
     _diff_text,
     _real_path,
@@ -57,6 +57,7 @@ from harness.agent.workspace import (
     project_root,
     shell_refused,
     shell_segments,
+    shell_texts,
 )
 from harness.stream_text import fold_chunk, note_raw
 
@@ -598,6 +599,10 @@ class LeanAgent:
                     await say(step.chunks)
                     break
                 turn.called |= step.tool_names
+                if step.tool_names & CHECKERS:
+                    turn.unchecked = False
+                elif step.tool_names & FILE_WRITERS:
+                    turn.unchecked = True
                 ending = [name for name in step.tool_names if name in SKILL_ENDINGS] if skill_on else []
                 if ending:
                     await say(step.chunks, step.tool_names)  # the skill's closing words come with its closing call
@@ -1494,7 +1499,7 @@ class LeanAgent:
         """The call as the text the approval rules match: the tool and the file or shell command it works on."""
         if name in ("shell", "shell_background"):
             command = str(arguments.get("command") or "")
-            texts = ["shell " + " ".join(segment) for segment in shell_segments(command) or []]
+            texts = shell_texts(command, getattr(self.tools, "workspace", "") or "")
             if name == "shell_background":
                 texts.extend(self._hook_texts(arguments))
             return texts
@@ -1603,7 +1608,7 @@ class LeanAgent:
         segments = shell_segments(hook)
         if not segments:
             return ["shell_background hook"]
-        return ["shell " + " ".join(segment) for segment in segments]
+        return shell_texts(hook, getattr(self.tools, "workspace", "") or "")
 
     def _shell_call_free(self, name: str, arguments: dict) -> bool:
         """The command and, for a background job, its hook are already covered."""
@@ -1637,8 +1642,8 @@ class LeanAgent:
         if not segments:
             return False
         saved = self.shell_allow.prefixes(workspace)
-        for segment in segments:
-            if self.rules.decide(["shell " + " ".join(segment)], session=self._rule_session()) is True:
+        for segment, text in zip(segments, shell_texts(command, workspace), strict=True):
+            if self.rules.decide([text], session=self._rule_session()) is True:
                 continue
             if self.shell_readonly_free and _segment_read_only(workspace, segment):
                 continue

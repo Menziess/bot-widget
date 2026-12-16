@@ -819,9 +819,52 @@ class ShellAllow:
 _REGEX_KEY = re.compile(r"^/(.+)/(i?)$")
 
 
+CWD_MARK = "\x00"  # ends a shell part's text; what follows is the folder it runs in
+_ABS_PATH = re.compile(r"(?:~|/)[^\s'\"`;|&<>()]*")
+
+
+def shell_texts(command: str, workspace: str = "") -> list[str]:
+    """One approval text per part of *command*. A part carries the folder it runs in: the workspace, or where an
+    earlier ``cd`` went, which only a ``prog @ folder`` rule reads."""
+    cwd, texts = workspace, []
+    for tokens in shell_segments(command) or []:
+        text = "shell " + " ".join(tokens)
+        texts.append(text + CWD_MARK + cwd if cwd else text)
+        if tokens[0] == "cd" and len(tokens) <= 2:
+            target = os.path.expanduser(tokens[1]) if len(tokens) == 2 else os.path.expanduser("~")
+            cwd = os.path.normpath(os.path.join(cwd, target)) if cwd or os.path.isabs(target) else ""
+    return texts
+
+
+def _under(folder: str, path: str) -> bool:
+    folder = os.path.normpath(os.path.expanduser(folder))
+    return path == folder or path.startswith(folder.rstrip("/") + "/")
+
+
+def _runs_in(text: str, cwd: str, folder: str) -> bool:
+    """A shell part runs in *folder* when its script is there, or, with no script (-m, a bare word), when its
+    folder is. For -c, the paths its code names must all be there."""
+    args = text.split()[2:]
+    if args[:1] == ["-c"]:
+        paths = [os.path.normpath(os.path.expanduser(p)) for p in _ABS_PATH.findall(" ".join(args[1:]))]
+        if paths:
+            return all(_under(folder, p) for p in paths)
+    else:
+        first = next((a for a in args if not a.startswith("-")), "") if args[:1] != ["-m"] else ""
+        if "/" in first or first.endswith((".py", ".sh", ".js")):
+            path = os.path.expanduser(first)
+            return _under(folder, os.path.normpath(path if os.path.isabs(path) else os.path.join(cwd, path)))
+    return bool(cwd) and _under(folder, cwd)
+
+
 def rule_matches(pattern: str, text: str) -> bool:
     """A key of /regex/ or /regex/i is searched in *text*; any other key matches the start of it, up to a
-    word end (so ``shell git status`` covers ``shell git status -s`` but ``mkdir`` not ``mkdirx``)."""
+    word end (so ``shell git status`` covers ``shell git status -s`` but ``mkdir`` not ``mkdirx``).
+    ``shell python3 @ /a/b/`` covers that program when it runs a script in /a/b/ or below, or runs in that folder."""
+    text, _, cwd = text.partition(CWD_MARK)
+    if " @ " in pattern and not _REGEX_KEY.match(pattern):
+        command, folder = pattern.split(" @ ", 1)
+        return rule_matches(command, text) and _runs_in(text, cwd, folder.strip())
     regex = _REGEX_KEY.match(pattern)
     if regex:
         try:

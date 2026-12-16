@@ -35,6 +35,8 @@ CLOSING = re.compile(
 WRITERS = {"write_file", "edit", "shell", "delete_file"}
 SEARCHES = {"search", "find_files"}
 READERS = SEARCHES | {"read_file", "list_dir"}
+FILE_WRITERS = {"write_file", "edit", "delete_file"}
+CHECKERS = READERS | {"shell", "shell_background"}  # what reads a change back or runs it
 CHANGERS = {"write_file", "edit", "delete_file", "memory_write", "memory_forget"}  # shell can change things too, but a shell call is also how a check runs
 
 TOOL_NAME = re.compile(r"\b[a-z]+(?:_[a-z]+)+\b|\b[a-z]+(?= tool\b)", re.IGNORECASE)
@@ -68,6 +70,7 @@ class Turn:
     offered: set[str]
     skill_on: bool = False
     called: set[str] = field(default_factory=set)
+    unchecked: bool = False  # a file was changed and nothing has read it back or run it since
     tool_failed: bool = False  # the step before this one called tools, and every one failed
     earlier: tuple = ()  # the bot's earlier answers in this session, oldest first
     prior_user: str = ""  # the user message before this one, when there is one
@@ -178,7 +181,7 @@ class ClaimGuard(Guard):
             if name not in groups or self.used[name]:
                 continue
             if needs is None:
-                met = bool(turn.called)
+                met = bool(turn.called) and not turn.unchecked
             elif needs and not needs & turn.offered:
                 continue  # the tool is not there to ask for
             else:
