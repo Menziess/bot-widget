@@ -1739,12 +1739,16 @@ class LeanAgent:
 
     async def _step_or_retry_stall(self, session_id: str, store: SessionStore, messages: list, usage: dict,
                                    nudged: bool, tool: str = "") -> Step:
-        """One step; a silent model gets exactly one more try before the error goes on."""
+        """One step; a silent model gets exactly one more try before the error goes on. So does a failure while the
+        background summary is still asking the same server: both share its memory, so the retry waits for the summary."""
         try:
             return await self._step(session_id, store, messages, usage, nudged, tool)
         except ModelError as error:
+            task = self._summary_task
             if not str(error).startswith("The model sent no data"):
-                raise
+                if task is None or task.done():
+                    raise
+                await asyncio.wait({task})
         return await self._step(session_id, store, messages, usage, nudged, tool)
 
     async def _step(self, session_id: str, store: SessionStore, messages: list, usage: dict, nudged: bool,

@@ -74,6 +74,10 @@ def http_error(error: urllib.error.HTTPError, key: str = "") -> ModelError:
     return ModelError(f"HTTP {error.code}: {detail}{hint}")
 
 
+def _error_text(failure) -> str:
+    return str(failure.get("message") or failure) if isinstance(failure, dict) else str(failure)
+
+
 def _json_complete(text: str) -> bool:
     """Whether the accumulated tool arguments are a whole JSON value already. For a JSON object a
     prefix parses only when it is the whole object, so a parse that succeeds is the finished call."""
@@ -300,6 +304,9 @@ class ChatCompletions:
                     if data == "[DONE]":
                         break
                     chunk = json.loads(data)
+                    if failure := chunk.get("error"):
+                        # llama.cpp reports a failure inside the stream, after the 200: dropping it left an empty answer.
+                        raise ModelError(f"The model server failed: {redact(_error_text(failure), self.api_key)[:300]}")
                     if usage := chunk.get("usage"):
                         yield "usage", usage
                     for choice in chunk.get("choices") or []:

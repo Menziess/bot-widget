@@ -263,7 +263,7 @@ class Governor:
 class LoopReason(NamedTuple):
     """Why a step trips a budget: which one, what the loop is on, and the budget's size."""
 
-    kind: str  # "repeat", "failed" or "search"
+    kind: str  # "repeat", "cycle", "failed" or "search"
     subject: str  # the tool the repeat is on, the kind the failures are of, or "search"
     budget: int
 
@@ -272,6 +272,9 @@ class LoopReason(NamedTuple):
         if self.kind == "repeat":
             return (f"I stopped: I called {self.subject} with the same arguments {self.budget} times in a row "
                     "and that is not getting anywhere. Tell me what to try instead.")
+        if self.kind == "cycle":
+            return (f"I stopped: the same {self.subject} calls came back round {self.budget} times and that is not "
+                    "getting anywhere. Tell me what to try instead.")
         if self.kind == "failed":
             return (f"I stopped: {self.subject} failed {self.budget} times in a row, with different arguments "
                     "each time. Tell me what to try instead.")
@@ -279,11 +282,14 @@ class LoopReason(NamedTuple):
                 "try instead.")
 
 
+CYCLE_PERIOD = 3  # the longest run of calls that may come back round unchanged, as in read A, edit B, read A, edit B
+
+
 class LoopDetector:
     """One call per tool step: `check(step, results)` returns every budget that is over, in priority order.
 
     Each budget has its own size, one env var each: the same call with the same arguments this many times in a row
-    (HARNESS_LOOP_REPEATS), one kind of call failing this many times in a row (HARNESS_FAIL_STEPS), and too many
+    (HARNESS_LOOP_REPEATS; also the same two or three calls coming back round that many times), one kind of call failing this many times in a row (HARNESS_FAIL_STEPS), and too many
     search steps in a row (HARNESS_SEARCH_STEPS). Below 2, or 0 for the search budget, turns that budget off.
 
     One entry per step: the same call three times inside one answer is one step, not three in a row. A step in which
@@ -302,9 +308,15 @@ class LoopDetector:
         """Call once after the step's tools ran. Empty while every budget holds."""
         reasons: list[LoopReason] = []
         self.recent.append("|".join(sorted({call_key(call) for call in step.calls})))
+        name = (step.calls[-1].get("function") or {}).get("name") or "a tool" if step.calls else "a tool"
         if self.repeats > 1 and len(self.recent) >= self.repeats and len(set(self.recent[-self.repeats:])) == 1:
-            reasons.append(LoopReason("repeat", (step.calls[-1].get("function") or {}).get("name") or "a tool",
-                                      self.repeats))
+            reasons.append(LoopReason("repeat", name, self.repeats))
+        elif self.repeats > 1:
+            for period in range(2, CYCLE_PERIOD + 1):
+                tail = self.recent[-period * self.repeats:]
+                if len(tail) == period * self.repeats and tail == tail[:period] * self.repeats:
+                    reasons.append(LoopReason("cycle", str(period), self.repeats))
+                    break
         if not step.calls or not all(str(result).startswith("The tool failed") for result in results):
             self.kinds.clear()
         else:

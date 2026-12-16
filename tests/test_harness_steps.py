@@ -5,6 +5,7 @@ import os
 import shutil
 import tempfile
 import unittest
+from unittest import mock
 
 from acp.schema import AgentMessageChunk, TextContentBlock
 
@@ -56,6 +57,47 @@ class Steps(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(len(self.pings), 3)  # the third identical call runs, then the turn stops
         self.assertEqual(len(model.scripts), 7)  # three model steps were used
         self.assertIn("same arguments 3 times in a row", text)
+
+    async def test_two_calls_alternating_stop_the_run(self):
+        scripts = [[("tool_calls", [_call(i, n=i % 2)]), ("finish", "tool_calls")] for i in range(12)]
+        _agent, _model, text = await self._run(scripts)
+        self.assertEqual(len(self.pings), 6)
+        self.assertIn("came back round 3 times", text)
+
+    async def test_a_model_failure_while_the_summary_runs_is_tried_again_after_it(self):
+        import asyncio
+
+        from harness.agent.models import ModelError
+        order = []
+
+        async def summary():
+            await asyncio.sleep(0.2)
+            order.append("summary done")
+
+        class Failing(ScriptModel):
+            def stream(self, messages, tools=None, stop=None, opened=None, tool=""):
+                order.append("request")
+                return super().stream(messages, tools, stop, opened, tool)
+
+        def fail(stop):
+            raise ModelError("The model server failed: Context size has been exceeded.")
+            yield
+
+        folder = tempfile.mkdtemp()
+        self.addCleanup(shutil.rmtree, folder, True)
+        os.environ["HARNESS_WORKSPACE"] = "off"
+        self.addCleanup(os.environ.pop, "HARNESS_WORKSPACE", None)
+        model = Failing([fail, [("text", "fine"), ("finish", "stop")]])
+        agent = LeanAgent("st", model, folder=folder)
+        conn = _Conn()
+        agent.on_connect(conn)
+        opened = await agent.new_session(cwd=folder)
+        agent._summary_task = asyncio.ensure_future(summary())
+        with mock.patch("harness.agent.context.SUMMARY_WAIT_S", 0.05):
+            await agent.prompt(opened.session_id, [TextContentBlock(type="text", text="go")])
+        text = "".join(u.content.text for _s, u in conn.updates if isinstance(u, AgentMessageChunk))
+        self.assertEqual(order, ["request", "summary done", "request"])
+        self.assertIn("fine", text)
 
     async def test_the_same_call_three_times_inside_one_answer_still_runs_once(self):
         scripts = [[("tool_calls", [_call(i, n=1) for i in range(3)]), ("finish", "tool_calls")],

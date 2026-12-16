@@ -151,6 +151,30 @@ class TheFailBudgetIsItsOwn(unittest.TestCase):
         self.assertEqual(fired, [False, True, True])
 
 
+class CallsThatComeBackRound(unittest.TestCase):
+    def fired(self, names, repeats=3):
+        loop = LoopDetector(repeats)
+        return [loop.check(step("", name), ["text"]) for name in names]
+
+    def test_two_calls_alternating_trip_on_the_sixth_step(self):
+        fired = self.fired(["read_file", "shell"] * 3)
+        self.assertEqual([bool(reasons) for reasons in fired], [False] * 5 + [True])
+        self.assertEqual((fired[-1][0].kind, fired[-1][0].subject), ("cycle", "2"))
+        self.assertIn("came back round 3 times", fired[-1][0].notice)
+
+    def test_three_calls_in_turn_trip_on_the_ninth_step(self):
+        fired = self.fired(["read_file", "shell", "edit"] * 3)
+        self.assertEqual([bool(reasons) for reasons in fired], [False] * 8 + [True])
+
+    def test_a_shorter_alternation_or_a_different_call_in_between_does_not_trip(self):
+        self.assertEqual([bool(r) for r in self.fired(["read_file", "shell"] * 2)], [False] * 4)
+        names = ["read_file", "shell", "read_file", "shell", "read_file", "edit"]
+        self.assertEqual([bool(r) for r in self.fired(names)], [False] * 6)
+
+    def test_zero_turns_it_off(self):
+        self.assertEqual([bool(r) for r in self.fired(["read_file", "shell"] * 4, repeats=0)], [False] * 8)
+
+
 class AFourthBudgetIsTrivial(unittest.TestCase):
     def test_a_new_budget_needs_one_rule_and_one_env_var(self):
         os.environ["HARNESS_MAX_TOOL_CALLS_PER_STEP"] = "5"

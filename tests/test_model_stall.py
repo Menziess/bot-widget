@@ -118,7 +118,28 @@ class _StallHandler(BaseHTTPRequestHandler):
         pass
 
 
+class _ErrorChunkHandler(BaseHTTPRequestHandler):
+    def do_POST(self):
+        self.send_response(200)
+        self.send_header("Content-Type", "text/event-stream")
+        self.end_headers()
+        body = b'data: {"error": {"code": 500, "message": "Context size has been exceeded."}}\n\ndata: [DONE]\n\n'
+        self.wfile.write(body)
+
+    def log_message(self, *args):
+        pass
+
+
 class TestModelStall(unittest.TestCase):
+    def test_an_error_inside_the_stream_is_a_model_error(self):
+        server = HTTPServer(("127.0.0.1", 0), _ErrorChunkHandler)
+        threading.Thread(target=server.serve_forever, daemon=True).start()
+        self.addCleanup(server.shutdown)
+        client = ChatCompletions(f"http://127.0.0.1:{server.server_address[1]}", "m", timeout=5)
+        with self.assertRaises(ModelError) as caught:
+            list(client.stream([{"role": "user", "content": "hi"}]))
+        self.assertIn("Context size has been exceeded", str(caught.exception))
+
     def test_stalled_stream_raises_model_error(self):
         server = HTTPServer(("127.0.0.1", 0), _StallHandler)
         thread = threading.Thread(target=server.serve_forever, daemon=True)
