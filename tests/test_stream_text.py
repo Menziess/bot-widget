@@ -89,6 +89,18 @@ class GluedCapital(unittest.TestCase):
         self.assertEqual(fold_chunk("tabs", "Opsommen"), "tabs Opsommen")
         self.assertEqual(fold_chunk("denk", "Ik"), "denk Ik")
 
+    def test_an_identifier_written_in_pieces_is_not_split(self):
+        def fold(*pieces):
+            text = ""
+            for piece in pieces:
+                text = fold_chunk(text, piece)
+            return text
+
+        self.assertEqual(fold("`", "Details", "Step", ".tsx", "`"), "`DetailsStep.tsx`")
+        self.assertEqual(fold("```\nclass Det", "ails", "Step", ":\n```"), "```\nclass DetailsStep:\n```")
+        self.assertEqual(fold("in web/src/", "Details", "Step", ".tsx"), "in web/src/DetailsStep.tsx")
+        self.assertEqual(fold("`a` en ", "moet", "Ik"), "`a` en moet Ik", "prose outside the code still gets its space")
+
     def test_a_space_the_model_already_gave_is_kept(self):
         self.assertEqual(fold_chunk("moet", " ik"), "moet ik")
         self.assertEqual(fold_chunk("tabs", " Opsommen"), "tabs Opsommen")
