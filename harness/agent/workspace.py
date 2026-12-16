@@ -52,6 +52,7 @@ import fnmatch
 import glob
 import json
 import os
+import posixpath
 import re
 import shutil
 import stat
@@ -821,23 +822,33 @@ _REGEX_KEY = re.compile(r"^/(.+)/(i?)$")
 
 CWD_MARK = "\x00"  # ends a shell part's text; what follows is the folder it runs in
 _ABS_PATH = re.compile(r"(?:~|/)[^\s'\"`;|&<>()]*")
+_DRIVE = re.compile(r"[A-Za-z]:/")
+
+
+def _posix(path: str) -> str:
+    """A path with forward slashes only, so a rule key and a Windows path compare the same way."""
+    return posixpath.normpath(os.path.expanduser(path).replace("\\", "/"))
+
+
+def _is_abs(path: str) -> bool:
+    return path.startswith("/") or bool(_DRIVE.match(path))
 
 
 def shell_texts(command: str, workspace: str = "") -> list[str]:
     """One approval text per part of *command*. A part carries the folder it runs in: the workspace, or where an
     earlier ``cd`` went, which only a ``prog @ folder`` rule reads."""
-    cwd, texts = workspace, []
+    cwd, texts = _posix(workspace) if workspace else "", []
     for tokens in shell_segments(command) or []:
         text = "shell " + " ".join(tokens)
         texts.append(text + CWD_MARK + cwd if cwd else text)
         if tokens[0] == "cd" and len(tokens) <= 2:
-            target = os.path.expanduser(tokens[1]) if len(tokens) == 2 else os.path.expanduser("~")
-            cwd = os.path.normpath(os.path.join(cwd, target)) if cwd or os.path.isabs(target) else ""
+            target = _posix(tokens[1] if len(tokens) == 2 else "~")
+            cwd = target if _is_abs(target) else (posixpath.normpath(posixpath.join(cwd, target)) if cwd else "")
     return texts
 
 
 def _under(folder: str, path: str) -> bool:
-    folder = os.path.normpath(os.path.expanduser(folder))
+    folder = _posix(folder)
     return path == folder or path.startswith(folder.rstrip("/") + "/")
 
 
@@ -846,14 +857,14 @@ def _runs_in(text: str, cwd: str, folder: str) -> bool:
     folder is. For -c, the paths its code names must all be there."""
     args = text.split()[2:]
     if args[:1] == ["-c"]:
-        paths = [os.path.normpath(os.path.expanduser(p)) for p in _ABS_PATH.findall(" ".join(args[1:]))]
+        paths = [_posix(p) for p in _ABS_PATH.findall(" ".join(args[1:]))]
         if paths:
             return all(_under(folder, p) for p in paths)
     else:
         first = next((a for a in args if not a.startswith("-")), "") if args[:1] != ["-m"] else ""
         if "/" in first or first.endswith((".py", ".sh", ".js")):
-            path = os.path.expanduser(first)
-            return _under(folder, os.path.normpath(path if os.path.isabs(path) else os.path.join(cwd, path)))
+            path = _posix(first)
+            return _under(folder, path if _is_abs(path) else posixpath.normpath(posixpath.join(cwd, path)))
     return bool(cwd) and _under(folder, cwd)
 
 

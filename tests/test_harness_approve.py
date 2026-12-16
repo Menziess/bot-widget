@@ -50,6 +50,14 @@ class FolderKeys(unittest.TestCase):
         self.assertFalse(self.covers("python3 -c \"open('/etc/x'); open('/w/scripts/a.py')\""))
         self.assertFalse(self.covers("python3 -c \"import os; os.system('x')\""))
 
+    def test_windows_paths_compare_the_same_way(self):
+        rule = "shell python3 @ C:/w/scripts/"
+        covers = lambda command, workspace="C:\\home": all(  # noqa: E731
+            rule_matches(rule, text) for text in shell_texts(command, workspace))
+        self.assertTrue(covers("python3 C:/w/scripts/a.py"))
+        self.assertTrue(covers("python3 -m unittest t", workspace="C:\\w\\scripts\\sub"))
+        self.assertFalse(covers("python3 C:/other/a.py"))
+
     def test_the_program_is_still_matched_by_word(self):
         self.assertFalse(rule_matches(self.RULE, "shell python3.12 /w/scripts/a.py\x00/home"))
         self.assertFalse(rule_matches(self.RULE, "shell node /w/scripts/a.js"))
