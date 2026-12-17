@@ -90,6 +90,21 @@ class TestCoalesceTurns(unittest.TestCase):
         self.assertIn("try again", body[2]["content"])
         self.assertNotIn("Tool outcomes:", body[2]["content"])
 
+    def test_a_call_without_a_stored_result_is_answered_as_interrupted(self):
+        """Should end no request on a tool call without a result, and leave the store alone."""
+        os.environ.pop("HARNESS_MEMORY_DIR", None)
+        store = self._store([("user", "search")])
+        store.add("bot", "", calls='[{"id": "c1", "type": "function", "function": {"name": "shell", "arguments": "{}"}},'
+                                    ' {"id": "c2", "type": "function", "function": {"name": "shell", "arguments": "{}"}}]')
+        store.add("tool", "done", call_id="c2")
+        before = store.messages()
+        for _ in range(2):
+            body = [m for m in build(store, "Ada", model_window=8192) if m["role"] != "system"]
+            self.assertEqual([m["role"] for m in body], ["user", "assistant", "tool", "tool"])
+            self.assertEqual({m["tool_call_id"] for m in body[2:]}, {"c1", "c2"})
+            self.assertIn("did not finish", next(m for m in body if m.get("tool_call_id") == "c1")["content"])
+        self.assertEqual(store.messages(), before)
+
 
 if __name__ == "__main__":
     unittest.main()

@@ -395,7 +395,28 @@ def build(store, bot: str, model_window: int = 0, model=None, workspace: str | N
         if index < tail_start:
             item["cache"] = True
         wired.append(item)
-    return _coalesce_runs(wired)
+    return _coalesce_runs(_answer_open_calls(wired))
+
+
+INTERRUPTED = "The tool did not finish: the agent restarted before it returned. Run it again if it is still needed."
+
+
+def _answer_open_calls(messages: list[dict]) -> list[dict]:
+    """A tool call whose run was cut off (restart, crash) has no stored result, and the model
+    server refuses a call without one. Each such call gets an "interrupted" result right after
+    its message, on every build; the store is left as it is."""
+    out: list[dict] = []
+    for index, message in enumerate(messages):
+        out.append(message)
+        if not message.get("tool_calls"):
+            continue
+        end = index + 1
+        while end < len(messages) and messages[end]["role"] == "tool":
+            end += 1
+        answered = {m["tool_call_id"] for m in messages[index + 1:end]}
+        out.extend({"role": "tool", "tool_call_id": call["id"], "content": INTERRUPTED}
+                   for call in message["tool_calls"] if call["id"] not in answered)
+    return out
 
 
 def build_prefix(store, bot: str, model=None, workspace: str | None = None,
