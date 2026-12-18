@@ -286,6 +286,11 @@ Run with the real local model (llama-server, Qwen4-35B-A3B), the real macOS back
 
 Generic browsers: `harness/browser_local.py` held Chrome in four places (port file, running check, launch, `lsof` names). They now read one table, `BROWSERS`, so Chrome, Chromium, Edge, Brave, Vivaldi and Arc differ by one row; Safari and Firefox go through the accessibility tools. Only Chrome has been run. Shortcut: macOS Windows and Linux paths of the other browsers are from their documented default folders and were not checked on those systems.
 
+### 16. Displays, Spaces and the hard stop
+
+- **Displays and Spaces (2026-12-18).** Pointer, keyboard, drag and window moves already use global coordinates, so they reach every display. `computer_window` maximize always used the first display; it now uses the display the window is on (`macos_desktop.py`, STATE). Tried on the one display this Mac has: a 500x400 Finder window became 0,33 1728x1084, which is the visible frame. Not tried with two displays. Spaces: System Events lists only the windows of the current Space, so the bot cannot see or raise a window on another one; `computer_key ctrl+right` switches Space only if the owner has that shortcut on. No public macOS API does more, so this is a limit, not an open item.
+- [ ] **Esc twice stops a computer task, from any app** Blocked on the owner: it needs an event tap (a new Input Monitoring grant for the widget or a small helper app) and AGENTS.md says not to widen permissions without asking. The in-bubble Escape and the stop square already stop a turn.
+
 ## Loop queue
 
 Harness ideas from the loop's own research, General's daily curation and Critic's prune, in the order the loop takes them. Moved here on 2026-12-15 from the loop's former list on the PC: 304 open items, of which 34 near-duplicates were merged into 4 items (each says what it was merged from).

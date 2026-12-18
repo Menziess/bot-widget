@@ -87,8 +87,17 @@ STATE = """function run(argv) {
   } else {
     window.attributes.byName("AXMinimized").value = false;
     ObjC.import("AppKit");
-    const screen = $.NSScreen.screens.objectAtIndex(0), full = screen.frame, room = screen.visibleFrame;
-    window.position = [room.origin.x, full.size.height - room.origin.y - room.size.height];
+    const screens = $.NSScreen.screens, primary = screens.objectAtIndex(0).frame.size.height;
+    const [wx, wy] = window.position(), [ww, wh] = window.size(), cx = wx + ww / 2, cy = wy + wh / 2;
+    let screen = screens.objectAtIndex(0);
+    for (let i = 0; i < screens.count; i++) {
+      const f = screens.objectAtIndex(i).frame, top = primary - f.origin.y - f.size.height;
+      if (cx >= f.origin.x && cx < f.origin.x + f.size.width && cy >= top && cy < top + f.size.height) {
+        screen = screens.objectAtIndex(i);
+      }
+    }
+    const room = screen.visibleFrame;
+    window.position = [room.origin.x, primary - room.origin.y - room.size.height];
     window.size = [room.size.width, room.size.height];
   }
 }"""

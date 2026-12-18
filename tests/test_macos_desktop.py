@@ -44,6 +44,12 @@ class Backend(unittest.TestCase):
         self.assertEqual(sent[4], {"key": "a", "code": None, "mods": ["command down", "shift down"]})
         self.assertEqual(sent[5], {"app": "Chrome", "state": "minimize", "index": 0})
 
+    def test_maximize_picks_the_screen_the_window_is_on_not_the_first(self):
+        osa = Osascript()
+        Macos(osa).window_state("Chrome", "maximize")
+        self.assertIn("screens.count", osa.calls[0][4])
+        self.assertNotIn("objectAtIndex(0), full", osa.calls[0][4])
+
     def test_windows_come_back_as_data(self):
         listing = [{"app": "Chrome", "frontmost": True, "windows": [{"title": "Tab", "x": 1, "y": 2, "width": 3, "height": 4}]}]
         self.assertEqual(Macos(Osascript(stdout=json.dumps(listing))).windows(), listing)
