@@ -23,6 +23,25 @@ CONSENT = {
 _BUTTONS = {"left": "1", "middle": "2", "right": "3"}
 
 
+# Apps that hold secrets. The owner replaces this list with "computer_refuse_apps" in widget.json (a list of names,
+# empty to refuse none). The bot cannot change it: it is not one of the settings change_setting may write.
+REFUSED_APPS = ("Keychain Access", "Passwords", "1Password", "Bitwarden", "LastPass", "Dashlane", "KeePassXC",
+                "System Settings", "System Preferences")
+
+
+def refused_apps() -> list:
+    from botwidget.config import widget_config
+    configured = widget_config().get("computer_refuse_apps")
+    return [str(name) for name in configured] if isinstance(configured, list) else list(REFUSED_APPS)
+
+
+def check_app(app: str) -> None:
+    """The one place every computer action passes before it touches an app."""
+    if app.strip().lower() in {name.strip().lower() for name in refused_apps()}:
+        raise ControlUnavailable(f"{app} is on the owner's refusal list (computer_refuse_apps in widget.json); "
+                                 "the user does that one by hand")
+
+
 class ControlUnavailable(Exception):
     """This desktop cannot do the action. The text is what the bot is told."""
 
@@ -32,6 +51,7 @@ class Fake:
 
     def __init__(self):
         self.calls = []
+        self.front = ""
 
     def click(self, x, y, button="left"):
         self.calls.append(("click", int(x), int(y), button or "left"))
@@ -56,6 +76,15 @@ class Fake:
 
     def press(self, app, name, role="", value=None):
         self.calls.append(("press", app, name, role, value))
+
+    def open_app(self, app, path=""):
+        self.calls.append(("open_app", app, path))
+
+    def menu(self, app, path):
+        self.calls.append(("menu", app, path))
+
+    def frontmost(self):
+        return self.front
 
 
 class Stub:
@@ -216,6 +245,12 @@ class Desktop:
 
     def dispatch(self, action, arguments) -> str:
         arguments = arguments or {}
+        if arguments.get("app"):
+            check_app(str(arguments["app"]))
+        elif action in ("click", "scroll", "type_text", "key", "drag"):
+            front = getattr(self.backend, "frontmost", None)
+            if front is not None:
+                check_app(str(front() or ""))
         if action == "move_window":
             edge = str(arguments.get("edge") or "")
             if edge:
@@ -239,6 +274,12 @@ class Desktop:
                 raise ControlUnavailable("minimizing or maximizing the window of another app is not available "
                                          "on this desktop")
             change(str(arguments.get("app") or ""), str(arguments.get("state") or ""))
+            return "ok"
+        if action in ("open_app", "menu"):
+            run = getattr(self.backend, action, None)
+            if run is None:
+                raise ControlUnavailable("opening an app or picking a menu item is not available on this desktop")
+            run(str(arguments.get("app") or ""), str(arguments.get("path") or ""))
             return "ok"
         if action == "press":
             press = getattr(self.backend, "press", None)

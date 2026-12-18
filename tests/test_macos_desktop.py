@@ -74,6 +74,25 @@ class Backend(unittest.TestCase):
                 Macos(Osascript(stderr=stderr, code=1)).press("Finder", "x")
             self.assertIn(word, str(caught.exception))
 
+    def test_open_menu_raise_and_front_carry_what_they_need(self):
+        osa = Osascript(stdout="Notes\n")
+        mac = Macos(osa)
+        mac.open_app("Notes", "/tmp/a.txt")
+        self.assertEqual(osa.calls[0], ["open", "-a", "Notes", "/tmp/a.txt"])
+        mac.menu("Notes", "File > Save As...")
+        self.assertEqual(json.loads(osa.calls[1][5]), {"app": "Notes", "path": ["File", "Save As..."]})
+        mac.window_state("Notes", "raise")
+        self.assertEqual(json.loads(osa.calls[2][5])["state"], "raise")
+        self.assertEqual(mac.frontmost(), "Notes")
+        for bad in ("File", "", " > "):
+            with self.subTest(path=bad), self.assertRaises(control.ControlUnavailable):
+                mac.menu("Notes", bad)
+        with self.assertRaises(control.ControlUnavailable):
+            Macos(Osascript(stderr="no such app", code=1)).open_app("Nope")
+        with self.assertRaises(control.ControlUnavailable) as caught:
+            Macos(Osascript(stderr="execution error: MENU_MISSING", code=1)).menu("Notes", "File > Nope")
+        self.assertIn("File > Save As", str(caught.exception))
+
     def test_a_refusal_tells_the_user_what_to_allow(self):
         for stderr, word in (("execution error: NOT_TRUSTED", "Accessibility"),
                              ("Not authorized to send Apple events to System Events. (-1743)", "Automation"),

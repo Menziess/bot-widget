@@ -107,6 +107,7 @@ class Approval(unittest.IsolatedAsyncioTestCase):
         names = (
             "computer_click", "computer_scroll", "computer_type", "computer_key",
             "computer_drag", "computer_window", "computer_press",
+            "computer_open", "computer_menu",
         )
         for name in names:
             tool = self.tools.find(name)
@@ -167,6 +168,48 @@ class Approval(unittest.IsolatedAsyncioTestCase):
         desk = control.Desktop(object())
         with self.assertRaises(control.ControlUnavailable):
             desk.dispatch("press", arguments)
+
+    async def test_open_and_menu_ask_first_and_reach_the_backend_after_accept(self):
+        await self._call("computer_open", {"app": "Notes"}, allow=False)
+        self.assertEqual(self.backend.calls, [])
+        await self._call("computer_open", {"app": "Notes", "path": "/tmp/a.txt"}, allow=True)
+        await self._call("computer_menu", {"app": "Notes", "path": "File > Save"}, allow=True)
+        self.assertEqual(self.backend.calls, [("open_app", "Notes", "/tmp/a.txt"), ("menu", "Notes", "File > Save")])
+
+    async def test_a_refused_app_never_reaches_the_backend_whatever_the_tool(self):
+        """Should stop press, menu, open, window and a pointer action on a refused app in the one shared place."""
+        for name, arguments in (("computer_press", {"app": "keychain access", "name": "x"}),
+                                ("computer_menu", {"app": "1Password", "path": "File > Lock"}),
+                                ("computer_open", {"app": "System Settings"}),
+                                ("computer_window", {"app": "Passwords", "state": "raise"})):
+            with self.subTest(tool=name):
+                self.assertIn("refusal list", await self._call(name, arguments, allow=True))
+        self.backend.front = "Bitwarden"
+        self.assertIn("refusal list", await self._call("computer_click", {"x": 1, "y": 2}, allow=True))
+        self.assertEqual(self.backend.calls, [])
+        self.backend.front = "Notes"
+        self.assertIn("ok", await self._call("computer_click", {"x": 1, "y": 2}, allow=True))
+
+    def test_the_owner_list_replaces_the_default_and_the_bot_cannot_edit_it(self):
+        from unittest import mock
+
+        from botwidget.config import SETTING_KEYS
+        self.assertNotIn("computer_refuse_apps", SETTING_KEYS)
+        with mock.patch("botwidget.config.widget_config", return_value={"computer_refuse_apps": ["Mail"]}):
+            self.assertRaises(control.ControlUnavailable, control.check_app, "mail")
+            control.check_app("Keychain Access")
+        with mock.patch("botwidget.config.widget_config", return_value={}):
+            self.assertRaises(control.ControlUnavailable, control.check_app, "Keychain Access")
+
+    def test_the_bot_is_told_why_a_computer_or_browser_action_failed(self):
+        from harness.agent.agent import _failure_description
+        for message, word in (("no control with that role and name in that window; list the controls of the app first",
+                               "list the controls"),
+                              ("that is a password field; the user types it, never the bot", "never you"),
+                              ("no link or button with the text 'x' on that page", "exact text"),
+                              ("no such menu item; write the path", "menu item")):
+            with self.subTest(message=message):
+                self.assertIn(word, _failure_description("computer_press", message))
 
     async def test_an_accepted_move_puts_the_window_of_that_app_there(self):
         """Should move the window of another app only after Accept."""

@@ -89,6 +89,15 @@ def tool_title(name: str, arguments: dict) -> str:
 # the failed call or its raw output — only the kind, the tool, the exit code and the hint. Order
 # matters: the specific kinds come before the general ones whose words they contain.
 _FAILURE_KINDS = (
+    ("refusal list", "that app is on the owner's refusal list", "the user does that one by hand; do not look for another way"),
+    ("password field", "that is a password field", "the user types it, never you"),
+    ("list the controls", "no control with that role and name",
+     "list the controls of that app first and use a name from that list"),
+    ("no such menu item", "no such menu item", "write the path as File > Save As... with the names the menu shows"),
+    ("no link or button", "no link or button with that text", "read the tab first and use its exact text"),
+    ("no field labelled", "no field with that label", "read the tab first and use its exact label"),
+    ("has not allowed this to control", "macOS has not allowed it yet",
+     "tell the user to allow the app that runs the widget under Privacy & Security > Accessibility"),
     ("old_string was not found", "the old_string was not found in the file",
      "match the file exactly, including indentation and whitespace"),
     ("old_string matches", "the old_string matches more than once",

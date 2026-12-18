@@ -30,7 +30,7 @@ _TRIMMED = {
     "browser_act": "browser",
     "accessibility": "accessibility",
     **{f"computer_{action}": "computer"
-       for action in ("click", "scroll", "type", "key", "drag", "window", "press")},
+       for action in ("click", "scroll", "type", "key", "drag", "window", "press", "open", "menu")},
 }
 
 # The last tools used keep their spec across turns, so a follow-up does not lose them.
@@ -314,13 +314,24 @@ def _computer_tools() -> list[Tool]:
               "required": ["app", "name"]},
              _computer("press"), writes=True,
              short_description="Press a control by name, or set a text field. macOS. Needs Accept."),
+        Tool("computer_open", "macOS only. Start an app by name, or open a file in it (path). Needs Accept.",
+             {"type": "object", "properties": {"app": {"type": "string"}, "path": {"type": "string"}},
+              "required": ["app"]},
+             _computer("open_app"), writes=True,
+             short_description="Open an app, or a file in an app. macOS. Needs Accept."),
+        Tool("computer_menu", "macOS only. Pick a menu item of an app by its path in the menu bar, such as "
+             "File > Save As... Needs Accept.",
+             {"type": "object", "properties": {"app": {"type": "string"}, "path": {"type": "string"}},
+              "required": ["app", "path"]},
+             _computer("menu"), writes=True,
+             short_description="Pick a menu item by path, like File > Save. macOS. Needs Accept."),
         Tool("computer_window", "Change the window of an app (name as accessibility lists it): state move puts it at "
-             "x, y and gives it a size when width and height are set; minimize, restore (un-minimize) and maximize. "
-             "Moving it off screen is not minimizing. Needs Accept.",
+             "x, y and gives it a size when width and height are set; minimize, restore (un-minimize), maximize and raise "
+             "(bring it and its app to the front). Moving it off screen is not minimizing. Needs Accept.",
              {"type": "object", "properties": {"app": {"type": "string"}, **point, "width": {"type": "integer"},
                                                "height": {"type": "integer"},
                                                "state": {"type": "string",
-                                                         "enum": ["move", "minimize", "restore", "maximize"]}},
+                                                         "enum": ["move", "minimize", "restore", "maximize", "raise"]}},
               "required": ["app", "state"]},
              lambda arguments: _computer("move_app_window" if arguments.get("state") == "move" else "window_state")(
                  arguments), writes=True,

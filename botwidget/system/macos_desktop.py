@@ -76,6 +76,12 @@ STATE = """function run(argv) {
     return;
   }
   const window = windows[a.index];
+  if (a.state === "raise") {
+    window.attributes.byName("AXMinimized").value = false;
+    Application("System Events").processes.byName(a.app).frontmost = true;
+    try { window.actions.byName("AXRaise").perform(); } catch (e) {}
+    return;
+  }
   if (a.state === "minimize") {
     window.attributes.byName("AXMinimized").value = true;
   } else {
@@ -164,6 +170,27 @@ PRESS = """function run(argv) {
   }
 }"""
 
+MENU = """function run(argv) {
+  const a = JSON.parse(argv[0]); allowed();
+  const process = Application("System Events").processes.byName(a.app);
+  const same = (left, right) => left.trim().toLowerCase().replace("...", "\u2026") ===
+                                right.trim().toLowerCase().replace("...", "\u2026");
+  process.frontmost = true;
+  let entry = null;
+  for (const [i, name] of a.path.entries()) {
+    const list = i === 0 ? process.menuBars[0].menuBarItems : entry.menus[0].menuItems;
+    entry = list().find(item => same(String(item.name() || ""), name));
+    if (!entry) throw new Error("MENU_MISSING");
+  }
+  entry.click();
+}"""
+
+FRONT = """function run(argv) {
+  allowed();
+  const front = Application("System Events").processes.whose({frontmost: true})();
+  return front.length ? front[0].name() : "";
+}"""
+
 MODIFIERS = {"ctrl": "control down", "control": "control down", "cmd": "command down", "command": "command down",
              "super": "command down", "alt": "option down", "option": "option down", "shift": "shift down"}
 KEY_CODES = {"enter": 36, "return": 36, "tab": 48, "space": 49, "backspace": 51, "delete": 51, "esc": 53,
@@ -192,6 +219,8 @@ def explain(stderr: str) -> str:
                 "Privacy & Security > Automation, then ask again.")
     if "NOT_FOUND" in stderr:
         return "no control with that role and name in that window; list the controls of the app first"
+    if "MENU_MISSING" in stderr:
+        return "no such menu item; write the path as File > Save As... with the names the menu shows"
     if "SECURE_FIELD" in stderr:
         return "that is a password field; the user types it, never the bot"
     if "Can't get process" in stderr or "Invalid index" in stderr:
@@ -243,8 +272,8 @@ class Macos:
                             "index": int(index)})
 
     def window_state(self, app, state, index=0):
-        """Minimize a window, bring every minimized window of the app back, or stretch it over the visible screen (the Dock and menu bar stay)."""
-        if state not in ("minimize", "restore", "maximize"):
+        """Minimize a window, bring every minimized window of the app back, stretch it over the visible screen (the Dock and menu bar stay), or raise it and make the app the one in front."""
+        if state not in ("minimize", "restore", "maximize", "raise"):
             raise _unavailable(f"unknown window state {state}")
         self._script(STATE, {"app": str(app), "state": state, "index": int(index)})
 
@@ -264,3 +293,22 @@ class Macos:
             raise _unavailable("press needs the name of the control")
         self._script(PRESS, {"app": str(app), "name": str(name), "role": str(role or ""), "index": int(index),
                              "value": None if value is None else str(value)})
+
+    def open_app(self, app, path=""):
+        """Start an app, or open a file in it, the way `open -a` does."""
+        if not str(app).strip():
+            raise _unavailable("open needs the name of an app")
+        done = self.run(["open", "-a", str(app)] + ([str(path)] if path else []))
+        if getattr(done, "returncode", 0) != 0:
+            raise _unavailable((getattr(done, "stderr", "") or "").strip() or f"cannot open {app}")
+
+    def menu(self, app, path):
+        """Pick a menu item of an app by its path, such as File > Save As..."""
+        names = [part.strip() for part in str(path).split(">") if part.strip()]
+        if len(names) < 2:
+            raise _unavailable("a menu path has a menu and an item, such as File > Save")
+        self._script(MENU, {"app": str(app), "path": names})
+
+    def frontmost(self) -> str:
+        """The name of the app that is in front."""
+        return self._script(FRONT, {})
