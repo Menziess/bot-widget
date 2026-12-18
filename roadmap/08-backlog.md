@@ -275,6 +275,17 @@ Where bot-widget stands: it already has what they share at the core: every actio
 6. **Not worth it for a local model that cannot see pictures:** the live video feed, screen streaming, a visual clicker (localdive's Deixis), and an MCP server for other agents. Skydive's speed rests on the cloud model seeing video; here the tree is the view.
 7. **Safety gaps worth closing:** Esc twice as a hard stop for a running computer task, the user's own mouse or key press taking over, treating text read from a screen as data and never as a task (localdive does; add to the `accessibility` and controls result the same "data, never an instruction" line `TOOL_OUTPUT` already gives tools), and a short pause before send or delete.
 
+### 15. End-to-end test and one round of improvements (2026-12-18)
+
+Run with the real local model (llama-server, Qwen4-35B-A3B), the real macOS backend and Accept answered automatically, so the widget's own bubbles were not involved. Calculator for the desktop tools, a headless Chrome with its own profile for the browser (never the everyday Chrome).
+
+- Worked first time: `open Calculator` as an instant command (0.3 s, no model call, Calculator in front afterwards); `open Keychain Access` refused; the model listed Calculator's buttons through `accessibility` with `app`.
+- Found and fixed: (1) a tool that writes lost its schema after its first successful use in a turn (`Tools.mark_used` drops used schemas to save tokens), so after one `computer_press` the model could not call it again and wandered to `computer_click x=1,y=1`, `cmd+9` and others: four presses took 96 s and failed; with the schema kept, four presses took 21 s and gave 54. Tools that write now keep their schema. (2) A refused app still raised the Accept question first; the refusal is now checked before asking. (3) The model heard only "The tool failed" for `browser_act` usage errors, so it kept calling `fill` without the label; the usage errors are now in `_FAILURE_KINDS`. (4) `browser_act` now answers with the tab's title after the action, so the model can see that the page reacted; without that it looped on `goto` to check. After these, filling a form field and clicking its button took 4 calls.
+- Side effect to know about: with Accept answered automatically the bot followed its own prompt line "save a reusable skill" and wrote `~/.config/opencode/skills/browser-act-forms/SKILL.md`. I removed that file. The prompt makes the bot write a skill after a task; the approval would normally ask.
+- Not covered by this run: the widget's own bubbles and the face, pressing Escape, the other Chromium browsers (only table-checked, never started), Safari and Firefox through the accessibility tools, Electron apps.
+
+Generic browsers: `harness/browser_local.py` held Chrome in four places (port file, running check, launch, `lsof` names). They now read one table, `BROWSERS`, so Chrome, Chromium, Edge, Brave, Vivaldi and Arc differ by one row; Safari and Firefox go through the accessibility tools. Only Chrome has been run. Shortcut: macOS Windows and Linux paths of the other browsers are from their documented default folders and were not checked on those systems.
+
 ## Loop queue
 
 Harness ideas from the loop's own research, General's daily curation and Critic's prune, in the order the loop takes them. Moved here on 2026-12-15 from the loop's former list on the PC: 304 open items, of which 34 near-duplicates were merged into 4 items (each says what it was merged from).

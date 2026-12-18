@@ -133,6 +133,9 @@ class Cdp:
         )
         return str(self._value(expression) or "none")
 
+    def title(self) -> str:
+        return str(self._value("document.title") or "")
+
     def scroll(self, dy: int) -> None:
         self._value(f"window.scrollBy(0, {int(dy)})")
 
@@ -175,17 +178,49 @@ def websocket_from_port_file(text: str) -> str:
     return f"ws://127.0.0.1:{lines[0]}{lines[1]}"
 
 
+# Every browser built on Chromium speaks the same DevTools protocol, so one row each is all a browser needs:
+# app (macOS app name, also its process name), data (its folder under Application Support, and under LOCALAPPDATA
+# with "User Data"), config (its folder under ~/.config), bins (Linux programs), exe (Windows, under Program Files or
+# LOCALAPPDATA), procs (command-name prefixes for lsof). Order is the order a browser is started in when none runs;
+# HARNESS_BROWSER names one to try first. Safari and Firefox are not on this list: the accessibility tools
+# (`accessibility` with app, `computer_press`) drive them like any other app.
+BROWSERS = (
+    {"app": "Google Chrome", "data": "Google/Chrome", "config": "google-chrome",
+     "bins": ("google-chrome", "google-chrome-stable"), "exe": "Google/Chrome/Application/chrome.exe",
+     "procs": ("Google", "chrome")},
+    {"app": "Chromium", "data": "Chromium", "config": "chromium", "bins": ("chromium", "chromium-browser"),
+     "exe": "Chromium/Application/chrome.exe", "procs": ("Chromium", "chromium")},
+    {"app": "Microsoft Edge", "data": "Microsoft Edge", "config": "microsoft-edge",
+     "bins": ("microsoft-edge", "microsoft-edge-stable"), "exe": "Microsoft/Edge/Application/msedge.exe",
+     "procs": ("Microsoft", "msedge", "microsoft-edge")},
+    {"app": "Brave Browser", "data": "BraveSoftware/Brave-Browser", "config": "BraveSoftware/Brave-Browser",
+     "bins": ("brave-browser", "brave"), "exe": "BraveSoftware/Brave-Browser/Application/brave.exe",
+     "procs": ("Brave", "brave")},
+    {"app": "Vivaldi", "data": "Vivaldi", "config": "vivaldi", "bins": ("vivaldi", "vivaldi-stable"),
+     "exe": "Vivaldi/Application/vivaldi.exe", "procs": ("Vivaldi", "vivaldi")},
+    {"app": "Arc", "data": "Arc", "config": "", "bins": (), "exe": "", "procs": ("Arc",)},
+)
+
+
+def _browsers() -> list:
+    """BROWSERS, the one named in HARNESS_BROWSER first."""
+    wanted = (os.environ.get("HARNESS_BROWSER") or "").strip().lower()
+    return sorted(BROWSERS, key=lambda row: wanted not in (row["app"].lower(), row["config"].lower()) or not wanted)
+
+
 def _profile_port_files() -> tuple[str, ...]:
     """DevToolsActivePort in each default user-data dir. The file sits next to the Default profile."""
     home = os.path.expanduser("~")
     local = os.environ.get("LOCALAPPDATA", home)
-    return (
-        os.path.join(home, ".config", "google-chrome", "DevToolsActivePort"),
-        os.path.join(home, ".config", "chromium", "DevToolsActivePort"),
-        os.path.join(home, "Library", "Application Support", "Google", "Chrome", "DevToolsActivePort"),
-        os.path.join(home, "Library", "Application Support", "Chromium", "DevToolsActivePort"),
-        os.path.join(local, "Google", "Chrome", "User Data", "DevToolsActivePort"),
-    )
+    paths = []
+    for row in BROWSERS:
+        if row["config"]:
+            paths.append(os.path.join(home, ".config", row["config"], "DevToolsActivePort"))
+        paths.append(os.path.join(home, "Library", "Application Support", *row["data"].split("/"),
+                                  "DevToolsActivePort"))
+        if row["exe"]:
+            paths.append(os.path.join(local, *row["data"].split("/"), "User Data", "DevToolsActivePort"))
+    return tuple(paths)
 
 
 def _port_accepts(port: int) -> bool:
@@ -214,9 +249,7 @@ def _port_file_url() -> str | None:
     return _live_port_url()
 
 
-_CHROME_COMM = frozenset({
-    "chrome", "chrome.exe", "chromium", "google-chrome", "google-chrome-stable", "chromium-browser",
-})
+_BROWSER_COMM = frozenset(name for row in BROWSERS for name in (*row["bins"], row["procs"][-1], row["procs"][-1] + ".exe"))
 PORT_WAIT_S = 15
 _DEBUGGING_OFF = (
     "Chrome is running but remote debugging is off. Turn on remote debugging in "
@@ -233,14 +266,13 @@ def _chrome_running() -> bool:
     if os.name == "nt":
         try:
             listed = subprocess.run(
-                ["tasklist", "/FI", "IMAGENAME eq chrome.exe", "/NH"],
-                capture_output=True, text=True, timeout=5,
-            ).stdout
+                ["tasklist", "/NH"], capture_output=True, text=True, timeout=5,
+            ).stdout.lower()
         except (OSError, subprocess.SubprocessError):
             return False
-        return "chrome.exe" in listed.lower()
+        return any(os.path.basename(row["exe"]).lower() in listed for row in BROWSERS if row["exe"])
     if sys.platform == "darwin":
-        for name in ("Google Chrome", "Chromium"):
+        for name in [row["app"] for row in BROWSERS]:
             try:
                 if subprocess.run(["pgrep", "-x", name], capture_output=True, timeout=3).returncode == 0:
                     return True
@@ -259,31 +291,30 @@ def _chrome_running() -> bool:
                 name = fh.read().strip()
         except OSError:
             continue
-        if name in _CHROME_COMM:
+        if name in _BROWSER_COMM:
             return True
     return False
 
 
 def _chrome_launch_command() -> list[str] | None:
-    """The user's normal Chrome, default profile. No debugging flag and no profile flag."""
+    """The user's normal browser, default profile. No debugging flag and no profile flag."""
     if sys.platform == "darwin":
-        return ["open", "-a", "Google Chrome"]
+        installed = [row for row in _browsers() if os.path.isdir(f"/Applications/{row['app']}.app")]
+        return ["open", "-a", (installed or BROWSERS)[0]["app"]]
     if os.name == "nt":
-        program = os.environ.get("PROGRAMFILES", r"C:\Program Files")
-        program_x86 = os.environ.get("PROGRAMFILES(X86)", r"C:\Program Files (x86)")
-        local = os.environ.get("LOCALAPPDATA", "")
-        for path in (
-            os.path.join(program, "Google", "Chrome", "Application", "chrome.exe"),
-            os.path.join(program_x86, "Google", "Chrome", "Application", "chrome.exe"),
-            os.path.join(local, "Google", "Chrome", "Application", "chrome.exe"),
-        ):
-            if os.path.isfile(path):
-                return [path]
+        roots = (os.environ.get("PROGRAMFILES", r"C:\Program Files"),
+                 os.environ.get("PROGRAMFILES(X86)", r"C:\Program Files (x86)"), os.environ.get("LOCALAPPDATA", ""))
+        for row in _browsers():
+            for root in roots if row["exe"] else ():
+                path = os.path.join(root, *row["exe"].split("/"))
+                if os.path.isfile(path):
+                    return [path]
         return None
-    for name in ("google-chrome", "google-chrome-stable", "chromium", "chromium-browser"):
-        found = shutil.which(name)
-        if found:
-            return [found]
+    for row in _browsers():
+        for name in row["bins"]:
+            found = shutil.which(name)
+            if found:
+                return [found]
     return None
 
 
@@ -332,7 +363,8 @@ def _listening_urls() -> list:
     """Where Chrome listens on this machine, from the system and not from a file in Chrome's own folder: macOS
     keeps other apps out of that folder. Chrome takes the socket without the id that the port file holds."""
     try:
-        out = subprocess.run(["lsof", "-nP", "-a", "-iTCP", "-sTCP:LISTEN", "-c", "Google", "-c", "Chromium", "-c", "chrome", "-Fn"],
+        out = subprocess.run(["lsof", "-nP", "-a", "-iTCP", "-sTCP:LISTEN",
+                              *[arg for row in BROWSERS for name in row["procs"] for arg in ("-c", name)], "-Fn"],
                              capture_output=True, text=True, timeout=3).stdout
     except (OSError, subprocess.SubprocessError):
         return []

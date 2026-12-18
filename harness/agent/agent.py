@@ -72,6 +72,9 @@ SKILL_ENDINGS = {"done": "Call this when the skill is finished and you have said
                  "wait_for_user": "Call this when you have asked the user something and wait for the answer.",
                  "not_for_me": "Call this, and say nothing else, when the user's message has nothing to do with this "
                                "skill's task."}
+_POINTER_TOOLS = {"computer_click", "computer_scroll", "computer_type", "computer_key", "computer_drag"}
+
+
 def _acts_anywhere(name: str) -> bool:
     """Pointer, keyboard and browser actions work on whatever is on screen: a saved yes lasts the session, never longer."""
     return name == "browser_act" or (name.startswith("computer_") and name != "computer_window")
@@ -94,6 +97,9 @@ _FAILURE_KINDS = (
     ("list the controls", "no control with that role and name",
      "list the controls of that app first and use a name from that list"),
     ("no such menu item", "no such menu item", "write the path as File > Save As... with the names the menu shows"),
+    ("needs text", "an argument is missing",
+     "click needs text, the visible text of the link or button; fill needs text, the label of the field, and value"),
+    ("needs an http", "only http and https addresses work", "give a full address that starts with https://"),
     ("no link or button", "no link or button with that text", "read the tab first and use its exact text"),
     ("no field labelled", "no field with that label", "read the tab first and use its exact label"),
     ("has not allowed this to control", "macOS has not allowed it yet",
@@ -1084,6 +1090,14 @@ class LeanAgent:
         tool = self.tools.find(name)
         if tool is None:
             return f"There is no tool called {name}."
+        if name.startswith("computer_"):
+            from botwidget.system.control import ControlUnavailable, desktop
+            try:
+                desktop.check(arguments, pointer=name in _POINTER_TOOLS)
+            except ControlUnavailable as error:
+                await self._tool_call(session_id, call["id"], tool_title(name, arguments), "completed", "failed")
+                return self._note_tool(store, name, f"failed: {error}", _failure_description(name, str(error)),
+                                       call["id"])
         if name == "read_file":
             stubbed = await self._unchanged_read(session_id, store, name, arguments)
             if stubbed is not None:

@@ -38,6 +38,9 @@ class FakeTab:
     def goto_url(self, url):
         self.calls.append(("goto", url))
 
+    def title(self):
+        return "After"
+
     def release(self):
         pass
 
@@ -66,10 +69,11 @@ class Act(unittest.TestCase):
         tab = FakeTab()
         browser = FakeBrowser(tab)
         with mock.patch("harness.browser_local.attach", return_value=browser):
-            browser_act({"action": "click", "text": "Buy", "title": "mail"})
+            said = browser_act({"action": "click", "text": "Buy", "title": "mail"})
             browser_act({"action": "fill", "text": "Email", "value": "a@b.test"})
             browser_act({"action": "scroll"})
             browser_act({"action": "goto", "url": "https://x.test/"})
+        self.assertEqual(said, "ok. The tab is now titled 'After'.", "the answer shows whether the page reacted")
         self.assertEqual(tab.calls, [("click", "Buy"), ("fill", "Email", "a@b.test"), ("scroll", 600),
                                      ("goto", "https://x.test/")])
         self.assertEqual(browser.used, ["b", "a", "a", "a"], "a title picks the tab, none means the first")

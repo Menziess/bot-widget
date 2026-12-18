@@ -184,6 +184,7 @@ class Approval(unittest.IsolatedAsyncioTestCase):
                                 ("computer_window", {"app": "Passwords", "state": "raise"})):
             with self.subTest(tool=name):
                 self.assertIn("refusal list", await self._call(name, arguments, allow=True))
+        self.assertEqual(self.agent.conn.permission_requests, [], "a refused app is not even asked about")
         self.backend.front = "Bitwarden"
         self.assertIn("refusal list", await self._call("computer_click", {"x": 1, "y": 2}, allow=True))
         self.assertEqual(self.backend.calls, [])
@@ -207,7 +208,8 @@ class Approval(unittest.IsolatedAsyncioTestCase):
                                "list the controls"),
                               ("that is a password field; the user types it, never the bot", "never you"),
                               ("no link or button with the text 'x' on that page", "exact text"),
-                              ("no such menu item; write the path", "menu item")):
+                              ("no such menu item; write the path", "menu item"),
+                              ("click needs text: the visible text of the link or button", "fill needs text")):
             with self.subTest(message=message):
                 self.assertIn(word, _failure_description("computer_press", message))
 

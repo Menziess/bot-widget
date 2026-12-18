@@ -243,14 +243,19 @@ class Desktop:
         self.screen = screen
         self.size = size
 
-    def dispatch(self, action, arguments) -> str:
-        arguments = arguments or {}
+    def check(self, arguments, pointer=False) -> None:
+        """Refuse an app on the refusal list: the one named, or for the pointer and keyboard the one in front.
+        Raises ControlUnavailable. The agent calls it before it asks the user, so nobody accepts what will be refused."""
         if arguments.get("app"):
             check_app(str(arguments["app"]))
-        elif action in ("click", "scroll", "type_text", "key", "drag"):
+        elif pointer:
             front = getattr(self.backend, "frontmost", None)
             if front is not None:
                 check_app(str(front() or ""))
+
+    def dispatch(self, action, arguments) -> str:
+        arguments = arguments or {}
+        self.check(arguments, pointer=action in ("click", "scroll", "type_text", "key", "drag"))
         if action == "move_window":
             edge = str(arguments.get("edge") or "")
             if edge:

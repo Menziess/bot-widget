@@ -259,7 +259,8 @@ chrome://inspect/#remote-debugging
 - Chrome shows Allow remote debugging when the bot first connects. Answer Allow
 - The bot keeps that one connection, so Chrome asks once and not for every message
 - Instead of a permanent Allow, Chrome has no such setting, so it asks again after the widget restarts
-- Chrome and Chromium work. Edge, Brave and Firefox do not yet
+- Every browser built on Chromium is looked for in one table (`BROWSERS` in `harness/browser_local.py`): Chrome, Chromium, Edge, Brave, Vivaldi and Arc. Only Chrome has been tried; the others share its protocol and differ only in the folder, the app name and the program, which are one row each. When none is running, the first installed one starts; set `HARNESS_BROWSER` (for example `Microsoft Edge`) to try another first
+- Safari and Firefox have no such protocol. Drive them as any other app: `accessibility` with the app name lists the controls on the page, and `computer_press`, `computer_menu` and `computer_key` act on them
 
 Then ask the bot, for example, which tabs are open. The tool behind that is `browser_tabs`, and `browser_read` gives the text of one tab, picked by a part of its title. Both only read. Neither opens a window or a page.
 

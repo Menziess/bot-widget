@@ -248,6 +248,27 @@ class ChromeLaunchCommand(unittest.TestCase):
         self.assertEqual(argv, ["/usr/bin/chromium-browser"])
         _plain(argv)
 
+    def test_another_chromium_browser_is_started_when_it_is_the_one_installed_or_named(self):
+        def which(name):
+            return "/usr/bin/" + name if name == "brave-browser" else None
+
+        with mock.patch.object(browser_local.sys, "platform", "linux"), \
+                mock.patch.object(browser_local.os, "name", "posix"), \
+                mock.patch.object(browser_local.shutil, "which", which):
+            self.assertEqual(browser_local._chrome_launch_command(), ["/usr/bin/brave-browser"])
+        with mock.patch.object(browser_local.sys, "platform", "linux"), \
+                mock.patch.object(browser_local.os, "name", "posix"), \
+                mock.patch.dict(os.environ, {"HARNESS_BROWSER": "Microsoft Edge"}), \
+                mock.patch.object(browser_local.shutil, "which", lambda name: "/usr/bin/" + name):
+            self.assertEqual(browser_local._chrome_launch_command(), ["/usr/bin/microsoft-edge"])
+
+    def test_every_browser_on_the_list_has_a_port_file_and_a_process_name(self):
+        files = "\n".join(browser_local._profile_port_files())
+        for row in browser_local.BROWSERS:
+            with self.subTest(browser=row["app"]):
+                self.assertIn(row["data"].split("/")[-1], files)
+                self.assertTrue(row["procs"])
+
     def test_macos_opens_the_app(self):
         with mock.patch.object(browser_local.sys, "platform", "darwin"):
             argv = browser_local._chrome_launch_command()
@@ -275,7 +296,7 @@ class ChromeLaunchCommand(unittest.TestCase):
                 mock.patch.object(browser_local.os, "name", "nt"), \
                 mock.patch.object(browser_local.os.path, "isfile", isfile):
             self.assertIsNone(browser_local._chrome_launch_command())
-        self.assertEqual(seen, expected)
+        self.assertEqual(seen[:3], expected, "Chrome is tried first, in this order; the other Chromium browsers follow")
 
         def only_local(path):
             return path == expected[2]

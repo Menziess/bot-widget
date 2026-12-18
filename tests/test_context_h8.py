@@ -389,6 +389,9 @@ class TestToolsUsedSet(unittest.TestCase):
         self.assertIn("list_dir", names, "only the used tool drops")
         tools.mark_used("read_file")
         self.assertIn("read_file", {spec["function"]["name"] for spec in tools.specs()}, "a core tool stays")
+        tools.mark_used("computer_press")
+        self.assertIn("computer_press", {spec["function"]["name"] for spec in tools.specs()},
+                      "a tool that acts stays: a task presses one control after another")
         tools.reset_used()
         self.assertIn("vault_list", {spec["function"]["name"] for spec in tools.specs()})
 

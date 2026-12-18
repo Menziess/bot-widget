@@ -166,34 +166,44 @@ def browser_read(title: str = "") -> str:
 
 
 def browser_act(arguments: dict) -> str:
-    """One action in one open tab: click a link or button by its text, fill a field by its label, scroll, or go to an address."""
+    """One action in one open tab: click a link or button by its text, fill a field by its label, scroll, or go to an
+    address. The answer names the tab's title afterwards, so the model can see whether the page reacted."""
     action = str(arguments.get("action") or "")
     text = str(arguments.get("text") or "")
     if action == "click":
         if not text:
             raise ToolError("click needs text: the visible text of the link or button")
-        done = _in_tab(str(arguments.get("title") or ""), lambda tab: tab.click_text(text))
-        if not done:
-            raise ToolError(f"no link or button with the text '{text}' on that page; read the tab first")
+
+        def act(tab):
+            if not tab.click_text(text):
+                raise ToolError(f"no link or button with the text '{text}' on that page; read the tab first")
     elif action == "fill":
         if not text or arguments.get("value") is None:
             raise ToolError("fill needs text (the label or placeholder of the field) and value")
-        found = _in_tab(str(arguments.get("title") or ""), lambda tab: tab.fill_text(text, str(arguments["value"])))
-        if found == "password":
-            raise ToolError("that is a password field; the user types it, never the bot")
-        if found != "ok":
-            raise ToolError(f"no field labelled '{text}' on that page; read the tab first")
+
+        def act(tab):
+            found = tab.fill_text(text, str(arguments["value"]))
+            if found == "password":
+                raise ToolError("that is a password field; the user types it, never the bot")
+            if found != "ok":
+                raise ToolError(f"no field labelled '{text}' on that page; read the tab first")
     elif action == "scroll":
         dy = int(arguments.get("dy") or 600)
-        _in_tab(str(arguments.get("title") or ""), lambda tab: tab.scroll(dy))
+
+        def act(tab):
+            tab.scroll(dy)
     elif action == "goto":
         url = str(arguments.get("url") or "")
         if not url.startswith(("http://", "https://")):
             raise ToolError("goto needs an http or https address")
-        _in_tab(str(arguments.get("title") or ""), lambda tab: tab.goto_url(url))
+
+        def act(tab):
+            tab.goto_url(url)
     else:
-        raise ToolError("action is click, fill, scroll or goto")
-    return "ok"
+        raise ToolError("action is click, fill, scroll or go to an address (goto)")
+    title = _in_tab(str(arguments.get("title") or ""), lambda tab: (act(tab), tab.title())[1])
+    from harness.browser_local import redact
+    return redact(f"ok. The tab is now titled '{title}'.")
 
 
 def trash_file(at: str) -> str:
@@ -595,7 +605,7 @@ class Tools:
         # Sort by name so the list is byte-identical between turns regardless of registration order.
         visible = []
         for tool in self.tools.values():
-            if tool.name in self.hidden or (tool.name in self.used and tool.name not in _CORE):
+            if tool.name in self.hidden or (tool.name in self.used and tool.name not in _CORE and not tool.writes):
                 continue
             if tool.name == "ask_bot" and not _offer_ask_bot(tool):
                 continue
@@ -604,7 +614,8 @@ class Tools:
 
     def mark_used(self, name: str) -> None:
         """A tool ran correctly this turn; the model still sees its shape in the conversation, so the request
-        stops carrying its schema. A failed run keeps its schema."""
+        stops carrying its schema. A failed run keeps its schema, and so does a tool that writes or acts: a task
+        presses one control after another, and a model without the schema wandered to other tools instead."""
         self.used.add(name)
         self.recent.append(name)
         self.recent[:] = self.recent[-_RECENT_KEEP:]  # only the last few stay
