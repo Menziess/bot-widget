@@ -118,8 +118,9 @@ function label(element) {
 }
 function walk(root, visit) {
   let seen = 0;
+  const stop = Date.now() + 20000;
   const stack = [[root, 0]];
-  while (stack.length && seen < 800) {
+  while (stack.length && seen < 800 && Date.now() < stop) {
     const [element, depth] = stack.pop();
     if (depth > 10) continue;
     const children = attribute(element, "uiElements") || [];

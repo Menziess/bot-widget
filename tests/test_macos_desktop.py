@@ -54,6 +54,7 @@ class Backend(unittest.TestCase):
         self.assertEqual(Macos(osa).controls("Finder", limit=5), rows)
         self.assertEqual(json.loads(osa.calls[0][5]), {"app": "Finder", "index": 0, "limit": 5})
         self.assertIn("AXSecureTextField", osa.calls[0][4], "a password field shows no value")
+        self.assertIn("Date.now() < stop", osa.calls[0][4], "a huge window gives a partial list, not osascript's 60 s timeout")
 
     def test_press_sends_the_name_as_data_and_a_value_only_for_a_field(self):
         osa = Osascript()
