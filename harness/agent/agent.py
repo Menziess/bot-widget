@@ -207,6 +207,7 @@ class LeanAgent:
         self._streaming = False  # an answer is on its way to the bubble
         self._stream_idle = asyncio.Event()
         self._stream_idle.set()  # set while no answer is streaming; a late summary waits on it
+        self._instant_last: dict = {}  # per session: the last instant action, for "again"
         self._summary_task = None  # compaction from the previous turn, awaited before the next request
         self.conn = None
         self._cancelled: set[str] = set()
@@ -507,7 +508,10 @@ class LeanAgent:
         async with self._session_lock(session_id):
             self._turns.add(session_id)
             try:
-                response = await self._answer_in(session_id, main, store)
+                response = None
+                if store is main and text != RESUME_PROMPT:
+                    response = await self._instant(session_id, main, text)
+                response = response or await self._answer_in(session_id, main, store)
                 # Only a turn that ended says so. One cut off by a vanished client (an error, a cancelled task) leaves
                 # the flag, and the next start picks the turn up again.
                 main.set("open_turn", "")
@@ -515,6 +519,27 @@ class LeanAgent:
             finally:
                 self._turns.discard(session_id)
                 self._cancelled.discard(session_id)
+
+    async def _instant(self, session_id: str, main: SessionStore, text: str) -> PromptResponse | None:
+        """A message that is one fixed action runs that tool at once, with no model call; None when it is not."""
+        import json
+
+        from harness.agent import instant
+        found = instant.parse(text, self._instant_last.get(session_id))
+        if found is None:
+            return None
+        await self._offer_tools(session_id, main)
+        name, arguments = found
+        call = {"id": uuid.uuid4().hex, "function": {"name": name, "arguments": json.dumps(arguments)}}
+        main.add("bot", "", calls=json.dumps([call]))
+        result = await self._use_tool(session_id, main, call)
+        failed = result.startswith(_FAILED_RESULT) or result.startswith("There is no tool")
+        if not failed:
+            self._instant_last[session_id] = found
+        said = result if failed else "Done."
+        await self._chunk(session_id, "agent", said, uuid.uuid4().hex)
+        main.add("bot", said)
+        return PromptResponse(stop_reason="end_turn")
 
     async def _offer_tools(self, session_id: str, store: SessionStore) -> bool:
         """The tools this turn may use. True when a skill runs: it also gets the ways to end itself."""
