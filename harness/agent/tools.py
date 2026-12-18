@@ -27,6 +27,7 @@ _TRIM_FAMILIES = {
 _TRIMMED = {
     "browser_tabs": "browser",
     "browser_read": "browser",
+    "browser_act": "browser",
     "accessibility": "accessibility",
     **{f"computer_{action}": "computer"
        for action in ("click", "scroll", "type", "key", "drag", "window", "press")},
@@ -134,9 +135,9 @@ def browser_tabs() -> str:
     return "\n".join(lines)
 
 
-def browser_read(title: str = "") -> str:
-    """Visible text of one open tab. Starts the normal Chrome when none is running. Does not open a new tab."""
-    from harness.browser_local import attach, redact
+def _in_tab(title: str, work):
+    """Run work(tab) on one open tab: the one whose title holds title, or the first when none is named."""
+    from harness.browser_local import attach
     try:
         browser = attach()
         tabs = browser.list_tabs()
@@ -151,12 +152,48 @@ def browser_read(title: str = "") -> str:
     try:
         tab = browser.use_tab(chosen["id"])
         try:
-            text = tab.read_text() or ""
+            return work(tab)
         finally:
             tab.release()
     except (OSError, ConnectionError, TimeoutError, RuntimeError, ValueError) as error:
         raise ToolError(f"Chrome is not listening ({error}).") from error
-    return redact(text[:12000])
+
+
+def browser_read(title: str = "") -> str:
+    """Visible text of one open tab. Starts the normal Chrome when none is running. Does not open a new tab."""
+    from harness.browser_local import redact
+    return redact((_in_tab(title, lambda tab: tab.read_text()) or "")[:12000])
+
+
+def browser_act(arguments: dict) -> str:
+    """One action in one open tab: click a link or button by its text, fill a field by its label, scroll, or go to an address."""
+    action = str(arguments.get("action") or "")
+    text = str(arguments.get("text") or "")
+    if action == "click":
+        if not text:
+            raise ToolError("click needs text: the visible text of the link or button")
+        done = _in_tab(str(arguments.get("title") or ""), lambda tab: tab.click_text(text))
+        if not done:
+            raise ToolError(f"no link or button with the text '{text}' on that page; read the tab first")
+    elif action == "fill":
+        if not text or arguments.get("value") is None:
+            raise ToolError("fill needs text (the label or placeholder of the field) and value")
+        found = _in_tab(str(arguments.get("title") or ""), lambda tab: tab.fill_text(text, str(arguments["value"])))
+        if found == "password":
+            raise ToolError("that is a password field; the user types it, never the bot")
+        if found != "ok":
+            raise ToolError(f"no field labelled '{text}' on that page; read the tab first")
+    elif action == "scroll":
+        dy = int(arguments.get("dy") or 600)
+        _in_tab(str(arguments.get("title") or ""), lambda tab: tab.scroll(dy))
+    elif action == "goto":
+        url = str(arguments.get("url") or "")
+        if not url.startswith(("http://", "https://")):
+            raise ToolError("goto needs an http or https address")
+        _in_tab(str(arguments.get("title") or ""), lambda tab: tab.goto_url(url))
+    else:
+        raise ToolError("action is click, fill, scroll or goto")
+    return "ok"
 
 
 def trash_file(at: str) -> str:
@@ -350,8 +387,8 @@ def builtins() -> list[Tool]:
         *_computer_tools(),
         Tool("browser_tabs",
              "List the tabs in the user's Chrome. When none is running, start the normal Chrome (default profile, "
-             "no extra flags) and then list the tabs. Read-only. Clicking and forms need the browser-use MCP "
-             "server (README, The browser); with its browser_exec, reuse an open tab (list_tabs, switch_tab, goto_url).",
+             "no extra flags) and then list the tabs. Read-only. To click, fill in a form, scroll or go to an "
+             "address in a tab, use browser_act.",
              {"type": "object", "properties": {}},
              lambda _arguments: browser_tabs(),
              short_description="List Chrome tabs, starting the normal Chrome when none is running. Read-only."),
@@ -361,6 +398,19 @@ def builtins() -> list[Tool]:
              {"type": "object", "properties": {"title": {"type": "string"}}},
              lambda arguments: browser_read(str(arguments.get("title") or "")),
              short_description="Read one Chrome tab, starting the normal Chrome when none is running. Read-only."),
+        Tool("browser_act",
+             "Do one thing in an open Chrome tab, as the user would: action click (text = the visible text of a link "
+             "or button), fill (text = the label or placeholder of the field, value = what to put in it; never a "
+             "password), scroll (dy pixels, default 600) or goto (url, http or https). title picks the tab by part of "
+             "its title; omit it for the first tab. Read the tab first with browser_read so the text is exact. "
+             "Needs Accept.",
+             {"type": "object", "properties": {"action": {"type": "string", "enum": ["click", "fill", "scroll", "goto"]},
+                                               "title": {"type": "string"}, "text": {"type": "string"},
+                                               "value": {"type": "string"}, "url": {"type": "string"},
+                                               "dy": {"type": "integer"}},
+              "required": ["action"]},
+             browser_act, writes=True,
+             short_description="Click, fill, scroll or go to an address in a Chrome tab. Needs Accept."),
         Tool("ask_bot",
              "Ask another bot by name. The reply comes back into this chat. Needs the user's permission.",
              {"type": "object", "properties": {"bot": {"type": "string"}, "text": {"type": "string"}},

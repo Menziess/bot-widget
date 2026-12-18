@@ -117,6 +117,25 @@ class Cdp:
         )
         return bool(self._value(expression))
 
+    def fill_text(self, label: str, value: str) -> str:
+        """Put value in the field whose label, placeholder, name or id contains label: "ok", "none" or "password"."""
+        expression = (
+            "(() => { const want = " + json.dumps(label) + ".toLowerCase(); const value = " + json.dumps(value) + "; "
+            "const field = [...document.querySelectorAll('input:not([type=hidden]),textarea,select')].find(node => "
+            "[node.getAttribute('aria-label'), node.placeholder, node.name, node.id, "
+            "...[...(node.labels || [])].map(l => l.innerText)].some(text => (text || '').toLowerCase().includes(want))); "
+            "if (!field) return 'none'; if (field.type === 'password') return 'password'; "
+            "const proto = field.tagName === 'TEXTAREA' ? HTMLTextAreaElement.prototype : "
+            "field.tagName === 'SELECT' ? HTMLSelectElement.prototype : HTMLInputElement.prototype; "
+            "Object.getOwnPropertyDescriptor(proto, 'value').set.call(field, value); "
+            "field.dispatchEvent(new Event('input', {bubbles: true})); "
+            "field.dispatchEvent(new Event('change', {bubbles: true})); return 'ok'; })()"
+        )
+        return str(self._value(expression) or "none")
+
+    def scroll(self, dy: int) -> None:
+        self._value(f"window.scrollBy(0, {int(dy)})")
+
     def page_fetch(self, url: str) -> dict:
         """fetch() inside the page, so the logged-in session is the browser's. Tokens are not returned."""
         quoted = json.dumps(url)

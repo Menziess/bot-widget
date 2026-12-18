@@ -72,6 +72,11 @@ SKILL_ENDINGS = {"done": "Call this when the skill is finished and you have said
                  "wait_for_user": "Call this when you have asked the user something and wait for the answer.",
                  "not_for_me": "Call this, and say nothing else, when the user's message has nothing to do with this "
                                "skill's task."}
+def _acts_anywhere(name: str) -> bool:
+    """Pointer, keyboard and browser actions work on whatever is on screen: a saved yes lasts the session, never longer."""
+    return name == "browser_act" or (name.startswith("computer_") and name != "computer_window")
+
+
 def tool_title(name: str, arguments: dict) -> str:
     """What the bubble says a call does: `shell: ls -la`, or `change_setting: key=sound, value=false`."""
     # Whole values: a question to approve must show the end of a long command too.
@@ -1073,7 +1078,7 @@ class LeanAgent:
             if not remembered:
                 rules, save = self._always(name, arguments, no=bool(secrets) or verdict is False)
                 choice = await self._ask_choice(session_id, call["id"], title, ", ".join(rules),
-                                                session=name.startswith("computer_") and name != "computer_window")
+                                                session=_acts_anywhere(name))
                 if choice not in ("allow", "allow_always"):
                     await self._tool_call(session_id, call["id"], title, "completed", "failed")
                     return self._not_done(store, name, choice, call["id"])
@@ -1558,7 +1563,7 @@ class LeanAgent:
             if not rule:
                 return [], None
             return [rule], lambda: self.rules.remember(rule, persist=True)
-        if name.startswith("computer_"):
+        if _acts_anywhere(name):
             return [name], lambda: self.rules.allow_for_session(name)
         if name in ("shell", "shell_background"):
             command = str(arguments.get("command") or "")

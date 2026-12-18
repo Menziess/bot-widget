@@ -265,23 +265,9 @@ Then ask the bot, for example, which tabs are open. The tool behind that is `bro
 
 On macOS the widget finds Chrome through the system, so it needs no Full Disk Access. Linux and Windows read Chrome's `DevToolsActivePort` file instead, and are not tried yet.
 
-Clicking, filling in forms and scrolling are not built in. Rather than waiting for that, add browser-use as the MCP server of the bot, in the `env` of its entry in `widget.json`.
+`browser_act` does one thing in one open tab, after Accept: `click` a link or button by its visible text, `fill` a field by its label or placeholder, `scroll`, or `goto` an http or https address. It never fills a password field, and the "Session" button on its question lasts for the session only. Read the tab first with `browser_read` so the text is exact. It needs no extra program: it talks to Chrome the same way `browser_tabs` does.
 
-```json
-"env": {
-  "HARNESS_MCP_SERVER": "uvx --python 3.12 browser-use@latest --cli-mcp"
-}
-```
-
-- The command starts on your machine and drives the same Chrome. A cloud browser only starts after `browser_login`
-- The server adds `browser_exec`, `browser_screenshot`, `browser_login` and `browser_feedback`
-- Python that the model writes runs in `browser_exec`, so each call asks first. Leave `HARNESS_MCP_READ_ONLY` out
-- Decline `browser_login` and `browser_feedback`. The first is for the cloud, and the second sends text to the vendor
-- Each bot takes one MCP server. Instead of a second one for the same bot, add another bot with its own server
-- The `uvx` command comes with uv, and `@latest` fetches the newest version at every start
-- Instead of `uvx` alone, write its full path when the widget starts at login, because it may not have your shell's PATH
-- Edit widget.json on the `/bots` page saves this and restarts only that bot
-- A small local model may not pick these tools by itself. Name the tool in the question, such as "use browser_exec to scroll down"
+browser-use is no longer needed for this. Bots that already have it in `HARNESS_MCP_SERVER` keep working, but they then offer two ways to click; remove that line from the bot's `env` in `widget.json` (the `/bots` page) to leave one.
 
 ## Talking to a bot from a shell
 
