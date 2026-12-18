@@ -1851,7 +1851,7 @@ class LeanAgent:
             summary = await asyncio.to_thread(
                 self.model.complete,
                 [{"role": "system", "content": context.SUMMARY_PROMPT},
-                 {"role": "user", "content": (store.summary + "\n" if store.summary else "") + text}])
+                 {"role": "user", "content": (f"<previous-summary>\n{store.summary}\n</previous-summary>\n" if store.summary else "") + text}])
             while self._streaming:
                 await self._stream_idle.wait()
             if summary.strip():

@@ -184,6 +184,18 @@ class DirectAgent(unittest.IsolatedAsyncioTestCase):
         self.assertTrue(over.store.summary)
         self.assertEqual(len(over.store.messages()), SUMMARY_AFTER + 1)
 
+    async def test_the_next_summary_gets_the_previous_one_in_its_own_block(self):
+        """The prompt asks for fixed headings, and the earlier summary is updated, not glued onto the text."""
+        from harness.agent.context import SUMMARY_PROMPT
+        over = await self._prompt_with_history(SUMMARY_AFTER - 1, "over")
+        await over._summary_task
+        over.store.set("summary_upto", "0")
+        await over.summarise(over.store)
+        system, user = over.model.completed[-1]
+        self.assertIn("## Next Move", system["content"])
+        self.assertEqual(system["content"], SUMMARY_PROMPT)
+        self.assertTrue(user["content"].startswith("<previous-summary>\nnotes\n</previous-summary>\n"))
+
     async def test_a_summary_waits_for_a_batch_unless_the_window_is_full(self):
         """Two new messages are not worth a model call that the next request waits for."""
         from harness.agent.context import SUMMARY_BATCH

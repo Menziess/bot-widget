@@ -776,8 +776,15 @@ def to_summarise(store, *, filled: bool = False) -> list[dict]:
     return messages[start:end]
 
 
-SUMMARY_PROMPT = ("Summarise this part of a conversation in at most 120 words. Keep names, decisions, "
-                  "numbers and anything the user asked to remember. Write it as notes, not as a dialogue.\n\n"
+SUMMARY_PROMPT = ("Summarise this part of a conversation as notes for whoever continues the work, in at most "
+                  "300 words. Use exactly these headings, one terse line per bullet, and \"(none)\" under an empty "
+                  "one:\n"
+                  "## Objective\n## Requirements\n## Decisions\n## Work State\n"
+                  "### Completed\n### Active\n### Blocked\n## Next Move\n## Relevant Files\n## Important Context\n\n"
+                  "Keep names, numbers and anything the user asked to remember. Leave out what can be found again "
+                  "in the files. Relevant Files: at most 15 paths. If the text opens with a <previous-summary> "
+                  "block, update it: keep what still holds, move finished items to Completed, drop what is "
+                  "obsolete, and do not repeat the block.\n\n"
                   "Remove BACKGROUND markers if they appear.")
 # Condense prompt for API refusal retry: one line, plain text, no fluff.
 CONDENSE_PROMPT = ("Summarise these two turns in one short sentence. Keep only the key fact "
