@@ -48,6 +48,32 @@ class Backend(unittest.TestCase):
         listing = [{"app": "Chrome", "frontmost": True, "windows": [{"title": "Tab", "x": 1, "y": 2, "width": 3, "height": 4}]}]
         self.assertEqual(Macos(Osascript(stdout=json.dumps(listing))).windows(), listing)
 
+    def test_controls_come_back_as_data_and_the_walk_is_capped(self):
+        rows = [{"role": "AXButton", "name": "OK", "value": "", "x": 1, "y": 2, "width": 3, "height": 4}]
+        osa = Osascript(stdout=json.dumps(rows))
+        self.assertEqual(Macos(osa).controls("Finder", limit=5), rows)
+        self.assertEqual(json.loads(osa.calls[0][5]), {"app": "Finder", "index": 0, "limit": 5})
+        self.assertIn("AXSecureTextField", osa.calls[0][4], "a password field shows no value")
+
+    def test_press_sends_the_name_as_data_and_a_value_only_for_a_field(self):
+        osa = Osascript()
+        mac = Macos(osa)
+        mac.press("Finder", "Save", "AXButton")
+        mac.press("Notes", "Title", value="it's $(x)")
+        first, second = (json.loads(call[5]) for call in osa.calls)
+        self.assertEqual(first, {"app": "Finder", "name": "Save", "role": "AXButton", "index": 0, "value": None})
+        self.assertEqual(second["value"], "it's $(x)")
+        self.assertNotIn("$(x)", osa.calls[1][4], "text from the model is data, never part of the code")
+        with self.assertRaises(control.ControlUnavailable):
+            mac.press("Finder", "  ")
+
+    def test_a_missing_or_secret_control_says_what_to_do(self):
+        for stderr, word in (("execution error: NOT_FOUND", "list the controls"),
+                             ("execution error: SECURE_FIELD", "password")):
+            with self.subTest(stderr=stderr), self.assertRaises(control.ControlUnavailable) as caught:
+                Macos(Osascript(stderr=stderr, code=1)).press("Finder", "x")
+            self.assertIn(word, str(caught.exception))
+
     def test_a_refusal_tells_the_user_what_to_allow(self):
         for stderr, word in (("execution error: NOT_TRUSTED", "Accessibility"),
                              ("Not authorized to send Apple events to System Events. (-1743)", "Automation"),

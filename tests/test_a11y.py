@@ -186,6 +186,18 @@ class AccessibilityTool(unittest.IsolatedAsyncioTestCase):
         offered = {tool.name for tool in Tools("").tools.values()}
         self.assertIn("accessibility", offered)
 
+    def test_an_app_lists_its_controls_by_name_and_says_when_it_cannot(self):
+        rows = [{"role": "AXButton", "name": "Save", "value": "", "x": 1, "y": 2, "width": 3, "height": 4},
+                {"role": "AXTextField", "name": "Title", "value": "Hi", "x": 5, "y": 6, "width": 7, "height": 8}]
+        with mock.patch("botwidget.system.a11y.application_controls", return_value=rows):
+            text = accessibility_text("", "Notes")
+        self.assertIn("AXButton 'Save' at 1,2 size 3x4", text)
+        self.assertIn("AXTextField 'Title' value 'Hi'", text)
+        with mock.patch("botwidget.system.a11y.application_controls", return_value=[]):
+            self.assertIn("macOS only", accessibility_text("", "Notes"))
+        with mock.patch("botwidget.system.a11y.application_controls", side_effect=RuntimeError("not allowed")):
+            self.assertIn("not allowed", accessibility_text("", "Notes"))
+
     async def test_a_reply_without_the_call_is_nudged_into_the_tool(self):
         promise = [("text", "No applications matched"), ("finish", "stop")]
         call = ("tool_calls", [{"id": "a1", "function": {"name": "accessibility", "arguments": json.dumps({})}}])

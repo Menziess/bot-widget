@@ -100,6 +100,70 @@ WINDOWS = """function run(argv) {
   return JSON.stringify(out);
 }"""
 
+AX = """
+const roles = ["AXButton", "AXTextField", "AXTextArea", "AXCheckBox", "AXRadioButton", "AXPopUpButton",
+               "AXMenuButton", "AXComboBox", "AXSlider", "AXLink"];
+function attribute(element, name) { try { return element[name](); } catch (e) { return ""; } }
+function ax(element, name) {
+  try { const value = element.attributes.byName(name).value(); return value === null ? "" : String(value); } catch (e) { return ""; }
+}
+function label(element) {
+  return ax(element, "AXTitle") || ax(element, "AXDescription") || ax(element, "AXIdentifier") || attribute(element, "name") || "";
+}
+function walk(root, visit) {
+  let seen = 0;
+  const stack = [[root, 0]];
+  while (stack.length && seen < 800) {
+    const [element, depth] = stack.pop();
+    if (depth > 10) continue;
+    const children = attribute(element, "uiElements") || [];
+    for (let i = children.length - 1; i >= 0; i--) stack.push([children[i], depth + 1]);
+    for (const child of children) {
+      seen++;
+      if (visit(child) === false) return;
+    }
+  }
+}
+"""
+
+CONTROLS = """function run(argv) {
+  const a = JSON.parse(argv[0]); allowed();
+  const out = [];
+  walk(Application("System Events").processes.byName(a.app).windows[a.index], child => {
+    const role = attribute(child, "role");
+    if (!roles.includes(role)) return true;
+    const secret = attribute(child, "subrole") === "AXSecureTextField";
+    const value = secret ? "" : String(attribute(child, "value") || "").slice(0, 80);
+    const [x, y] = attribute(child, "position") || [0, 0], [width, height] = attribute(child, "size") || [0, 0];
+    out.push({role, name: label(child), value, x, y, width, height});
+    return out.length < a.limit;
+  });
+  return JSON.stringify(out);
+}"""
+
+PRESS = """function run(argv) {
+  const a = JSON.parse(argv[0]); allowed();
+  const same = (left, right) => left.trim().toLowerCase() === right.trim().toLowerCase();
+  let found = null;
+  walk(Application("System Events").processes.byName(a.app).windows[a.index], child => {
+    const role = attribute(child, "role");
+    if (!roles.includes(role) || (a.role && role !== a.role) || !same(label(child), a.name)) return true;
+    found = child;
+    return false;
+  });
+  if (!found) throw new Error("NOT_FOUND");
+  if (a.value !== null) {
+    if (attribute(found, "subrole") === "AXSecureTextField") throw new Error("SECURE_FIELD");
+    found.value = a.value;
+    return;
+  }
+  try { found.actions.byName("AXPress").perform(); } catch (e) {
+    const [x, y] = found.position(), [width, height] = found.size(), [down, up, button] = events.left;
+    mouse($.kCGEventMouseMoved, x + width / 2, y + height / 2, button); delay(0.02);
+    mouse(down, x + width / 2, y + height / 2, button); mouse(up, x + width / 2, y + height / 2, button);
+  }
+}"""
+
 MODIFIERS = {"ctrl": "control down", "control": "control down", "cmd": "command down", "command": "command down",
              "super": "command down", "alt": "option down", "option": "option down", "shift": "shift down"}
 KEY_CODES = {"enter": 36, "return": 36, "tab": 48, "space": 49, "backspace": 51, "delete": 51, "esc": 53,
@@ -126,6 +190,10 @@ def explain(stderr: str) -> str:
     if any(word in stderr for word in NOT_AUTHORISED):
         return ("macOS asks whether this may control System Events: answer Allow, or set it under System Settings > "
                 "Privacy & Security > Automation, then ask again.")
+    if "NOT_FOUND" in stderr:
+        return "no control with that role and name in that window; list the controls of the app first"
+    if "SECURE_FIELD" in stderr:
+        return "that is a password field; the user types it, never the bot"
     if "Can't get process" in stderr or "Invalid index" in stderr:
         return "no running app with that name and window"
     return stderr.strip().splitlines()[-1] if stderr.strip() else "osascript failed"
@@ -147,7 +215,7 @@ class Macos:
         self.run = run or _run
 
     def _script(self, script: str, arguments: dict) -> str:
-        done = self.run(["osascript", "-l", "JavaScript", "-e", PRELUDE + script, json.dumps(arguments)])
+        done = self.run(["osascript", "-l", "JavaScript", "-e", PRELUDE + AX + script, json.dumps(arguments)])
         if getattr(done, "returncode", 0) != 0:
             raise _unavailable(explain(getattr(done, "stderr", "") or ""))
         return (getattr(done, "stdout", "") or "").strip()
@@ -183,3 +251,16 @@ class Macos:
     def windows(self) -> list:
         """Every app with a window: name, whether it is in front, and each window's title, place and size."""
         return json.loads(self._script(WINDOWS, {}) or "[]")
+
+    def controls(self, app, index=0, limit=60) -> list:
+        """The buttons, fields, boxes, menus and links of one window: role, name, value, place and size. A password
+        field shows no value. Asking costs one request per control, so the walk stops at limit controls."""
+        return json.loads(self._script(CONTROLS, {"app": str(app), "index": int(index), "limit": int(limit)}) or "[]")
+
+    def press(self, app, name, role="", value=None, index=0):
+        """Press the control with that name (and role, when given), or set its value for a text field. Falls back to a
+        click in the middle of the control when it has no press action."""
+        if not str(name).strip():
+            raise _unavailable("press needs the name of the control")
+        self._script(PRESS, {"app": str(app), "name": str(name), "role": str(role or ""), "index": int(index),
+                             "value": None if value is None else str(value)})

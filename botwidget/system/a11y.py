@@ -104,6 +104,14 @@ def application_windows() -> list:
     return _mac_seen[1]
 
 
+def application_controls(app: str) -> list:
+    """macOS: the controls of the front window of one app. Empty elsewhere. Raises ControlUnavailable like the above."""
+    if _platform_name() != "macos":
+        return []
+    from botwidget.system.macos_desktop import Macos
+    return Macos().controls(app)
+
+
 def application_names(load=None) -> list[str]:
     """Top-level application names on the accessibility bus. Empty when it is down."""
     if load is None:

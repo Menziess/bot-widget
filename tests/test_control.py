@@ -106,7 +106,7 @@ class Approval(unittest.IsolatedAsyncioTestCase):
         """Should mark pointer, keyboard and window moves as writes."""
         names = (
             "computer_click", "computer_scroll", "computer_type", "computer_key",
-            "computer_drag", "computer_window",
+            "computer_drag", "computer_window", "computer_press",
         )
         for name in names:
             tool = self.tools.find(name)
@@ -156,6 +156,17 @@ class Approval(unittest.IsolatedAsyncioTestCase):
         result = await self._call("computer_click", {"x": 3, "y": 4, "button": "right"}, allow=True)
         self.assertIn("ok", result)
         self.assertEqual(self.backend.calls, [("click", 3, 4, "right")])
+
+    async def test_press_asks_first_and_reaches_the_backend_only_after_accept(self):
+        """Should press a control by name only after Accept, and say so where the desktop cannot."""
+        arguments = {"app": "Finder", "name": "Save", "role": "AXButton"}
+        await self._call("computer_press", arguments, allow=False)
+        self.assertEqual(self.backend.calls, [])
+        self.assertIn("ok", await self._call("computer_press", arguments, allow=True))
+        self.assertEqual(self.backend.calls, [("press", "Finder", "Save", "AXButton", None)])
+        desk = control.Desktop(object())
+        with self.assertRaises(control.ControlUnavailable):
+            desk.dispatch("press", arguments)
 
     async def test_an_accepted_move_puts_the_window_of_that_app_there(self):
         """Should move the window of another app only after Accept."""

@@ -54,6 +54,9 @@ class Fake:
     def window_state(self, app, state):
         self.calls.append(("window_state", app, state))
 
+    def press(self, app, name, role="", value=None):
+        self.calls.append(("press", app, name, role, value))
+
 
 class Stub:
     """Windows until that backend exists."""
@@ -236,6 +239,14 @@ class Desktop:
                 raise ControlUnavailable("minimizing or maximizing the window of another app is not available "
                                          "on this desktop")
             change(str(arguments.get("app") or ""), str(arguments.get("state") or ""))
+            return "ok"
+        if action == "press":
+            press = getattr(self.backend, "press", None)
+            if press is None:
+                raise ControlUnavailable("pressing a control by name is not available on this desktop")
+            value = arguments.get("value")
+            press(str(arguments.get("app") or ""), str(arguments.get("name") or ""),
+                  str(arguments.get("role") or ""), None if value is None else str(value))
             return "ok"
         if action == "click":
             self.backend.click(int(arguments.get("x") or 0), int(arguments.get("y") or 0),
