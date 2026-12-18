@@ -306,6 +306,15 @@ class Turns(unittest.IsolatedAsyncioTestCase):
         self.assertNotIn("echo", offered)
         self.assertNotIn("write_note", offered)
 
+    async def test_list_tools_stays_offered_when_a_turn_names_another_tool(self):
+        """Should keep the discovery tool when the words of a turn trim the list down to one tool."""
+        self.model.script = ["Ready."]
+        async with self.client(HARNESS_MCP_SERVER=MCP_SERVER) as client:
+            await client.start()
+            await client.prompt("Open the browser tabs")
+        offered = {tool["function"]["name"] for tool in self.model.requests[-1]["tools"]}
+        self.assertIn("list_tools", offered)
+
     async def test_list_tools_connects_the_server_and_offers_its_tools(self):
         """Should connect the MCP server when the model asks for discovery, and carry its schemas from then on."""
         self.model.script = [{"tool_calls": [{"name": "list_tools", "arguments": {}}]}, "Found them."]

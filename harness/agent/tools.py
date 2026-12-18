@@ -399,8 +399,9 @@ class Tools:
         if self.mcp_command and not self._discovered and "list_tools" not in self.tools:
             self.tools["list_tools"] = Tool(
                 "list_tools",
-                "The tools one MCP server offers. Call it before naming a tool you have not seen; "
-                "it connects that server and lists what it publishes.",
+                "More tools than the ones listed here exist on an MCP server, and they are not shown until you ask. "
+                "Call this when the task needs a capability the listed tools lack, or before you work around it with shell. "
+                "It connects that server and lists what it publishes, with what each tool does.",
                 {"type": "object", "properties": {}},
                 self._list_mcp_tools)
 
@@ -438,7 +439,8 @@ class Tools:
         await self.discover()
         if self._session is None:
             return self.problems[-1] if self.problems else "The MCP server did not start."
-        return "The MCP server publishes: " + (", ".join(sorted(self.mcp_names)) or "nothing")
+        lines = [f"- {name}: {self.tools[name].description.split('. ')[0].rstrip('.')}" for name in sorted(self.mcp_names)]
+        return "The MCP server publishes:\n" + ("\n".join(lines) or "nothing")
 
     async def ensure(self, name: str) -> Tool | None:
         """Find a tool, connecting the MCP server first when the name may be one it publishes."""
@@ -498,7 +500,7 @@ class Tools:
         named = [spec for spec in full
                  if not words or _words(spec["function"]["name"]) & words
                  or spec["function"]["name"] in self.recent]
-        kept = [spec for spec in full if spec in named or spec["function"]["name"] in _CORE] if named else []
+        kept = [spec for spec in full if spec in named or spec["function"]["name"] in _CORE | {"list_tools"}] if named else []
         self._specs = kept or full
         return self._specs
 
