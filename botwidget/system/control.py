@@ -35,10 +35,22 @@ def refused_apps() -> list:
     return [str(name) for name in configured] if isinstance(configured, list) else list(REFUSED_APPS)
 
 
+def allowed_apps() -> list:
+    """The apps the owner confines the bot to ("computer_allow_apps" in widget.json); empty means no confinement."""
+    from botwidget.config import widget_config
+    configured = widget_config().get("computer_allow_apps")
+    return [str(name) for name in configured] if isinstance(configured, list) else []
+
+
 def check_app(app: str) -> None:
     """The one place every computer action passes before it touches an app."""
-    if app.strip().lower() in {name.strip().lower() for name in refused_apps()}:
+    name = app.strip().lower()
+    if name in {entry.strip().lower() for entry in refused_apps()}:
         raise ControlUnavailable(f"{app} is on the owner's refusal list (computer_refuse_apps in widget.json); "
+                                 "the user does that one by hand")
+    allowed = allowed_apps()
+    if allowed and name not in {entry.strip().lower() for entry in allowed}:
+        raise ControlUnavailable(f"{app} is not on the owner's allow list (computer_allow_apps in widget.json); "
                                  "the user does that one by hand")
 
 
@@ -85,6 +97,9 @@ class Fake:
 
     def frontmost(self):
         return self.front
+
+    def front_state(self):
+        return self.front, "Title"
 
 
 class Stub:

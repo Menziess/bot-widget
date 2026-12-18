@@ -93,6 +93,7 @@ def tool_title(name: str, arguments: dict) -> str:
 # matters: the specific kinds come before the general ones whose words they contain.
 _FAILURE_KINDS = (
     ("refusal list", "that app is on the owner's refusal list", "the user does that one by hand; do not look for another way"),
+    ("allow list", "that app is not on the owner's allow list", "the user does that one by hand; do not look for another way"),
     ("password field", "that is a password field", "the user types it, never you"),
     ("list the controls", "no control with that role and name",
      "list the controls of that app first and use a name from that list"),

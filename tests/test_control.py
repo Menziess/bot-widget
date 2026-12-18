@@ -196,11 +196,26 @@ class Approval(unittest.IsolatedAsyncioTestCase):
 
         from botwidget.config import SETTING_KEYS
         self.assertNotIn("computer_refuse_apps", SETTING_KEYS)
+        self.assertNotIn("computer_allow_apps", SETTING_KEYS)
         with mock.patch("botwidget.config.widget_config", return_value={"computer_refuse_apps": ["Mail"]}):
             self.assertRaises(control.ControlUnavailable, control.check_app, "mail")
             control.check_app("Keychain Access")
         with mock.patch("botwidget.config.widget_config", return_value={}):
             self.assertRaises(control.ControlUnavailable, control.check_app, "Keychain Access")
+
+    async def test_an_allow_list_confines_the_bot_and_an_action_reports_what_is_in_front(self):
+        from unittest import mock
+        self.backend.front = "Notes"
+        with mock.patch("botwidget.config.widget_config", return_value={"computer_allow_apps": ["notes"]}):
+            self.assertIn("allow list", await self._call("computer_open", {"app": "Mail"}, allow=True))
+            self.assertIn("allow list", await self._call("computer_press", {"app": "Mail", "name": "x"}, allow=True))
+            self.assertEqual(self.backend.calls, [])
+            said = await self._call("computer_press", {"app": "Notes", "name": "New Note"}, allow=True)
+        self.assertIn("In front now: Notes, window 'Title'", said, "the answer says what is in front after the action")
+        self.assertEqual(len(self.backend.calls), 1)
+        with mock.patch("botwidget.config.widget_config", return_value={"computer_allow_apps": ["notes"],
+                                                                         "computer_refuse_apps": ["Notes"]}):
+            self.assertRaises(control.ControlUnavailable, control.check_app, "Notes")
 
     def test_the_bot_is_told_why_a_computer_or_browser_action_failed(self):
         from harness.agent.agent import _failure_description

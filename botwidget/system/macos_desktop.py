@@ -189,7 +189,10 @@ MENU = """function run(argv) {
 FRONT = """function run(argv) {
   allowed();
   const front = Application("System Events").processes.whose({frontmost: true})();
-  return front.length ? front[0].name() : "";
+  if (!front.length) return "";
+  let title = "";
+  try { title = front[0].windows[0].name() || ""; } catch (e) {}
+  return front[0].name() + "\\t" + title;
 }"""
 
 MODIFIERS = {"ctrl": "control down", "control": "control down", "cmd": "command down", "command": "command down",
@@ -312,4 +315,9 @@ class Macos:
 
     def frontmost(self) -> str:
         """The name of the app that is in front."""
-        return self._script(FRONT, {})
+        return self.front_state()[0]
+
+    def front_state(self) -> tuple:
+        """The app in front and the title of its first window: the cheap way to see what an action did."""
+        app, _, title = self._script(FRONT, {}).partition("\t")
+        return app, title

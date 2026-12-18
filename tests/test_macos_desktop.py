@@ -85,6 +85,7 @@ class Backend(unittest.TestCase):
         mac.window_state("Notes", "raise")
         self.assertEqual(json.loads(osa.calls[2][5])["state"], "raise")
         self.assertEqual(mac.frontmost(), "Notes")
+        self.assertEqual(Macos(Osascript(stdout="Notes\tUntitled\n")).front_state(), ("Notes", "Untitled"))
         for bad in ("File", "", " > "):
             with self.subTest(path=bad), self.assertRaises(control.ControlUnavailable):
                 mac.menu("Notes", bad)

@@ -283,9 +283,11 @@ def _computer(action: str):
         from botwidget.system.control import ControlUnavailable, desktop, perform
         try:
             perform(desktop, action, arguments, approved=True)
+            state = getattr(desktop.backend, "front_state", None)
+            front = state() if state else None
         except ControlUnavailable as error:
             raise ToolError(str(error)) from error
-        return "ok"
+        return f"ok. In front now: {front[0]}" + (f", window '{front[1]}'" if front[1] else "") if front else "ok"
 
     return run
 
