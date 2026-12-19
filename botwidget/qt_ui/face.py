@@ -299,7 +299,7 @@ class FaceWindow(QWidget):
             self.acp.widget = lambda method, params: self_desc.answer(
                 method, params, self.command_rows(), self.start_command.emit, self.move_widget.emit,
                 self.mark_widget.emit)
-            self.mark_widget.connect(_show_mark)
+            self.mark_widget.connect(self.show_mark)  # a method of this QObject, so it runs on the UI thread
             self.start_command.connect(self.on_user_message)
             self.move_widget.connect(self.move)
         self.faces = faces
@@ -437,6 +437,9 @@ class FaceWindow(QWidget):
         # Mutter spends the first click on focusing a normal window, so a right-click never arrived
         # until the face already had focus. The bubble still accepts focus, which is what typing needs.
         set_flags(self, Qt.FramelessWindowHint | layer | tool | Qt.WindowDoesNotAcceptFocus)
+
+    def show_mark(self, params: dict) -> None:
+        _show_mark(params)
 
     def restack(self):
         """After a change of the setting: new flags ask the window to be shown again."""

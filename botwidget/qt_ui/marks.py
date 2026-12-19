@@ -5,7 +5,9 @@ from PySide6.QtGui import QColor, QFont, QFontMetrics, QGuiApplication, QPainter
 from PySide6.QtWidgets import QWidget
 
 from botwidget.marks import parse_mark
-from botwidget.qt_ui.native import set_flags
+from botwidget.qt_ui import desktops
+from botwidget.qt_ui.bubble_window import mark_before_show
+from botwidget.qt_ui.native import raise_window, set_flags
 
 
 class Marks(QWidget):
@@ -17,6 +19,7 @@ class Marks(QWidget):
                   | Qt.WindowTransparentForInput | Qt.NoDropShadowWindowHint)
         self.setAttribute(Qt.WA_TranslucentBackground)
         self.setAttribute(Qt.WA_ShowWithoutActivating)
+        self.setAttribute(Qt.WA_MacAlwaysShowToolWindow)  # else macOS hides it the moment another app is in front
         self.setAttribute(Qt.WA_TransparentForMouseEvents)
         self.marks = []
         self._timer = QTimer(self, singleShot=True, timeout=self.clear)
@@ -28,8 +31,10 @@ class Marks(QWidget):
             return
         self.marks.append(mark)
         self.setGeometry(QGuiApplication.primaryScreen().virtualGeometry())
+        mark_before_show(self)
         self.show()
-        self.raise_()
+        desktops.apply(self)  # on the desktop you are on, also over a full-screen app, like a bubble
+        raise_window(self)
         self.update()
         self._timer.start(mark["seconds"] * 1000)
 

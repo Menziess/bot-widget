@@ -54,6 +54,7 @@ class Window(unittest.TestCase):
         self.addCleanup(window.close)
         self.assertTrue(window.windowFlags() & Qt.WindowTransparentForInput)
         self.assertTrue(window.windowFlags() & Qt.Tool)
+        self.assertTrue(window.testAttribute(Qt.WA_MacAlwaysShowToolWindow), "it must stay up while another app is in front")
         window.show_mark({"kind": "circle", "x": 50, "y": 60, "text": "here", "seconds": 5})
         self.assertTrue(window.isVisible())
         self.assertEqual(len(window.marks), 1)
@@ -61,6 +62,29 @@ class Window(unittest.TestCase):
         window.show_mark({"kind": "clear"})
         self.assertFalse(window.isVisible())
         self.assertEqual(window.marks, [])
+
+
+class FromTheAgentThread(unittest.TestCase):
+    def test_a_mark_asked_from_another_thread_is_drawn_on_the_ui_thread(self):
+        """The agent answers on its own thread; a window made there never showed (a plain function as the slot)."""
+        import threading
+
+        from PySide6.QtWidgets import QApplication
+
+        from botwidget.qt_ui import face
+        app = QApplication.instance() or QApplication([])
+        window = face.FaceWindow("t", "Test", spot=(300, 400))
+        window._poll_timer.stop()
+        self.addCleanup(window.close_face)
+        window.mark_widget.connect(window.show_mark)
+        threading.Thread(target=window.mark_widget.emit, args=({"kind": "circle", "x": 5, "y": 5},)).start()
+        for _ in range(50):
+            app.processEvents()
+            if face._marks:
+                break
+            threading.Event().wait(0.02)
+        self.assertTrue(face._marks and face._marks[0].isVisible())
+        self.addCleanup(face._marks[0].clear)
 
 
 if __name__ == "__main__":
