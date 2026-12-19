@@ -607,7 +607,8 @@ class Tools:
         # Sort by name so the list is byte-identical between turns regardless of registration order.
         visible = []
         for tool in self.tools.values():
-            if tool.name in self.hidden or (tool.name in self.used and tool.name not in _CORE and not tool.writes):
+            if tool.name in self.hidden or (tool.name in self.used and tool.name not in _CORE and not tool.writes
+                                            and tool.name not in _TRIMMED):
                 continue
             if tool.name == "ask_bot" and not _offer_ask_bot(tool):
                 continue
@@ -616,8 +617,9 @@ class Tools:
 
     def mark_used(self, name: str) -> None:
         """A tool ran correctly this turn; the model still sees its shape in the conversation, so the request
-        stops carrying its schema. A failed run keeps its schema, and so does a tool that writes or acts: a task
-        presses one control after another, and a model without the schema wandered to other tools instead."""
+        stops carrying its schema. A failed run keeps its schema, and so does a tool that writes or acts, or that looks at
+        the screen, a tab or the apps (the _TRIMMED families): a task presses a control, looks again, and a model
+        without the schema wandered to other tools, once to its own osascript through shell, instead."""
         self.used.add(name)
         self.recent.append(name)
         self.recent[:] = self.recent[-_RECENT_KEEP:]  # only the last few stay

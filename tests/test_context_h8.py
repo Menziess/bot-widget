@@ -392,6 +392,9 @@ class TestToolsUsedSet(unittest.TestCase):
         tools.mark_used("computer_press")
         self.assertIn("computer_press", {spec["function"]["name"] for spec in tools.specs()},
                       "a tool that acts stays: a task presses one control after another")
+        tools.mark_used("accessibility")
+        self.assertIn("accessibility", {spec["function"]["name"] for spec in tools.specs()},
+                      "looking at the screen is repeated after every action")
         tools.reset_used()
         self.assertIn("vault_list", {spec["function"]["name"] for spec in tools.specs()})
 
