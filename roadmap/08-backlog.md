@@ -297,6 +297,8 @@ Through the widget's own bot (`botwidget ask acp:local`), with the owner accepti
 
 The list that was left: the widget bubbles and the face: used for real in this demo (approvals, session allow, answers). Safari: works through the same tools (opened example.com, listed its toolbar, tabs and the page's "Learn more" link, pressed it and the window became "Example Domains"); the first list came back before the page had loaded, so ask again when a page is slow. Edge: found by the table through `lsof` and connected, tabs listed; navigating timed out on its sign-in page and its updater asked macOS for permission, so no click or fill was proven; Brave was not started for that reason. Electron apps: tried `AXManualAccessibility` on VS Code but its window is on another Space, so nothing could be measured and the change was dropped; still open. Linux and Windows: no such machine here, not tried.
 
+Electron, tried again on Slack (2026-12-19): setting `AXManualAccessibility` on its process through System Events does not stick (it reads back false) and the control list stays at the three window buttons, also after waiting and listing again; a link that showed up once was the sign-in page finishing loading. So Electron apps stay open: they need a real accessibility client (AXUIElement through pyobjc/ctypes, which can set the flag) or the app's own debug port; use the screen and keys for them meanwhile.
+
 ## Loop queue
 
 Harness ideas from the loop's own research, General's daily curation and Critic's prune, in the order the loop takes them. Moved here on 2026-12-15 from the loop's former list on the PC: 304 open items, of which 34 near-duplicates were merged into 4 items (each says what it was merged from).
