@@ -331,6 +331,7 @@ class FaceWindow(QWidget):
         self._queue = []
         self._queue_hold = False
         self._queue_hold_until = 0.0
+        self._stopped = False  # the user stopped a turn: what waits in the queue stays until they write again
         self._sending = False
         self._send_status = ""
         self._refused = False
@@ -670,6 +671,7 @@ class FaceWindow(QWidget):
         """The stop square in the field, and Escape: stop the turn that is answering."""
         if self._working and self.link:
             self.bubble.mark_stop_sent()
+            self._stopped = True
             self.link.cancel()
 
     def mousePressEvent(self, event):
@@ -1959,8 +1961,9 @@ class FaceWindow(QWidget):
         if not files and text.strip().lower() == "/demo":
             self._start_demo()
             return
+        stopped, self._stopped = self._stopped, False
         if self._turn_running():
-            self._queue.insert(0 if asking else len(self._queue),
+            self._queue.insert(0 if asking or stopped else len(self._queue),
                                {"text": text, "files": files, "id": uuid.uuid4().hex[:8]})
             self._sync_bubble(self._latest(), force=True, replace_menu=self.bubble.commands_held())
             self._poll_timer.start(300)
@@ -2009,6 +2012,8 @@ class FaceWindow(QWidget):
 
     def _next_queued(self):
         """The turn is over: the oldest queued message goes out, and the next waits for that turn to finish."""
+        if self._stopped:
+            return
         if self._turn_running():
             self._queue_hold = False
         elif self._queue_hold and time.monotonic() > self._queue_hold_until:

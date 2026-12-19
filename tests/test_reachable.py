@@ -2337,6 +2337,20 @@ class OffscreenCalls(unittest.TestCase):
         home._sending = False
         home._next_queued()
         self.assertFalse(home._queue_hold)
+        # After a stop the queue waits; a new message goes before it.
+        home._queue = [{"text": "old", "files": [], "id": "o1"}]
+        home._stopped = True
+        home._queue_hold = False
+        with mock.patch.object(home, "on_user_message") as sent:
+            home._next_queued()
+        sent.assert_not_called()
+        self.assertEqual(len(home._queue), 1)
+        link._active = True
+        home.on_user_message("new")
+        self.assertEqual([i["text"] for i in home._queue], ["new", "old"])
+        self.assertFalse(home._stopped)
+        link._active = False
+        home._queue.clear()
         home._edit_queued("missing")
         home._attention = {}
         home._give_answer("missing", "q", ["a"])
