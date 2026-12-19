@@ -42,7 +42,7 @@ def change_setting(key: str, value: str) -> str:
     return ""
 
 
-def answer(method: str, params: dict, rows, start, move) -> dict:
+def answer(method: str, params: dict, rows, start, move, mark=None) -> dict:
     """The widget's reply to one question from the agent. `start` sends a command through the face and `move` puts
     the face somewhere, both on the UI thread."""
     if method == "commands":
@@ -64,6 +64,16 @@ def answer(method: str, params: dict, rows, start, move) -> dict:
             return {"error": str(error)}
         move(x, y)
         return {"text": f"moved to {x},{y}"}
+    if method == "mark":
+        from botwidget.marks import parse_mark
+        try:
+            shown = parse_mark(params)
+        except ValueError as error:
+            return {"error": str(error)}
+        if mark is None:
+            return {"error": "this widget cannot draw on the screen"}
+        mark(shown)
+        return {"text": "cleared" if shown["kind"] == "clear" else f"{shown['kind']} shown for {shown['seconds']} seconds"}
     if method == "set":
         problem = change_setting(str(params.get("key") or ""), str(params.get("value") or ""))
         return {"error": problem} if problem else {"text": "Saved. Some settings apply after a restart."}

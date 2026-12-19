@@ -461,6 +461,19 @@ class LeanAgent:
                                                    "edge": string("left, right, top or bottom")}},
                  lambda args: self._widget("move", x=args.get("x"), y=args.get("y"), edge=args.get("edge")),
                  writes=True),
+            Tool("show_on_screen", "Draw on the user's screen, over every app, where clicks still go through: kind note "
+                 "(text at x, y), circle (a ring of radius pixels at x, y, with optional text under it) or clear. "
+                 "Use it to point at what you mean ('click here') before you act, or to tell the user something at the "
+                 "place it is about. It goes away by itself after seconds (default 8). Screen positions as "
+                 "accessibility lists them. The user is asked first.",
+                 {"type": "object", "properties": {"kind": string("note, circle or clear"),
+                                                   "x": {"type": "integer"}, "y": {"type": "integer"},
+                                                   "text": string("what to show, at most 120 characters"),
+                                                   "radius": {"type": "integer"}, "seconds": {"type": "integer"}},
+                  "required": ["kind"]},
+                 lambda args: self._widget("mark", **{k: args.get(k) for k in
+                                                      ("kind", "x", "y", "text", "radius", "seconds")}),
+                 writes=True),
             Tool("change_setting", "Change one widget setting; the user is asked first.",
                  {"type": "object", "properties": {"key": string("the setting's name"),
                                                    "value": string("the new value, as JSON")},

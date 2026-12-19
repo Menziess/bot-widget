@@ -1,0 +1,67 @@
+"""Notes and circles the bot draws on the screen: what is accepted, how the widget answers, and the window itself."""
+
+import os
+import tempfile
+import unittest
+
+os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
+
+from botwidget import self_desc
+from botwidget.marks import parse_mark
+
+
+class Parse(unittest.TestCase):
+    def test_a_note_and_a_circle_are_plain_data_with_limits(self):
+        self.assertEqual(parse_mark({"kind": "note", "x": "10", "y": 20, "text": "  click   here "}),
+                         {"kind": "note", "x": 10, "y": 20, "text": "click here", "radius": 40, "seconds": 8})
+        circle = parse_mark({"kind": "circle", "x": 1, "y": 2, "radius": 9999, "seconds": -5})
+        self.assertEqual((circle["radius"], circle["seconds"]), (400, 1))
+        self.assertEqual(len(parse_mark({"kind": "note", "x": 1, "y": 1, "text": "a" * 500})["text"]), 120)
+        self.assertEqual(parse_mark({"kind": "clear", "x": "junk"}), {"kind": "clear"})
+
+    def test_bad_input_is_refused_with_a_reason(self):
+        for params in ({}, {"kind": "arrow"}, {"kind": "note", "x": 1, "y": 1}, {"kind": "circle", "x": "a", "y": 1},
+                       {"kind": "circle", "y": 1}, {"kind": "circle", "x": 1, "y": 1, "radius": "big"}):
+            with self.subTest(params=params), self.assertRaises(ValueError):
+                parse_mark(params)
+
+
+class Answer(unittest.TestCase):
+    def test_the_widget_draws_what_is_valid_and_says_why_when_it_is_not(self):
+        drawn = []
+        said = self_desc.answer("mark", {"kind": "circle", "x": 5, "y": 6}, [], None, None, drawn.append)
+        self.assertEqual(drawn[0]["kind"], "circle")
+        self.assertIn("circle shown", said["text"])
+        self.assertIn("error", self_desc.answer("mark", {"kind": "note", "x": 1, "y": 1}, [], None, None, drawn.append))
+        self.assertEqual(len(drawn), 1)
+        self.assertIn("error", self_desc.answer("mark", {"kind": "clear"}, [], None, None))
+
+    def test_the_bot_has_the_tool_and_it_asks(self):
+        from harness.agent.agent import LeanAgent
+        agent = LeanAgent("Test", object(), folder=tempfile.mkdtemp())
+        tool = next(tool for tool in agent._self_tools() if tool.name == "show_on_screen")
+        self.assertTrue(tool.writes)
+
+
+class Window(unittest.TestCase):
+    def test_it_covers_the_desktop_lets_clicks_through_and_goes_away(self):
+        from PySide6.QtCore import Qt
+        from PySide6.QtWidgets import QApplication
+
+        from botwidget.qt_ui.marks import Marks
+        QApplication.instance() or QApplication([])
+        window = Marks()
+        self.addCleanup(window.close)
+        self.assertTrue(window.windowFlags() & Qt.WindowTransparentForInput)
+        self.assertTrue(window.windowFlags() & Qt.Tool)
+        window.show_mark({"kind": "circle", "x": 50, "y": 60, "text": "here", "seconds": 5})
+        self.assertTrue(window.isVisible())
+        self.assertEqual(len(window.marks), 1)
+        window.grab()  # painting a circle with text must not raise
+        window.show_mark({"kind": "clear"})
+        self.assertFalse(window.isVisible())
+        self.assertEqual(window.marks, [])
+
+
+if __name__ == "__main__":
+    unittest.main()

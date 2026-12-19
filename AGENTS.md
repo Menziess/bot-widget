@@ -49,7 +49,7 @@ Widget windows never appear in the taskbar, dock or alt-tab; only the tray icon.
 set_flags(self, Qt.FramelessWindowHint | Qt.Tool | layer)
 ```
 
-- That call lives in `botwidget/qt_ui/face.py` (`_apply_flags`), `bubble_window.py` (`_apply_flags` and `Trail`), and `faces.py` (`ArcCatcher`, `_spawn_guest`).
+- That call lives in `botwidget/qt_ui/face.py` (`_apply_flags`), `bubble_window.py` (`_apply_flags` and `Trail`), `faces.py` (`ArcCatcher`, `_spawn_guest`) and `marks.py` (the click-through overlay for the bot's notes and circles, tested in `tests/test_marks.py`).
 - The `Qt.Tool` flag keeps the window out of the taskbar on Linux, Windows and macOS.
 - Linux also writes skip-taskbar in `botwidget/system/linux.py` (`before_show`) before each map.
 - The regression test is `NoTaskbarButton` in `tests/test_logic.py`.

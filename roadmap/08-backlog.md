@@ -231,7 +231,7 @@ bot-widget today: the bots, the speech bubble and the thinking cloud are always-
 
 Smallest first step: one new tool that shows a short text note or a circle at a screen position in a click-through overlay window, and a way to clear it (command or X). Tests (offscreen): the tool shows the note at the given position; clear removes it; clicks pass through; a bad position or empty text is refused. Interactive panels (buttons, fields) come after that.
 
-- [ ] **On-screen note and circle overlay** (feature) See this section.
+- [x] **On-screen note and circle overlay** (feature) See this section. Done 2026-12-19: `show_on_screen` (note, circle, clear) with `botwidget/marks.py` (the checks), `botwidget/qt_ui/marks.py` (the window) and the widget question `mark`; offscreen tests in `tests/test_marks.py`. Not built: interactive panels, and a stop button on the overlay. Whether it looks right on a real screen is for the owner to confirm.
 
 ### 12. Very fast responses, possibly with a small decision model
 
