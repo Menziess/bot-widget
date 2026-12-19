@@ -1091,10 +1091,11 @@ class LeanAgent:
         tool = self.tools.find(name)
         if tool is None:
             return f"There is no tool called {name}."
+        lands_on = ""
         if name.startswith("computer_"):
             from botwidget.system.control import ControlUnavailable, desktop
             try:
-                desktop.check(arguments, pointer=name in _POINTER_TOOLS)
+                lands_on = desktop.check(arguments, pointer=name in _POINTER_TOOLS)
             except ControlUnavailable as error:
                 await self._tool_call(session_id, call["id"], tool_title(name, arguments), "completed", "failed")
                 return self._note_tool(store, name, f"failed: {error}", _failure_description(name, str(error)),
@@ -1105,6 +1106,8 @@ class LeanAgent:
                 await self._tool_call(session_id, call["id"], tool_title(name, arguments), "completed", "completed")
                 return stubbed
         title = tool_title(name, arguments)
+        if lands_on and name in _POINTER_TOOLS:
+            title += f" (in {lands_on})"  # a key or a click acts on whatever is in front: the question says which app
         secrets = self._vault_refs(str(arguments.get("command") or "")) if name == "shell" else []
         if secrets:
             title += f" (uses secret {', '.join(secrets)})"

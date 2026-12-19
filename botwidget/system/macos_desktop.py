@@ -145,14 +145,24 @@ function walk(root, visit) {
 CONTROLS = """function run(argv) {
   const a = JSON.parse(argv[0]); allowed();
   const out = [];
+  let texts = 0;
   walk(Application("System Events").processes.byName(a.app).windows[a.index], child => {
     const role = attribute(child, "role");
+    if (role === "AXStaticText" && texts < 15) {
+      const text = String(attribute(child, "value") || "").slice(0, 80);
+      if (text) {
+        texts++;
+        const [x, y] = attribute(child, "position") || [0, 0], [width, height] = attribute(child, "size") || [0, 0];
+        out.push({role, name: "", value: text, x, y, width, height});
+      }
+      return true;
+    }
     if (!roles.includes(role)) return true;
     const secret = attribute(child, "subrole") === "AXSecureTextField";
     const value = secret ? "" : String(attribute(child, "value") || "").slice(0, 80);
     const [x, y] = attribute(child, "position") || [0, 0], [width, height] = attribute(child, "size") || [0, 0];
     out.push({role, name: label(child), value, x, y, width, height});
-    return out.length < a.limit;
+    return out.length - texts < a.limit;
   });
   return JSON.stringify(out);
 }"""
@@ -295,8 +305,8 @@ class Macos:
         return json.loads(self._script(WINDOWS, {}) or "[]")
 
     def controls(self, app, index=0, limit=60) -> list:
-        """The buttons, fields, boxes, menus and links of one window: role, name, value, place and size. A password
-        field shows no value. Asking costs one request per control, so the walk stops at limit controls."""
+        """The buttons, fields, boxes, menus and links of one window: role, name, value, place and size, and up to 15
+        lines of text (a calculator's display, a status line) as AXStaticText. A password field shows no value. Asking costs one request per control, so the walk stops at limit controls."""
         return json.loads(self._script(CONTROLS, {"app": str(app), "index": int(index), "limit": int(limit)}) or "[]")
 
     def press(self, app, name, role="", value=None, index=0):

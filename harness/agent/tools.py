@@ -402,7 +402,7 @@ def builtins() -> list[Tool]:
              "Call this when the user asks which applications are open, or says to use the accessibility tool. "
              "Read-only. Lists application names from AT-SPI (Linux) or AX (macOS, with windows); Windows is not "
              "implemented. query is an optional substring. On macOS, app (a name from the list) lists the controls of "
-             "that app's front window instead: role, name, value and place, so computer_press can press one by name. "
+             "that app's front window instead: role, name, value and place, so computer_press can press one by name, plus lines of text such as a calculator's display (AXStaticText). "
              "Never invent names.",
              {"type": "object", "properties": {"query": {"type": "string"}, "app": {"type": "string"}}},
              lambda arguments: accessibility_text(str(arguments.get("query") or ""), str(arguments.get("app") or "")),

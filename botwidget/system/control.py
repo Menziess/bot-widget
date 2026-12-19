@@ -258,15 +258,19 @@ class Desktop:
         self.screen = screen
         self.size = size
 
-    def check(self, arguments, pointer=False) -> None:
+    def check(self, arguments, pointer=False) -> str:
         """Refuse an app on the refusal list: the one named, or for the pointer and keyboard the one in front.
-        Raises ControlUnavailable. The agent calls it before it asks the user, so nobody accepts what will be refused."""
+        Raises ControlUnavailable. The agent calls it before it asks the user, so nobody accepts what will be refused.
+        Returns the app the action will land on, so the question can name it."""
         if arguments.get("app"):
             check_app(str(arguments["app"]))
-        elif pointer:
-            front = getattr(self.backend, "frontmost", None)
-            if front is not None:
-                check_app(str(front() or ""))
+            return str(arguments["app"])
+        front = getattr(self.backend, "frontmost", None)
+        if pointer and front is not None:
+            app = str(front() or "")
+            check_app(app)
+            return app
+        return ""
 
     def dispatch(self, action, arguments) -> str:
         arguments = arguments or {}

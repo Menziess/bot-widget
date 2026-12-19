@@ -190,6 +190,8 @@ class Approval(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(self.backend.calls, [])
         self.backend.front = "Notes"
         self.assertIn("ok", await self._call("computer_click", {"x": 1, "y": 2}, allow=True))
+        self.assertIn("(in Notes)", self.agent.conn.permission_requests[0]["tool_call"].title,
+                      "the question names the app a click or key will land on")
 
     def test_the_owner_list_replaces_the_default_and_the_bot_cannot_edit_it(self):
         from unittest import mock
