@@ -1,6 +1,6 @@
 {
   "backlog": "roadmap/08-backlog.md",
-  "test": "python -m unittest discover -s tests -t .",
+  "test": "QT_QPA_PLATFORM=offscreen .venv/bin/python -m unittest discover -s tests -t .",
   "lint": "ruff check",
   "model": "llamacpp/local"
 }
