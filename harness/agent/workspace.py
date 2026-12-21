@@ -503,24 +503,34 @@ def _git_repo_candidates(tried: str) -> list[str]:
     return found
 
 
+GIT_TIMEOUT_S = 30
+
+
 def _git_run(workspace: str, args: list[str]) -> str:
     """Run git; refuse writes; return stdout or raise."""
     if _git_refused(args):
         raise ToolError("git write is refused: " + " ".join(args[:3]))
+    # Popen in a group of its own: a helper git leaves running (the fsmonitor daemon, auto maintenance) keeps the
+    # pipes open, and subprocess.run then waits for that helper long after its own timeout.
+    env = {**os.environ, "GIT_OPTIONAL_LOCKS": "0", "GIT_TERMINAL_PROMPT": "0"}
     try:
-        proc = subprocess.run(
-            ["git"] + args,
-            cwd=workspace,
-            capture_output=True,
-            text=True,
-            timeout=30,
-        )
+        proc = subprocess.Popen(["git"] + args, cwd=workspace, stdin=subprocess.DEVNULL, stdout=subprocess.PIPE,
+                                stderr=subprocess.PIPE, text=True, env=env, **group_kwargs())
     except FileNotFoundError as error:
         raise ToolError("git is not installed") from error
-    except subprocess.TimeoutExpired as error:
-        raise ToolError("git timed out") from error
+    stop_event = CANCEL.get()
+    deadline = time.monotonic() + GIT_TIMEOUT_S
+    while True:
+        try:
+            out, err = proc.communicate(timeout=0.5)
+            break
+        except subprocess.TimeoutExpired:
+            if time.monotonic() > deadline or (stop_event is not None and stop_event.is_set()):
+                stop(proc)
+                raise ToolError(f"git took more than {GIT_TIMEOUT_S} seconds (a very large working tree, or a slow disk or mount); "
+                                "try git_log, or the shell with `git status -uno` in a smaller folder") from None
     if proc.returncode != 0:
-        msg = proc.stderr.strip() or proc.stdout.strip()
+        msg = err.strip() or out.strip()
         if "not a git repository" in msg.lower():
             candidates = _git_repo_candidates(workspace)
             hint = ""
@@ -533,7 +543,7 @@ def _git_run(workspace: str, args: list[str]) -> str:
                 + hint
             )
         raise ToolError(f"git failed ({proc.returncode}): {msg[:300]}")
-    return (proc.stdout or "").strip() or "(clean)"
+    return (out or "").strip() or "(clean)"
 
 
 # ── Shell ─────────────────────────────────────────────────────────────

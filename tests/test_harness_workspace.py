@@ -658,3 +658,24 @@ class ExistingTestsStillPass(unittest.TestCase):
 
 if __name__ == "__main__":
     unittest.main()
+
+
+class GitHelperHoldingThePipe(unittest.TestCase):
+    @unittest.skipIf(os.name == "nt", "sh and process groups")
+    def test_a_git_that_leaves_a_helper_on_the_pipes_ends_at_the_timeout(self):
+        """subprocess.run waited for such a helper long after its timeout: the tool seemed to hang."""
+        import time
+
+        from harness.agent import workspace
+        bin_dir = tempfile.mkdtemp()
+        shim = os.path.join(bin_dir, "git")
+        with open(shim, "w") as handle:
+            handle.write("#!/bin/sh\nsleep 30 &\nsleep 30\n")
+        os.chmod(shim, 0o755)
+        started = time.monotonic()
+        with unittest.mock.patch.dict(os.environ, {"PATH": bin_dir + os.pathsep + os.environ["PATH"]}), \
+                unittest.mock.patch.object(workspace, "GIT_TIMEOUT_S", 1):
+            with self.assertRaises(ToolError) as caught:
+                workspace._git_run(bin_dir, ["status"])
+        self.assertIn("1 seconds", str(caught.exception))
+        self.assertLess(time.monotonic() - started, 10)
