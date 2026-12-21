@@ -12,7 +12,8 @@ while read -r _local_ref local_sha remote_ref _remote_sha; do
         continue
       fi
       uvx ruff check . || exit 1
-      QT_QPA_PLATFORM=offscreen .venv/bin/python -m unittest discover -s tests -t . || exit 1
+      # The same tests as `unittest discover`, spread over the cores: about 45 seconds instead of 4 minutes.
+      .venv/bin/python scripts/test-fast || exit 1
       ;;
   esac
 done

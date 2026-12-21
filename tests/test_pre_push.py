@@ -9,7 +9,7 @@ import unittest
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 HOOK = os.path.join(ROOT, ".githooks", "pre-push")
 ZERO = "0000000000000000000000000000000000000000"
-COMMAND = "QT_QPA_PLATFORM=offscreen .venv/bin/python -m unittest discover -s tests -t ."
+COMMAND = ".venv/bin/python scripts/test-fast"
 
 
 class PrePush(unittest.TestCase):
