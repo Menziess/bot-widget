@@ -664,7 +664,7 @@ class FaceWindow(QWidget):
             # A page, or the command list, goes straight back to the chat. The chat itself still closes.
             if self._menu_page is not None or self.bubble.commands_held():
                 self.open_input()
-            elif self._working and self.link:
+            elif self.link and self._turn_running():
                 self._stop_turn()
             else:
                 self._forget_page()
@@ -673,8 +673,10 @@ class FaceWindow(QWidget):
         super().keyPressEvent(event)
 
     def _stop_turn(self):
-        """The stop square in the field, and Escape: stop the turn that is answering."""
-        if self._working and self.link:
+        """The stop square in the field, Escape, and a remote interrupt: stop the turn and any /demo sequence."""
+        from botwidget.demo_chat import stop
+        stop(self)
+        if self.link and self._turn_running():
             self.bubble.mark_stop_sent()
             self._stopped = True
             self.link.cancel()

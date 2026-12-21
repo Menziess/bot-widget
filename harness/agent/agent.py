@@ -440,7 +440,8 @@ class LeanAgent:
                 return await self._widget("commands")
             if topic == "settings":
                 return await self._widget("settings", key=str(args.get("key") or ""))
-            return ("Topics: skills (my skill commands), bot (my name and what each of my tools does), commands (all slash commands), "
+            return ("Topics: skills (my skill commands), bot (my name and what each of my tools does), "
+                    "commands (slash commands of the widget, not tools), "
                     "settings (the widget's settings), approvals (who accepted or declined what, lately). "
                     "Call about_me again with a topic.")
 
@@ -449,11 +450,13 @@ class LeanAgent:
 
         return [
             Tool("about_me", "Look up how this widget and I are set up, one topic at a time. Call it with no topic "
-                 "for the list of topics.",
+                 "for the list of topics. Topic bot lists tools; topic commands lists slash commands, not tools.",
                  {"type": "object", "properties": {"topic": string("skills, bot, commands, settings or approvals"),
                                                    "key": string("for settings: one setting's name")}}, about),
-            Tool("run_skill", "Run a skill or slash command, for example /settings or /parking, only when the user asks for it "
-                 "by name; never to carry out a task. The user is asked first. about_me topic commands lists them.",
+            Tool("run_skill", "Start a slash command or skill the user named, for example /settings or /parking. "
+                 "This is not the shell tool and does not run a shell command. Never start a command the user did not "
+                 "ask for. The user is asked first. about_me topic commands lists slash commands; tools are listed "
+                 "under about_me topic bot.",
                  {"type": "object", "properties": {"name": string("the skill or command, with the slash and any arguments")},
                   "required": ["name"]}, lambda args: self._widget("run", name=str(args.get("name") or "")),
                  writes=True),
@@ -1127,6 +1130,14 @@ class LeanAgent:
         tool = self.tools.find(name)
         if tool is None:
             return f"There is no tool called {name}."
+        if name == "run_skill":
+            from harness.agent.turn import run_skill_block
+            asked = next((m["text"] for m in reversed(store.messages()) if m["role"] == "user"), "")
+            offered = {item for item in self.tools.tools if self.tools.find(item) is not None}
+            blocked = run_skill_block(asked, str(arguments.get("name") or ""), offered)
+            if blocked:
+                await self._tool_call(session_id, call["id"], tool_title(name, arguments), "completed", "failed")
+                return self._note_tool(store, name, f"failed: {blocked}", blocked, call["id"])
         lands_on = ""
         if name.startswith("computer_"):
             from botwidget.system.control import ControlUnavailable, desktop

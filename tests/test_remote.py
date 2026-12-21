@@ -1,4 +1,5 @@
 import os
+import sys
 import tempfile
 import unittest
 from types import SimpleNamespace
@@ -90,6 +91,40 @@ class RemoteTest(unittest.TestCase):
     def test_try_call_does_not_exit_when_nothing_answers(self):
         with tempfile.TemporaryDirectory() as folder, mock.patch.object(remote, "INFO", os.path.join(folder, "none")):
             self.assertIsNone(remote.try_call(""))
+
+    def test_the_command_list_is_the_registry(self):
+        from botwidget.cli import USAGE
+        for name in remote.COMMANDS:
+            self.assertIn(name, USAGE)
+        with open(os.path.join(os.path.dirname(remote.__file__), "qt_ui", "app.py")) as fh:
+            source = fh.read()
+        self.assertNotIn('["bots"]', source)
+        self.assertIn("cli_exit", source)
+
+
+class UnknownCommand(unittest.TestCase):
+    def test_an_unknown_subcommand_exits_without_starting_a_widget(self):
+        import subprocess
+        import sys
+        done = subprocess.run(
+            [sys.executable, "-m", "botwidget", "nosuch"],
+            capture_output=True, text=True, timeout=10,
+            cwd=os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
+        self.assertNotEqual(done.returncode, 0)
+        self.assertIn("unknown command nosuch", done.stderr)
+        from botwidget.cli import cli_exit
+        self.assertEqual(cli_exit(["nosuch"]), 2)
+        self.assertIsNone(cli_exit([]))
+        self.assertIsNone(cli_exit(["--dev"]))
+
+    def test_the_widget_entry_rejects_an_unknown_word_before_qt(self):
+        from botwidget.qt_ui import app as appmod
+        with mock.patch.object(sys, "argv", ["botwidget", "nosuch"]), \
+                mock.patch.object(appmod, "QApplication") as application:
+            with self.assertRaises(SystemExit) as stopped:
+                appmod.main()
+        self.assertEqual(stopped.exception.code, 2)
+        application.assert_not_called()
 
 
 if __name__ == "__main__":

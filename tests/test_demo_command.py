@@ -62,6 +62,32 @@ class DemoCommand(unittest.TestCase):
         session.tick(False, sent.append)
         self.assertEqual(len(sent), 1, "a busy chat does not take the next task")
 
+    def test_cancel_drops_the_rest_of_the_sequence(self):
+        from botwidget.demo_chat import Session
+        sent = []
+        session = Session()
+        session.tick(True, sent.append)
+        self.assertEqual(len(sent), 1)
+        session.cancel()
+        session.tick(True, sent.append)
+        self.assertEqual(len(sent), 1, "an interrupt must not send the next demo task")
+        self.assertTrue(session.done())
+
+    def test_stop_clears_the_face_session_so_the_timer_does_not_continue(self):
+        from botwidget import demo_chat
+        face = mock.Mock(_working=False, _sending=False)
+        face._outbox.items = []
+        face.link.active.return_value = False
+        with mock.patch("PySide6.QtCore.QTimer.singleShot") as timer:
+            demo_chat.begin(face)
+            first = timer.call_args[0][1]
+            first()
+            self.assertEqual(face.on_user_message.call_count, 1)
+            demo_chat.stop(face)
+            first()
+        self.assertEqual(face.on_user_message.call_count, 1)
+        self.assertIsNone(face._demo_session)
+
     def test_a_running_turn_on_the_link_is_busy_even_before_the_face_shows_activity(self):
         from botwidget import demo_chat
         face = mock.Mock(_working=False, _sending=False)

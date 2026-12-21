@@ -189,9 +189,16 @@ class Session:
         self.queue = [*PROMPTS, *LOCAL]
         self.waiting = ""
         self.board = Board()
+        self.cancelled = False
+
+    def cancel(self) -> None:
+        """Drop the rest of the sequence. The in-flight turn is stopped by the face."""
+        self.cancelled = True
+        self.queue.clear()
+        self.waiting = ""
 
     def tick(self, idle: bool, send, reply: str = "") -> None:
-        if not idle:
+        if self.cancelled or not idle:
             return
         if self.waiting:
             self.board.consider(self.waiting, check(self.waiting, reply, self.ask))
@@ -206,7 +213,7 @@ class Session:
         send(PROMPTS[key])
 
     def done(self) -> bool:
-        return not self.queue and not self.waiting
+        return self.cancelled or (not self.queue and not self.waiting)
 
     def summary(self) -> str:
         """The checklist as markdown: one line per task."""
@@ -217,6 +224,15 @@ class Session:
             lines.append(f"- {'✔' if row.get('ticked') else '✘'} {label}: {detail}")
         ticked = sum(bool(self.board.ticked(key)) for key, _label in LABELS)
         return f"**Demo checklist: {ticked} of {len(LABELS)} ticked**\n\n" + "\n".join(lines)
+
+
+def stop(face) -> None:
+    """End a running /demo sequence: remaining steps and the waiting tick."""
+    session = getattr(face, "_demo_session", None)
+    if session is None:
+        return
+    session.cancel()
+    face._demo_session = None
 
 
 def begin(face) -> None:
@@ -234,6 +250,8 @@ def begin(face) -> None:
         return bots[-1] if bots else ""
 
     def step():
+        if getattr(face, "_demo_session", None) is not session or session.cancelled:
+            return
         busy = face._working or face._sending or face._outbox.items or (face.link is not None and face.link.active())
         session.tick(not busy, face.on_user_message,
                      last_reply() if session.waiting else "")

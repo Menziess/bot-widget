@@ -52,7 +52,8 @@ def answer(method: str, params: dict, rows, start, move, mark=None) -> dict:
     if method == "run":
         text = str(params.get("name") or "").strip()
         if text.split(" ", 1)[0].lower() not in {row[0].lower() for row in rows}:
-            return {"error": f"{text} is not one of the commands in about_me topic commands."}
+            return {"error": f"{text} is not a slash command. about_me topic commands lists slash "
+                    "commands. A tool is called by its own name, not with run_skill."}
         start(text)
         return {"text": f"{text} started."}
     if method == "move":

@@ -430,17 +430,23 @@ def build_prefix(store, bot: str, model=None, workspace: str | None = None,
     """
     import os
 
-    from harness.agent.workspace import load_context_paths, load_workspace_rules, resolve_workspace
+    from harness.agent.workspace import (
+        load_context_paths,
+        load_turn_rules,
+        resolve_workspace,
+        rules_fingerprint,
+    )
 
     global _WORKSPACE_RULES, _WORKSPACE_CACHE_KEY
     ws_path = workspace if workspace is not None else (os.environ.get("HARNESS_WORKSPACE") or "")
     extra = os.environ.get("HARNESS_CONTEXT_PATHS") or ""
-    if _WORKSPACE_CACHE_KEY != (ws_path, extra):
+    ws = resolve_workspace(ws_path)
+    key = rules_fingerprint(ws or "")
+    if _WORKSPACE_CACHE_KEY != key:
         _WORKSPACE_RULES = ""
-        _WORKSPACE_CACHE_KEY = (ws_path, extra)
-        ws = resolve_workspace(ws_path)
+        _WORKSPACE_CACHE_KEY = key
         if ws:
-            _WORKSPACE_RULES = load_workspace_rules(ws)
+            _WORKSPACE_RULES = load_turn_rules(ws)
         _WORKSPACE_RULES += load_context_paths(extra)
 
     messages: list[dict] = []

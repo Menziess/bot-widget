@@ -17,6 +17,8 @@ from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 
 INFO = os.path.join(tempfile.gettempdir(), "bot_widget_remote.json")
 ASK_WAIT_S = 300
+# The one list of remote subcommands. The widget entry and the usage line read it from here.
+COMMANDS = ("bots", "read", "ask", "reply", "approve", "decline", "interrupt", "reset")
 
 
 def serve(faces) -> ThreadingHTTPServer:

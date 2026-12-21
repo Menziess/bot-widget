@@ -39,7 +39,62 @@ FILE_WRITERS = {"write_file", "edit", "delete_file"}
 CHECKERS = READERS | {"shell", "shell_background"}  # what reads a change back or runs it
 CHANGERS = {"write_file", "edit", "delete_file", "memory_write", "memory_forget"}  # shell can change things too, but a shell call is also how a check runs
 
-TOOL_NAME = re.compile(r"\b[a-z]+(?:_[a-z]+)+\b|\b[a-z]+(?= tool\b)", re.IGNORECASE)
+TOOL_NAME = re.compile(
+    r"\b[a-z]+(?:_[a-z]+)+\b|\b[a-z]+(?= tool\b)|(?<=\btool )[a-z][a-z0-9_]*\b",
+    re.IGNORECASE)
+# A name the user turned down is not a request: "niet run_skill", "not the shell tool".
+_NEGATED = re.compile(r"\b(?:niet|not|never|no|don't|do not)\b(?:\s+\S+){0,3}\s*$", re.IGNORECASE)
+
+
+def named_tools(text: str, offered) -> list[str]:
+    """Tools the user asked for by name. A negated name is left out."""
+    offered = {name.lower() for name in offered}
+    found: list[str] = []
+    seen: set[str] = set()
+
+    def take(name: str, start: int) -> None:
+        name = name.lower()
+        if name not in offered or name in seen:
+            return
+        if _NEGATED.search((text or "")[:start]):
+            return
+        seen.add(name)
+        found.append(name)
+
+    for hit in TOOL_NAME.finditer(text or ""):
+        take(hit.group(0), hit.start())
+    if re.search(r"\btools?\b", text or "", re.IGNORECASE):
+        for name in offered:
+            for match in re.finditer(rf"\b{re.escape(name)}\b", text or "", re.IGNORECASE):
+                take(name, match.start())
+                break
+    return sorted(found)
+
+
+def skill_requested(text: str, name: str) -> bool:
+    """True when the user named this slash command or skill."""
+    token = (name or "").strip().split()[0] if (name or "").strip() else ""
+    bare = token[1:] if token.startswith("/") else token
+    if not bare:
+        return False
+    if f"/{bare.lower()}" in (text or "").lower():
+        return True
+    for match in re.finditer(rf"\b{re.escape(bare)}\b", text or "", re.IGNORECASE):
+        if not _NEGATED.search((text or "")[:match.start()]):
+            return True
+    return False
+
+
+def run_skill_block(user_text: str, skill_name: str, offered) -> str:
+    """Why run_skill must not run, or empty when the user asked for that command."""
+    named = [name for name in named_tools(user_text, offered) if name != "run_skill"]
+    if named:
+        return ("The user named the tool " + ", ".join(named) +
+                ". Call that tool. run_skill only starts a slash command the user asked for.")
+    if not skill_requested(user_text, skill_name):
+        return ("run_skill only starts a slash command the user asked for by name. "
+                "Do not start one they did not ask for.")
+    return ""
 
 
 @dataclass
@@ -148,8 +203,7 @@ class NamedToolGuard(Guard):
             return None
         if turn.user_text.startswith((TOOL_OUTPUT, RESUME_PROMPT)):  # a finished job is not a question
             return None
-        hits = sorted({hit.group(0) for hit in TOOL_NAME.finditer(turn.user_text)
-                       if hit.group(0) in turn.offered and hit.group(0) not in turn.called})
+        hits = [name for name in named_tools(turn.user_text, turn.offered) if name not in turn.called]
         if not hits:
             return None
         return Nudge(f"{self.name}: {', '.join(hits)}", tool=hits[0] if len(hits) == 1 else "")

@@ -9,7 +9,7 @@ from PySide6.QtGui import QIcon
 from PySide6.QtWidgets import QApplication
 
 from botwidget import __version__, channel, lifecycle, remote, startup, updates
-from botwidget.cli import help_requested, print_help
+from botwidget.cli import cli_exit, help_requested, print_help
 from botwidget.config import auto_update, remote_control
 from botwidget.instance import ensure_single_instance
 from botwidget.qt_ui.faces import Faces
@@ -70,9 +70,9 @@ def main():
         from botwidget.system.a11y import doctor
         print(doctor())
         return
-    if sys.argv[1:2] in (["bots"], ["read"], ["ask"], ["reply"], ["approve"], ["decline"], ["interrupt"], ["reset"]):
-        remote.main(sys.argv[1:])
-        return
+    code = cli_exit(sys.argv[1:])
+    if code is not None:
+        sys.exit(code)
     if "--login-item" in sys.argv[1:]:
         _login_item(sys.argv[sys.argv.index("--login-item") + 1:])
         return

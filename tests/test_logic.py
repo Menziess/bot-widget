@@ -2700,6 +2700,19 @@ class BubbleHover(unittest.TestCase):
         self.window.acp.cancel.assert_called_once()
         self.window.acp.interrupt.assert_not_called()
 
+    def test_stop_cancels_a_running_demo_and_the_in_flight_turn(self):
+        """Interrupt and the stop square end the /demo sequence and the tool that is running."""
+        self.start_working()
+        self.window.acp = unittest.mock.Mock()
+        self.window.acp.active.return_value = True
+        self.window._sync_bubble = lambda *args, **kwargs: None
+        session = unittest.mock.Mock()
+        self.window._demo_session = session
+        self.window._stop_turn()
+        session.cancel.assert_called_once()
+        self.assertIsNone(self.window._demo_session)
+        self.window.acp.cancel.assert_called_once()
+
     def test_the_stop_square_dims_once_asked_and_returns_with_the_next_turn(self):
         bubble = self.window.bubble
         button = bubble._entry.slash_button

@@ -1114,6 +1114,90 @@ def load_workspace_rules(workspace: str) -> str:
     return "".join(reversed(parts))
 
 
+def in_git_repo(folder: str) -> bool:
+    """True when *folder* sits in a git checkout."""
+    root = project_root(folder)
+    return os.path.exists(os.path.join(root, ".git"))
+
+
+def _rule_limit() -> int:
+    try:
+        return int(os.environ.get("HARNESS_RULES_MAX_CHARS") or MAX_RULE_CHARS)
+    except ValueError:
+        return MAX_RULE_CHARS
+
+
+def load_agent_rules(path: str = "") -> str:
+    """Global agent rules from HARNESS_AGENT_RULES (a file, or a folder with AGENTS.md). Empty when unset."""
+    raw = (path or os.environ.get("HARNESS_AGENT_RULES") or "").strip()
+    if not raw:
+        return ""
+    path = os.path.realpath(os.path.expanduser(raw))
+    if os.path.isfile(path) and not _is_secret_path(path):
+        found = (os.path.basename(path), path)
+    elif os.path.isdir(path):
+        found = _rules_in(path)
+    else:
+        return ""
+    if not found:
+        return ""
+    try:
+        with open(found[1], errors="replace") as fh:
+            text = fh.read(_rule_limit())
+    except OSError:
+        return ""
+    return f"\n# Agent rules ({found[1]}):\n{text}" if text else ""
+
+
+def load_turn_rules(workspace: str) -> str:
+    """Workspace rules, and when that folder is a git repo the global agent rules too.
+
+    Each source is capped on its own: a long AGENTS.md in the repo must not push the global rules out.
+    """
+    text = load_workspace_rules(workspace) if workspace else ""
+    if workspace and in_git_repo(workspace):
+        text += load_agent_rules()
+    return text
+
+
+def rules_fingerprint(workspace: str) -> tuple:
+    """Cache key: the folders and the mtime of every rules file that load_turn_rules would read."""
+    extra = os.environ.get("HARNESS_CONTEXT_PATHS") or ""
+    agent = os.environ.get("HARNESS_AGENT_RULES") or ""
+    stamps = []
+
+    def add(path: str) -> None:
+        try:
+            st = os.stat(path)
+            stamps.append((path, st.st_mtime_ns, st.st_size))
+        except OSError:
+            stamps.append((path, 0, 0))
+
+    if workspace:
+        here = workspace
+        root = project_root(workspace)
+        while True:
+            found = _rules_in(here)
+            if found:
+                add(found[1])
+            if here == root or os.path.dirname(here) == here:
+                break
+            here = os.path.dirname(here)
+        if in_git_repo(workspace) and agent:
+            resolved = os.path.realpath(os.path.expanduser(agent))
+            if os.path.isdir(resolved):
+                found = _rules_in(resolved)
+                if found:
+                    add(found[1])
+            else:
+                add(resolved)
+    for entry in extra.split(os.pathsep):
+        path = os.path.realpath(os.path.expanduser(entry.strip())) if entry.strip() else ""
+        if path:
+            add(path)
+    return (workspace, extra, agent, tuple(stamps))
+
+
 def _skill(skill_md: str) -> dict | None:
     """name, description and path from the front matter of a SKILL.md, or None when it has no name."""
     try:
@@ -1318,16 +1402,16 @@ def workspace_builtins(workspace: str, edit: EditStore) -> list[Tool]:
              short_description="Git diff of the repository. Read-only."),
         # ── shell ──
         Tool("shell",
-             "Run a shell command. It starts in the working folder and can reach any folder. A command that only reads runs "
-             "without asking; any other asks first. wait_s makes it run again every 2 seconds until it succeeds, for at "
-             "most that many seconds (up to 120): use it to wait for something that is starting, with a command that is "
-             "safe to repeat.",
+             "Run a shell command. This is the shell tool, not run_skill and not a slash command. It starts in the working "
+             "folder and can reach any folder. A command that only reads runs without asking; any other asks first. wait_s "
+             "makes it run again every 2 seconds until it succeeds, for at most that many seconds (up to 120): use it to "
+             "wait for something that is starting, with a command that is safe to repeat.",
              {"type": "object",
               "properties": {"command": {"type": "string"}, "wait_s": {"type": "integer"}},
               "required": ["command"]},
              lambda a: shell_retry(workspace, a["command"], int(a.get("wait_s") or 0), env=a.get("_env")),
              writes=True,
-             short_description="Run a shell command in the workspace. A command that only reads runs without asking; any other asks first."),
+             short_description="Run a shell command. This is the shell tool, not run_skill and not a slash command."),
     ]
 
 
