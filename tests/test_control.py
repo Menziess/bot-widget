@@ -5,6 +5,7 @@ import os
 import shutil
 import tempfile
 import unittest
+from unittest import mock
 
 from botwidget.system import control
 from harness.agent.agent import LeanAgent
@@ -194,7 +195,6 @@ class Approval(unittest.IsolatedAsyncioTestCase):
                       "the question names the app a click or key will land on")
 
     def test_the_owner_list_replaces_the_default_and_the_bot_cannot_edit_it(self):
-        from unittest import mock
 
         from botwidget.config import SETTING_KEYS
         self.assertNotIn("computer_refuse_apps", SETTING_KEYS)
@@ -206,7 +206,6 @@ class Approval(unittest.IsolatedAsyncioTestCase):
             self.assertRaises(control.ControlUnavailable, control.check_app, "Keychain Access")
 
     async def test_an_allow_list_confines_the_bot_and_an_action_reports_what_is_in_front(self):
-        from unittest import mock
         self.backend.front = "Notes"
         with mock.patch("botwidget.config.widget_config", return_value={"computer_allow_apps": ["notes"]}):
             self.assertIn("allow list", await self._call("computer_open", {"app": "Mail"}, allow=True))
@@ -269,7 +268,6 @@ class Approval(unittest.IsolatedAsyncioTestCase):
                          [("allow", "Allow"), ("allow_always", "Session"), ("decline", "Decline")])
 
     async def test_session_covers_a_tool_until_an_hour_passes_without_it(self):
-        from unittest import mock
 
         from harness.agent import workspace
         self.agent.rules.allow_for_session("computer_click")
@@ -347,6 +345,27 @@ class Platforms(unittest.TestCase):
         self.assertEqual(spawned[0][:3], ["/usr/bin/xdotool", "mousemove", "4"])
         self.assertEqual(spawned[1][:2], ["/usr/bin/xdotool", "type"])
         self.assertNotIn("shell", spawned[0])
+
+    def test_linux_names_the_window_in_front_and_opens_a_program_by_name(self):
+        """Should read the front window through xdotool and start a program detached, so the refusal list and the
+        app on the question work on Linux too."""
+        calls = []
+
+        class Done:
+            returncode = 0
+            stdout = "Firefox\n"
+
+        backend = control.Linux("x11", which=lambda name: f"/usr/bin/{name}" if name != "nothing" else None,
+                                run=lambda argv: calls.append(argv) or Done())
+        self.assertEqual(backend.frontmost(), "Firefox")
+        self.assertEqual(calls[0], ["/usr/bin/xdotool", "getwindowfocus", "getwindowclassname"])
+        with mock.patch.object(control.subprocess, "Popen") as popen:
+            backend.open_app("Google Chrome", "https://example.com")
+            backend.open_app("nothing", "/tmp/a.txt")
+        self.assertEqual(popen.call_args_list[0].args[0], ["/usr/bin/google-chrome", "https://example.com"])
+        self.assertEqual(popen.call_args_list[1].args[0], ["/usr/bin/xdg-open", "/tmp/a.txt"])
+        with self.assertRaises(control.ControlUnavailable):
+            backend.open_app("nothing")
 
     def test_a_tool_turns_an_unavailable_backend_into_text(self):
         """Should return the not-implemented reason as a tool error."""

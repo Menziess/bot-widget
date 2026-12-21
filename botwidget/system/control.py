@@ -168,6 +168,31 @@ class Linux:
         self._spawn([tool, "mousemove", "--absolute", "-x", str(int(to_x)), "-y", str(int(to_y))])
         self._spawn([tool, "mouseup", "1"])
 
+    def _front(self, what):
+        if self.session != "x11" or not self.which("xdotool"):
+            return ""
+        done = self.run([self.which("xdotool"), "getwindowfocus", what])
+        return (getattr(done, "stdout", "") or "").strip() if getattr(done, "returncode", 1) == 0 else ""
+
+    def frontmost(self):
+        """The class of the window in front (X11 only), so the refusal list reaches a click or a key on Linux too."""
+        return self._front("getwindowclassname") or self._front("getwindowname")
+
+    def front_state(self):
+        return self.frontmost(), self._front("getwindowname")
+
+    def open_app(self, app, path=""):
+        """Start a program by name, or hand a file or address to the desktop's opener."""
+        program = self.which(str(app).strip().lower().replace(" ", "-")) if str(app).strip() else None
+        if program:
+            argv = [program] + ([str(path)] if path else [])
+        elif path and self.which("xdg-open"):
+            argv = [self.which("xdg-open"), str(path)]
+        else:
+            raise ControlUnavailable(f"no program called {app} on this desktop")
+        subprocess.Popen(argv, stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL,
+                         start_new_session=True)
+
     def _tool(self, typing=False):
         if self.session == "x11":
             path = self.which("xdotool")
