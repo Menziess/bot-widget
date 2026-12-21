@@ -367,6 +367,50 @@ class Platforms(unittest.TestCase):
         with self.assertRaises(control.ControlUnavailable):
             backend.open_app("nothing")
 
+    def _calculator_desktop(self):
+        """A temp applications dir holding a Calculator .desktop file, with XDG_DATA_DIRS pointed at it."""
+        tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(tmp.cleanup)
+        desktop = os.path.join(tmp.name, "applications")
+        os.makedirs(desktop)
+        path = os.path.join(desktop, "org.example.Calculator.desktop")
+        with open(path, "w") as handle:
+            handle.write("[Desktop Entry]\nType=Application\nName=Calculator\nExec=gnome-calculator\n")
+        return tmp.name, path
+
+    def test_linux_starts_a_gui_app_by_name_with_gio_launch(self):
+        """Should start an app that has no program of its name but a .desktop file, detached, through gio launch, so a
+        GUI app that never exits does not hang the call and one call starts one instance."""
+        apps, desktop = self._calculator_desktop()
+        backend = control.Linux("x11", which=lambda name: "/usr/bin/gio" if name == "gio" else None,
+                                run=lambda argv: None)
+        with mock.patch.dict(os.environ, {"XDG_DATA_DIRS": apps}):
+            with mock.patch.object(control.subprocess, "Popen") as popen:
+                backend.open_app("Calculator")
+        argv = popen.call_args.args[0]
+        self.assertEqual(argv[:2], ["/usr/bin/gio", "launch"])
+        self.assertEqual(argv[2], desktop)
+        self.assertTrue(popen.call_args.kwargs["start_new_session"], "detached, so the call does not wait on the app")
+        self.assertFalse(popen.call_args.kwargs.get("shell", False), "argv only, never a shell")
+
+    def test_linux_gio_launch_passes_the_file_argument(self):
+        """Should hand the file to gio launch after the desktop file."""
+        apps, desktop = self._calculator_desktop()
+        backend = control.Linux("x11", which=lambda name: "/usr/bin/gio" if name == "gio" else None,
+                                run=lambda argv: None)
+        with mock.patch.dict(os.environ, {"XDG_DATA_DIRS": apps}):
+            with mock.patch.object(control.subprocess, "Popen") as popen:
+                backend.open_app("Calculator", "/tmp/a.txt")
+        self.assertEqual(popen.call_args.args[0][3:], ["/tmp/a.txt"])
+
+    def test_the_desktop_file_is_found_by_its_name(self):
+        """Should match a .desktop file by its Name, case-insensitively, and return None when none matches."""
+        apps, desktop = self._calculator_desktop()
+        with mock.patch.dict(os.environ, {"XDG_DATA_DIRS": apps}):
+            self.assertEqual(control._desktop_file("calculator"), desktop)
+            self.assertEqual(control._desktop_file("Calculator"), desktop)
+            self.assertIsNone(control._desktop_file("Nope"))
+
     def test_a_tool_turns_an_unavailable_backend_into_text(self):
         """Should return the not-implemented reason as a tool error."""
         control.bind_backend(control.make_backend("win32"))

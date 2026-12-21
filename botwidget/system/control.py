@@ -114,6 +114,39 @@ class Stub:
     click = scroll = type_text = key = drag = _refuse
 
 
+def _desktop_dirs() -> list:
+    """Where the desktop keeps its .desktop files: the data dirs, the user's own, and the flatpak exports."""
+    bases = (os.environ.get("XDG_DATA_DIRS") or "/usr/local/share:/usr/share").split(":")
+    home = os.path.expanduser("~")
+    dirs = [os.path.join(base, "applications") for base in bases if base]
+    dirs += [os.path.join(home, ".local/share/applications"),
+             "/var/lib/flatpak/exports/share/applications",
+             os.path.join(home, ".local/share/flatpak/exports/share/applications")]
+    return dirs
+
+
+def _desktop_file(name: str):
+    """The .desktop file whose Name is the app, so gio launch can start it by name. None when no file matches."""
+    want = name.strip().lower()
+    for directory in _desktop_dirs():
+        try:
+            entries = sorted(os.listdir(directory))
+        except OSError:
+            continue
+        for entry in entries:
+            if not entry.endswith(".desktop"):
+                continue
+            try:
+                with open(os.path.join(directory, entry), encoding="utf-8", errors="replace") as handle:
+                    for line in handle:
+                        key, sep, value = line.partition("=")
+                        if sep and (key == "Name" or key.startswith("Name[")) and value.strip().lower() == want:
+                            return os.path.join(directory, entry)
+            except OSError:
+                continue
+    return None
+
+
 class Linux:
     """One external program, argv only, no shell. Absent means do nothing."""
 
@@ -182,13 +215,28 @@ class Linux:
         return self.frontmost(), self._front("getwindowname")
 
     def open_app(self, app, path=""):
-        """Start a program by name, or hand a file or address to the desktop's opener."""
-        program = self.which(str(app).strip().lower().replace(" ", "-")) if str(app).strip() else None
-        if program:
-            argv = [program] + ([str(path)] if path else [])
-        elif path and self.which("xdg-open"):
-            argv = [self.which("xdg-open"), str(path)]
-        else:
+        """Start a program by name, or hand a file or address to the desktop's opener.
+
+        The program is started detached (its own session, no output pipes), so a GUI app that never exits does not
+        hang the call and one call starts one instance. A name with no program of that name is looked up among the
+        desktop's .desktop files and started with gio launch, which knows how to run its Exec line."""
+        name = str(app).strip()
+        argv = None
+        if name:
+            program = self.which(name.lower().replace(" ", "-"))
+            if program:
+                argv = [program] + ([str(path)] if path else [])
+            else:
+                gio = self.which("gio")
+                if gio:
+                    desktop_file = _desktop_file(name)
+                    if desktop_file:
+                        argv = [gio, "launch", desktop_file] + ([str(path)] if path else [])
+        if argv is None and path:
+            opener = self.which("xdg-open")
+            if opener:
+                argv = [opener, str(path)]
+        if argv is None:
             raise ControlUnavailable(f"no program called {app} on this desktop")
         subprocess.Popen(argv, stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL,
                          start_new_session=True)

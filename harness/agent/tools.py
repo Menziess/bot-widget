@@ -332,11 +332,11 @@ def _computer_tools() -> list[Tool]:
               "required": ["app", "name"]},
              _computer("press"), writes=True,
              short_description="Press a control by name, or set a text field. macOS. Needs Accept."),
-        Tool("computer_open", "macOS only. Start an app by name, or open a file in it (path). Needs Accept.",
+        Tool("computer_open", "Start an app by name, or open a file in it (path). macOS and Linux. Needs Accept.",
              {"type": "object", "properties": {"app": {"type": "string"}, "path": {"type": "string"}},
               "required": ["app"]},
              _computer("open_app"), writes=True,
-             short_description="Open an app, or a file in an app. macOS. Needs Accept."),
+             short_description="Open an app, or a file in an app. Needs Accept."),
         Tool("computer_menu", "macOS only. Pick a menu item of an app by its path in the menu bar, such as "
              "File > Save As... Needs Accept.",
              {"type": "object", "properties": {"app": {"type": "string"}, "path": {"type": "string"}},
