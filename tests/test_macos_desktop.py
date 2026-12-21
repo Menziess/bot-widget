@@ -3,6 +3,7 @@
 import json
 import unittest
 from types import SimpleNamespace
+from unittest import mock
 
 from botwidget.system import control, macos_desktop
 from botwidget.system.macos_desktop import Macos, explain, parse_combo
@@ -57,11 +58,20 @@ class Backend(unittest.TestCase):
     def test_controls_come_back_as_data_and_the_walk_is_capped(self):
         rows = [{"role": "AXButton", "name": "OK", "value": "", "x": 1, "y": 2, "width": 3, "height": 4}]
         osa = Osascript(stdout=json.dumps(rows))
-        self.assertEqual(Macos(osa).controls("Finder", limit=5), rows)
+        with mock.patch.object(macos_desktop, "wake") as wake:
+            self.assertEqual(Macos(osa).controls("Finder", limit=5), rows)
+        wake.assert_called_once_with("Finder")
+        self.assertIn("depth > 30", osa.calls[0][4], "an Electron window nests its controls far deeper than 10 levels")
         self.assertEqual(json.loads(osa.calls[0][5]), {"app": "Finder", "index": 0, "limit": 5})
         self.assertIn("AXSecureTextField", osa.calls[0][4], "a password field shows no value")
         self.assertIn("AXStaticText", osa.calls[0][4], "a display or status line can be read")
         self.assertIn("Date.now() < stop", osa.calls[0][4], "a huge window gives a partial list, not osascript's 60 s timeout")
+
+    def test_waking_an_app_that_is_not_running_does_nothing(self):
+        with mock.patch.object(macos_desktop.subprocess, "run", return_value=SimpleNamespace(stdout="")), \
+                mock.patch.object(macos_desktop.time, "sleep") as sleep:
+            macos_desktop.wake("Nothing")
+        sleep.assert_not_called()
 
     def test_press_sends_the_name_as_data_and_a_value_only_for_a_field(self):
         osa = Osascript()

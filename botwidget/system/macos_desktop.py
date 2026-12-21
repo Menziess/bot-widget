@@ -6,8 +6,11 @@ Automation: no package to install. A script is a constant and its arguments trav
 the model is never part of the code.
 """
 
+import ctypes
+import ctypes.util
 import json
 import subprocess
+import time
 
 PRELUDE = """
 ObjC.import("ApplicationServices");
@@ -131,7 +134,7 @@ function walk(root, visit) {
   const stack = [[root, 0]];
   while (stack.length && seen < 800 && Date.now() < stop) {
     const [element, depth] = stack.pop();
-    if (depth > 10) continue;
+    if (depth > 30) continue;
     const children = attribute(element, "uiElements") || [];
     for (let i = children.length - 1; i >= 0; i--) stack.push([children[i], depth + 1]);
     for (const child of children) {
@@ -150,7 +153,7 @@ CONTROLS = """function run(argv) {
     const role = attribute(child, "role");
     if (role === "AXStaticText" && texts < 15) {
       const text = String(attribute(child, "value") || "").slice(0, 80);
-      if (text) {
+      if (text && !/^[\\uE000-\\uF8FF]+$/.test(text)) {  // an icon font's glyph is no line of text
         texts++;
         const [x, y] = attribute(child, "position") || [0, 0], [width, height] = attribute(child, "size") || [0, 0];
         out.push({role, name: "", value: text, x, y, width, height});
@@ -260,6 +263,30 @@ def parse_combo(combo: str) -> dict:
     return {"key": key, "code": KEY_CODES.get(key), "mods": [MODIFIERS[mod] for mod in mods]}
 
 
+_woken = set()
+
+
+def wake(app: str) -> None:
+    """Electron and Chromium build their accessibility tree only when asked, and the ask is this flag on the app. Another
+    kind of app answers with an error, which is fine. The tree appears a moment later, so the first look waits for it."""
+    pids = subprocess.run(["osascript", "-e", 'on run argv\ntell application "System Events" to return unix id of process (item 1 of argv)\nend run', app],
+                          capture_output=True, text=True).stdout.split()
+    if not pids or pids[0] in _woken:
+        return
+    _woken.add(pids[0])
+    services = ctypes.CDLL(ctypes.util.find_library("ApplicationServices"))
+    core = ctypes.CDLL(ctypes.util.find_library("CoreFoundation"))
+    core.CFStringCreateWithCString.restype = ctypes.c_void_p
+    core.CFStringCreateWithCString.argtypes = [ctypes.c_void_p, ctypes.c_char_p, ctypes.c_uint32]
+    services.AXUIElementCreateApplication.restype = ctypes.c_void_p
+    services.AXUIElementCreateApplication.argtypes = [ctypes.c_int]
+    services.AXUIElementSetAttributeValue.argtypes = [ctypes.c_void_p, ctypes.c_void_p, ctypes.c_void_p]
+    flag = core.CFStringCreateWithCString(None, b"AXManualAccessibility", 0x08000100)
+    if services.AXUIElementSetAttributeValue(services.AXUIElementCreateApplication(int(pids[0])), flag,
+                                             ctypes.c_void_p.in_dll(core, "kCFBooleanTrue")) == 0:
+        time.sleep(2)
+
+
 class Macos:
     """The same actions as the Linux backend, plus the windows of other apps."""
 
@@ -307,6 +334,7 @@ class Macos:
     def controls(self, app, index=0, limit=60) -> list:
         """The buttons, fields, boxes, menus and links of one window: role, name, value, place and size, and up to 15
         lines of text (a calculator's display, a status line) as AXStaticText. A password field shows no value. Asking costs one request per control, so the walk stops at limit controls."""
+        wake(str(app))
         return json.loads(self._script(CONTROLS, {"app": str(app), "index": int(index), "limit": int(limit)}) or "[]")
 
     def press(self, app, name, role="", value=None, index=0):
