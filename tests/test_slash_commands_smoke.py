@@ -127,6 +127,7 @@ class _Faces:
     """Enough of the menu host for a page to draw. No login item, no update probe, no real bots."""
 
     faces = {}
+    code_update = False
 
     def menu_state(self):
         return {

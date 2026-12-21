@@ -1487,11 +1487,36 @@ class MenuAndCatcher(unittest.TestCase):
         with mock.patch("botwidget.qt_ui.faces.updates.newer_release", return_value=None), \
                 mock.patch("botwidget.qt_ui.faces.startup.from_checkout", return_value=False):
             faces._probe_update()
+        faces._started_head = "aaa"
         with mock.patch("botwidget.qt_ui.faces.startup.from_checkout", return_value=True), \
-                mock.patch("botwidget.qt_ui.faces.auto_update", return_value=True), \
-                mock.patch("botwidget.qt_ui.faces.checkout.pull") as pull:
+                mock.patch("botwidget.qt_ui.faces.checkout.head", return_value="aaa"), \
+                mock.patch("botwidget.qt_ui.faces.checkout.behind", return_value=2):
             faces._probe_update()
-        pull.assert_called_once()
+            self.assertTrue(faces.code_update, "newer code is out")
+        with mock.patch("botwidget.qt_ui.faces.startup.from_checkout", return_value=True), \
+                mock.patch("botwidget.qt_ui.faces.checkout.head", return_value="bbb"), \
+                mock.patch("botwidget.qt_ui.faces.checkout.behind", return_value=0):
+            faces._probe_update()
+            self.assertTrue(faces.code_update, "pulled by hand, but not running yet")
+        with mock.patch("botwidget.qt_ui.faces.startup.from_checkout", return_value=True), \
+                mock.patch("botwidget.qt_ui.faces.checkout.head", return_value="aaa"), \
+                mock.patch("botwidget.qt_ui.faces.checkout.behind", return_value=0):
+            faces._probe_update()
+            self.assertFalse(faces.code_update)
+        faces.code_update = True
+        faces.code_update_error = ""
+        faces._updating = False
+        with mock.patch("botwidget.qt_ui.faces.auto_update", return_value=True), \
+                mock.patch.object(faces, "update_code") as update_code, \
+                mock.patch.object(faces, "faces", {"a": mock.Mock(idle=lambda: False)}):
+            faces._update_tick()
+            update_code.assert_not_called()  # a bot is in use: the dot waits for the user
+        with mock.patch("botwidget.qt_ui.faces.auto_update", return_value=True), \
+                mock.patch.object(faces, "update_code") as update_code, \
+                mock.patch.object(faces, "faces", {"a": mock.Mock(idle=lambda: True)}):
+            faces._update_tick()
+            update_code.assert_called_once()  # nobody is: it updates by itself
+        faces.code_update = False
         with mock.patch("botwidget.qt_ui.faces.updates.newer_release", return_value={"tag": "v9"}), \
                 mock.patch("botwidget.qt_ui.faces.startup.from_checkout", return_value=False), \
                 mock.patch("botwidget.qt_ui.faces.auto_update", return_value=True), \
@@ -2388,3 +2413,18 @@ class Wheel(unittest.TestCase):
         wheel = next(name for name in os.listdir(out) if name.endswith(".whl"))
         names = zipfile.ZipFile(os.path.join(out, wheel)).namelist()
         self.assertTrue(any(name.endswith("harness/acp_client.py") for name in names), names[:8])
+
+
+class CodeUpdateButton(unittest.TestCase):
+    def test_settings_starts_with_the_update_button_and_says_why_it_failed(self):
+        from botwidget import menu_pages
+        state = {"channel": "local", "version": "1", "sound": False, "quiet_hours": False, "always_on_top": True,
+                 "all_desktops": False, "save_battery": False, "login": True, "check_updates": True,
+                 "auto_update": True, "glass_clear": 0}
+
+        def texts(extra):
+            return [str(block) for block in menu_pages.settings({**state, **extra})]
+        self.assertFalse(any("update and restart" in line for line in texts({})))
+        shown = texts({"code_update": True, "code_update_error": "Could not update: changes of its own"})
+        self.assertTrue(any("action/code-update" in line for line in shown))
+        self.assertTrue(any("changes of its own" in line for line in shown))

@@ -1225,7 +1225,8 @@ class UpdateTick(unittest.TestCase):
         from types import SimpleNamespace
         calls = []
         me = SimpleNamespace(staged=staged, faces={"a": SimpleNamespace(idle=lambda: idle)},
-                             _probed=probed, calls=calls,
+                             _probed=probed, calls=calls, code_update=False, code_update_error="",
+                             _updating=False, _dot_shown=False,
                              install_update=lambda: calls.append("install"),
                              _start_probe=lambda: calls.append("probe"))
         return me
@@ -8218,6 +8219,17 @@ class CheckoutPull(unittest.TestCase):
     def read(self):
         with open(os.path.join(self.mine, "a.txt")) as fh:
             return fh.read()
+
+    def test_behind_counts_what_origin_has_that_this_checkout_lacks_without_pulling(self):
+        from botwidget import checkout
+        self.assertEqual(checkout.behind(self.mine), 0)
+        before = checkout.head(self.mine)
+        self.publish()
+        self.assertEqual(checkout.behind(self.mine), 1)
+        self.assertEqual(checkout.head(self.mine), before, "looking does not change the code")
+        self.assertEqual(self.read(), "one")
+        self.git(self.mine, "checkout", "-q", "-b", "side")
+        self.assertEqual(checkout.behind(self.mine), 0, "another branch is not an update")
 
     def test_new_commits_on_main_are_pulled(self):
         from botwidget import checkout

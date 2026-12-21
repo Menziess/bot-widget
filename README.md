@@ -318,7 +318,7 @@ The widget updates itself, and you can switch that off. At each start, and every
 
 Automatic installing needs the packaged app. Installs through uv or pip only show the link.
 
-A widget that runs from a git checkout (the local version) does not look for releases. With Install updates automatically on it fetches `origin main` at the start and every 15 minutes, and pulls when that is a plain fast-forward. It leaves the checkout alone when you are on another branch, have changes of your own or commits that are not pushed, or when there is no network. The dev mode (`botwidget --dev`) then restarts the widget by itself on the new code.
+A widget that runs from a git checkout (the local version) does not look for releases. It fetches `origin main` at the start and every 15 minutes and counts commits it has not got. Newer code, out or already pulled by hand but not running, puts a blue dot at the top left of every face. With Install updates automatically on, the widget pulls (a plain fast-forward only) and restarts by itself as soon as no bot is in use; while a bot is in use, or with the switch off, the dot waits, and /settings then starts with the button Newer code is out: update and restart. It leaves the checkout alone when you are on another branch, have changes of your own or commits that are not pushed, and then says so under the button. A restart cuts a running turn off, which is picked up again afterwards.
 
 ## Start at login
 

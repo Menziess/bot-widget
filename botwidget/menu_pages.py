@@ -119,6 +119,10 @@ def _back(where: str = "page/commands") -> list:
 
 def settings(state: dict) -> list:
     blocks = _back() + [_heading("Settings"), plain_block("gap")]
+    if state.get("code_update"):
+        blocks.append(_button("Newer code is out: update and restart", "action/code-update"))
+        if state.get("code_update_error"):
+            blocks.append(_row((state["code_update_error"], "b")))
     if state.get("staged_update"):
         blocks.append(_button(f"Restart to update to v{state['staged_update']}", "action/update"))
     elif state.get("update"):

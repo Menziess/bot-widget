@@ -3,6 +3,7 @@
 import json
 import math
 import os
+import subprocess
 import sys
 import threading
 import time
@@ -277,6 +278,13 @@ class Faces(QObject):
         self.avatar = grokbot.pick_avatar(None, grokbot.target(), self.grok_avatars)
         self.update = None
         self.staged = None
+        # Newer code in a checkout (out, or pulled but not running) is taken in once nobody is using a bot, like a
+        # release is; until then, and when automatic updates are off, the dot lets the user pick the moment.
+        self.code_update = False
+        self.code_update_error = ""
+        self._started_head = checkout.head(startup.PACKAGE_ROOT) if startup.from_checkout() else ""
+        self._dot_shown = False
+        self._updating = False
         self.wanted = set()  # connections turned on that were not found: the page is open, the toggle stays on
         self.hotkey_on = False
         # ── semicircle state ────────────────────────────────────
@@ -388,6 +396,13 @@ class Faces(QObject):
 
     def _update_tick(self):
         """A widget that stays open for days still moves to the newest release, once nobody is using it."""
+        if (self.code_update and auto_update() and not self.code_update_error and not self._updating
+                and all(face.idle() for face in self.faces.values())):
+            self.update_code()
+        if self.code_update != self._dot_shown:
+            self._dot_shown = self.code_update
+            for face in self.faces.values():
+                face.update()
         if self.staged:
             if all(face.idle() for face in self.faces.values()):
                 self.install_update()
@@ -395,10 +410,12 @@ class Faces(QObject):
             self._start_probe()
 
     def _probe_update(self):
-        """Is there a newer version? If so, and allowed, stage it already. A checkout pulls its own code instead."""
+        """Is there a newer version? If so, and allowed, stage it already. A checkout only notes that its code is out of
+        date: pulled code that is not running yet counts too."""
         if startup.from_checkout():
-            if auto_update():
-                checkout.pull(startup.PACKAGE_ROOT)
+            root = startup.PACKAGE_ROOT
+            now = checkout.head(root)
+            self.code_update = bool(checkout.behind(root)) or bool(now and now != self._started_head)
             return
         release = updates.newer_release()
         if release is None:
@@ -425,6 +442,22 @@ class Faces(QObject):
     def switch_channel(self):
         if channel.switch():
             QApplication.exit(channel.HANDOVER_EXIT if channel.running() == "local" else 0)
+
+    def update_code(self):
+        """The user chose to update: pull what is new, then restart the way the OS starts the widget at login. The
+        restart is a program of its own, because it stops this one."""
+        self._updating = True
+        threading.Thread(target=self._update_code, daemon=True).start()
+
+    def _update_code(self):
+        root = startup.PACKAGE_ROOT
+        if checkout.behind(root) and not checkout.pull(root):
+            self.code_update_error = "Could not update: this checkout has changes of its own or is not on main."
+            self._updating = False
+            return
+        self.code_update_error = ""
+        subprocess.Popen([sys.executable, "-m", "botwidget", "--login-item", "restart"], start_new_session=True,
+                         stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
 
     def install_update(self):
         self.staged = None
@@ -564,6 +597,7 @@ class Faces(QObject):
         return {
             "version": __version__, "channel": channel.running(), "switch_label": channel.switch_label(),
             "hotkey": HOTKEY_LABEL if self.hotkey_on else "",
+            "code_update": self.code_update, "code_update_error": self.code_update_error,
             "update": self.update.version if self.update else "",
             "staged_update": self.update.version if self.staged and self.update else "",
             "sound": config.get("sound") is True, "quiet_hours": config.get("quiet_hours") is True,
@@ -970,6 +1004,8 @@ class Faces(QObject):
             QDesktopServices.openUrl(QUrl(self.LINKS[name]))
         elif kind == "action" and name == "update":
             self.install_update()
+        elif kind == "action" and name == "code-update":
+            self.update_code()
         elif kind == "action" and name == "switch":
             if channel.running() == "stable" and not getattr(self, "_local_repo_open", False):
                 self._local_repo_open = True

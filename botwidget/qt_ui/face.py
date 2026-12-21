@@ -49,6 +49,7 @@ from botwidget.config import (
     GROKBOT_URL,
     OPENBOT_URL,
     POLL_INTERVAL,
+    UPDATE_COLOR,
     WARN_COLOR,
     WORK_POLL_INTERVAL,
     always_on_top,
@@ -549,6 +550,10 @@ class FaceWindow(QWidget):
             painter.setPen(Qt.NoPen)
             painter.setBrush(QColor(DOT_COLOR))
             painter.drawEllipse(self.width() - DOT_SIZE - 2, 0, DOT_SIZE, DOT_SIZE)
+        if self.faces is not None and self.faces.code_update:
+            painter.setPen(Qt.NoPen)
+            painter.setBrush(QColor(UPDATE_COLOR))
+            painter.drawEllipse(2, 0, DOT_SIZE, DOT_SIZE)
         if self.unsent():
             painter.setPen(Qt.NoPen)
             painter.setBrush(QColor(WARN_COLOR))

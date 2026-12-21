@@ -57,6 +57,7 @@ def automation_ready() -> bool:
     return bool(read_file(URL_FILE)) and bool(read_file(HEADERS_FILE))
 
 DOT_COLOR = "#FF4757"
+UPDATE_COLOR = "#3A86FF"
 # A message that did not go out: waiting for OpenBot, or refused.
 WARN_COLOR = "#FFA502"
 POLL_INTERVAL = 3  # seconds, when the bot is quiet
