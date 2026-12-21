@@ -64,7 +64,7 @@ from harness.stream_text import fold_chunk, note_raw
 MAX_STEPS = 100  # default for HARNESS_MAX_STEPS: a tool loop that never settles must still end the turn
 TOOL_WRITE_STUB = 120  # characters of a spilled tool result the session keeps at write time; the whole output stays in the spill file
 SEARCH_STEPS = 10  # default for HARNESS_SEARCH_STEPS: this many steps of only searches in a row end the turn; 0 is off
-LOOP_REPEATS = 3  # default for HARNESS_LOOP_REPEATS: the same call with the same arguments this many times in a row
+LOOP_REPEATS = 3  # default for HARNESS_LOOP_REPEATS: the same call with the same arguments and result this many times in a row
 FAIL_STEPS = 3  # default for HARNESS_FAIL_STEPS: one kind of call failing this many times in a row ends the turn
 # A skill is over when the model calls one of these. A message that ends without a call (a bare "let me look") gets
 # the skill guard's nudge code to go on first.
@@ -1893,7 +1893,7 @@ class LeanAgent:
         if role == "agent":
             update = AgentMessageChunk(session_update="agent_message_chunk", content=content, message_id=message_id)
         elif role == "user":
-            update = UserMessageChunk(session_update="user_message_chunk", content=content)
+            update = UserMessageChunk(session_update="user_message_chunk", content=content, message_id=message_id)
         else:
             update = AgentThoughtChunk(session_update="agent_thought_chunk", content=content)
         await self.conn.session_update(session_id=session_id, update=update)

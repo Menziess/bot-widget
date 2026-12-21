@@ -291,7 +291,7 @@ CYCLE_PERIOD = 3  # the longest run of calls that may come back round unchanged,
 class LoopDetector:
     """One call per tool step: `check(step, results)` returns every budget that is over, in priority order.
 
-    Each budget has its own size, one env var each: the same call with the same arguments this many times in a row
+    Each budget has its own size, one env var each: the same call with the same arguments and the same result this many times in a row
     (HARNESS_LOOP_REPEATS; also the same two or three calls coming back round that many times), one kind of call failing this many times in a row (HARNESS_FAIL_STEPS), and too many
     search steps in a row (HARNESS_SEARCH_STEPS). Below 2, or 0 for the search budget, turns that budget off.
 
@@ -310,7 +310,9 @@ class LoopDetector:
     def check(self, step: Step, results: list) -> list[LoopReason]:
         """Call once after the step's tools ran. Empty while every budget holds."""
         reasons: list[LoopReason] = []
-        self.recent.append("|".join(sorted({call_key(call) for call in step.calls})))
+        # The result is part of the call: asking the same thing again and getting another answer is progress (a
+        # pointer position after each move, a window list after each click), not a loop.
+        self.recent.append("|".join(sorted({call_key(call) for call in step.calls})) + "=" + str(hash(tuple(map(str, results)))))
         name = (step.calls[-1].get("function") or {}).get("name") or "a tool" if step.calls else "a tool"
         if self.repeats > 1 and len(self.recent) >= self.repeats and len(set(self.recent[-self.repeats:])) == 1:
             reasons.append(LoopReason("repeat", name, self.repeats))

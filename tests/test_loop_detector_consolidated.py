@@ -84,6 +84,14 @@ class MergedMatchesTheThreeGuards(unittest.TestCase):
         self.assertEqual(old_fired, [False, False, True, True])
         self.assertEqual(new_fired, old_fired)
 
+    def test_the_same_call_with_another_answer_each_time_is_progress(self):
+        cases = [(shell_step("xdotool getmouselocation"), [f"x:{n}"]) for n in range(5)]
+        detector = LoopDetector(3)
+        self.assertEqual([bool(detector.check(*case)) for case in cases], [False] * 5)
+        same = [(shell_step("xdotool getmouselocation"), ["x:1"])] * 3
+        detector = LoopDetector(3)
+        self.assertEqual([bool(detector.check(*case)) for case in same], [False, False, True])
+
     def test_a_different_step_breaks_the_run(self):
         cases = [(step("", name), ["text"]) for name in ("shell", "edit", "shell", "read_file")]
         old_fired, new_fired = feed(OldLoops(3), LoopDetector(3), cases)

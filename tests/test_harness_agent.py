@@ -332,6 +332,24 @@ class Turns(unittest.IsolatedAsyncioTestCase):
         async with self.client() as quiet:
             self.assertFalse((await quiet.start(load=session))["interrupted"])
 
+    async def test_two_questions_without_an_answer_between_stay_two_messages_in_the_history(self):
+        """A restart replays the saved lines; user lines without an id ran together into one prompt."""
+        async with self.client() as client:
+            await client.start()
+            session = client.session_id
+        store = SessionStore(self.folder)
+        store.add("user", "first question")
+        store.add("user", "second question")
+        again = self.client()
+        async with again:
+            await again.start()
+            replayed = []
+            again.on_update = lambda update: replayed.append((update.kind, update.text, update.message_id))
+            await again.conn.load_session(cwd=ROOT, session_id=session, mcp_servers=[])
+        users = [(text, mid) for kind, text, mid in replayed if kind == "user" and "question" in text]
+        self.assertEqual([text for text, _ in users], ["first question", "second question"])
+        self.assertEqual(len({mid for _, mid in users}), 2, "each line has its own id, so the widget keeps them apart")
+
     async def test_a_restart_keeps_the_conversation_and_sends_it_again(self):
         async with self.client() as client:
             await client.start()
