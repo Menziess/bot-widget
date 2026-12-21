@@ -288,6 +288,9 @@ class LoopReason(NamedTuple):
 CYCLE_PERIOD = 3  # the longest run of calls that may come back round unchanged, as in read A, edit B, read A, edit B
 
 
+INPUT_REPEATS = 4  # repeats allowed for desktop input (computer_*) are this many times the budget
+
+
 class LoopDetector:
     """One call per tool step: `check(step, results)` returns every budget that is over, in priority order.
 
@@ -314,13 +317,18 @@ class LoopDetector:
         # pointer position after each move, a window list after each click), not a loop.
         self.recent.append("|".join(sorted({call_key(call) for call in step.calls})) + "=" + str(hash(tuple(map(str, results)))))
         name = (step.calls[-1].get("function") or {}).get("name") or "a tool" if step.calls else "a tool"
-        if self.repeats > 1 and len(self.recent) >= self.repeats and len(set(self.recent[-self.repeats:])) == 1:
-            reasons.append(LoopReason("repeat", name, self.repeats))
-        elif self.repeats > 1:
+        # Pressing the same button again is input, not a loop (1000 is three presses of 0 with the same answer each
+        # time): a step of desktop input gets a budget several times as long.
+        acting = bool(step.calls) and all(((call.get("function") or {}).get("name") or "").startswith("computer_")
+                                          for call in step.calls)
+        repeats = self.repeats * INPUT_REPEATS if acting and self.repeats > 1 else self.repeats
+        if repeats > 1 and len(self.recent) >= repeats and len(set(self.recent[-repeats:])) == 1:
+            reasons.append(LoopReason("repeat", name, repeats))
+        elif repeats > 1:
             for period in range(2, CYCLE_PERIOD + 1):
-                tail = self.recent[-period * self.repeats:]
-                if len(tail) == period * self.repeats and tail == tail[:period] * self.repeats:
-                    reasons.append(LoopReason("cycle", str(period), self.repeats))
+                tail = self.recent[-period * repeats:]
+                if len(tail) == period * repeats and tail == tail[:period] * repeats:
+                    reasons.append(LoopReason("cycle", str(period), repeats))
                     break
         if not step.calls or not all(str(result).startswith("The tool failed") for result in results):
             self.kinds.clear()

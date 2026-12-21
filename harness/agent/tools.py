@@ -46,6 +46,12 @@ _CORE = {"shell", "read_file", "write_file", "edit", "list_dir", "search", "find
 _MIN_WORD = 4
 
 
+def _family(name: str) -> str:
+    """The tools that belong together: computer_open, computer_press and accessibility are one task, browser_act and
+    browser_read another, git_status and git_log a third. A tool without an underscore is a family of its own."""
+    return "computer" if name == "accessibility" else name.split("_", 1)[0]
+
+
 def _words(text: str) -> set[str]:
     """The long-enough lowercase words of a text; a tool name splits on its underscores, so one
     helper reads both sides of the match."""
@@ -599,7 +605,11 @@ class Tools:
         named = [spec for spec in full
                  if not words or _words(spec["function"]["name"]) & words
                  or spec["function"]["name"] in self.recent]
-        kept = [spec for spec in full if spec in named or spec["function"]["name"] in _CORE | {"list_tools"}] if named else []
+        # A tool already used brings its family (a word like "read" must not bring the whole browser): a task that opens an app goes on to press its buttons and look at its
+        # window, and with computer_open alone the model called it three times and gave up.
+        families = {_family(name) for name in self.recent}
+        kept = [spec for spec in full if spec in named or _family(spec["function"]["name"]) in families
+                or spec["function"]["name"] in _CORE | {"list_tools"}] if named else []
         self._specs = kept or full
         return self._specs
 

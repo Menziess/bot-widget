@@ -204,3 +204,12 @@ class AFourthBudgetIsTrivial(unittest.TestCase):
         self.assertEqual([bool(reasons) for reasons in fired], [False] * (budget - 1) + [True, True])
         self.assertEqual(fired[-1][-1].kind, "calls")
         self.assertEqual(fired[-1][-1].subject, "tool calls")
+
+
+class DesktopInput(unittest.TestCase):
+    def test_pressing_the_same_button_three_times_is_input_and_twelve_times_is_a_loop(self):
+        press = Step(chunks=[""], calls=[{"id": "p", "function": {"name": "computer_press",
+                                                                  "arguments": json.dumps({"name": "0"})}}])
+        detector = LoopDetector(3)
+        fired = [bool(detector.check(press, ["ok. In front now: Calculator"])) for _ in range(12)]
+        self.assertEqual(fired, [False] * 11 + [True])

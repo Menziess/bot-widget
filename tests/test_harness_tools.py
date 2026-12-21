@@ -358,3 +358,20 @@ class Turns(unittest.IsolatedAsyncioTestCase):
 
 if __name__ == "__main__":
     unittest.main()
+
+
+class FamiliesStayTogether(unittest.TestCase):
+    def test_a_task_that_names_one_computer_tool_keeps_the_rest_of_them(self):
+        """A turn naming only computer_open once left the model with computer_open: it called it three times."""
+        import tempfile
+
+        from harness.agent.agent import LeanAgent
+        from harness.agent.turn import Turn
+        tools = LeanAgent("Test", object(), folder=tempfile.mkdtemp()).tools
+        for text in ("Open the calculator and compute 12 + 30", "Kan je de calculator openen en 12 + 30 uitrekenen?"):
+            tools.recent.clear()
+            tools.used.clear()
+            tools.specs(Turn(user_text=text, offered=set()))
+            tools.mark_used("computer_open")
+            names = {spec["function"]["name"] for spec in tools.specs()}
+            self.assertTrue({"computer_open", "computer_press", "accessibility", "computer_key"} <= names, text)
