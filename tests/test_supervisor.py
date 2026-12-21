@@ -289,3 +289,44 @@ class BusyDev(unittest.TestCase):
         done = subprocess.run([sys.executable, "-c", body, checkout, pidfile, busy], env=run_env, capture_output=True, text=True)
         self.assertIn("restart", done.stdout)
         self.assertIsNotNone(idle.poll(), "an idle dev pid gets the restart signal")
+
+
+class RestartWaitsForTheTurn(unittest.TestCase):
+    def test_a_changed_file_restarts_the_widget_only_when_no_turn_is_running(self):
+        folder = tempfile.mkdtemp()
+        self.addCleanup(__import__("shutil").rmtree, folder, True)
+        want, busy = os.path.join(folder, "want"), os.path.join(folder, "busy")
+        env = {"BOTWIDGET_DEV_WANT": want, "BOTWIDGET_DEV_BUSY": busy}
+        started = []
+        child = mock.Mock(pid=os.getpid())
+        child.poll.return_value = None
+        steps = iter([True, False])
+
+        def nap(_seconds):
+            try:
+                busy_now = next(steps)
+            except StopIteration:
+                raise SystemExit from None
+            dev.note_tool(busy_now)
+
+        snapshots = iter([{"a.py": 1}] + [{"a.py": 2}] * 10)
+        with mock.patch.dict(os.environ, env), \
+                mock.patch.object(dev, "snapshot", lambda *_: next(snapshots)), \
+                mock.patch.object(dev, "start", lambda *_: started.append(1) or child), \
+                mock.patch.object(dev, "stop"), mock.patch.object(dev, "ensure_single_instance"), \
+                mock.patch.object(dev.signal, "signal"), mock.patch.object(dev.time, "sleep", nap), \
+                mock.patch("builtins.print"), self.assertRaises(SystemExit):
+            dev.run(poll=0)
+        self.assertEqual(len(started), 2, "the first start, and one restart once the turn ended: none while it ran")
+
+    def test_a_flag_left_by_a_crashed_widget_stops_holding_after_a_while(self):
+        folder = tempfile.mkdtemp()
+        self.addCleanup(__import__("shutil").rmtree, folder, True)
+        want, busy = os.path.join(folder, "want"), os.path.join(folder, "busy")
+        with mock.patch.dict(os.environ, {"BOTWIDGET_DEV_WANT": want, "BOTWIDGET_DEV_BUSY": busy}):
+            dev.note_tool(True)
+            self.assertTrue(dev.turn_running(os.getpid()))
+            self.assertFalse(dev.turn_running(os.getpid() + 1), "another process's flag holds nothing")
+            old = os.stat(want).st_mtime - dev.BUSY_STALE_S - 5
+            os.utime(want, (old, old))
+            self.assertFalse(dev.turn_running(os.getpid()))

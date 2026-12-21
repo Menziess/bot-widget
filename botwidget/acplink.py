@@ -192,6 +192,9 @@ def options_for(agent_id: str) -> dict:
             "key_file": bot["key_file"], "debug_launch": bot.get("debug_launch", False)}
 
 
+SELF_EDIT_NOTE = "Please wait while I'm modifying my own code…"
+
+
 def _append_message(messages: list, role: str, text: str, fold: bool, message_id: str = "") -> None:
     """Add one piece to the conversation. Bot text is folded so a repeated final chunk is not shown twice.
 
@@ -261,6 +264,7 @@ class AcpLink:
         self._commands = ()  # (name, description) from available_commands_update
         self._client = None
         self._interrupted = False
+        self.self_editing = False  # the agent is rewriting this widget's own code: nothing can be typed until it is done
         self.widget = None  # the face sets it: answers what the agent asks about commands and settings
         self.on_change = None  # the face sets it: a new message or question must wake it, even when it sleeps
         self._closed = False
@@ -329,7 +333,7 @@ class AcpLink:
         """The conversation so far, one line of activity, and any approval that waits."""
         with self._lock:
             messages = [dict(message) for message in self.messages]
-            return {"messages": messages, "activity": self._activity, "failed": self.failed,
+            return {"messages": messages, "activity": SELF_EDIT_NOTE if self.self_editing else self._activity, "failed": self.failed,
                     "turn": self._sending or self._followup, "approvals": self._approval_rows()}
 
     def available_commands(self) -> tuple:
@@ -525,6 +529,7 @@ class AcpLink:
                 self._activity = ""
                 self._thought = ""
                 self._sending = False
+            self.self_editing = False
             from botwidget.dev import note_tool
             note_tool(False)
             return
@@ -549,6 +554,7 @@ class AcpLink:
             elif not self._said:
                 # Nothing was said: better a line than a bubble that waits forever.
                 self._note = f"The turn ended ({turn.stop_reason or 'no reason given'}) with no answer."
+        self.self_editing = False
         from botwidget.dev import note_tool
         note_tool(False)
 
@@ -622,6 +628,13 @@ class AcpLink:
             with self._lock:
                 self._booting = False
 
+    def _ask_widget(self, method: str, params: dict) -> dict:
+        if method == "self_edit":
+            self.self_editing = bool(params.get("on"))
+            self._changed()
+            return {"text": "ok"}
+        return self.widget(method, params) if self.widget else {}
+
     async def _open(self):
         if self._client is not None:
             return self._client
@@ -631,7 +644,7 @@ class AcpLink:
         await asyncio.to_thread(use_login_path, env)
         client = AcpClient(*split_command(self.target), cwd=room, env=env,
                            allow=self._ask, on_update=self._updated,
-                           widget=lambda method, params: self.widget(method, params) if self.widget else {})
+                           widget=self._ask_widget)
         await client.__aenter__()
         with self._lock:
             self._loading = True

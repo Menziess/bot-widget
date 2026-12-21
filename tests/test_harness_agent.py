@@ -563,3 +563,28 @@ class Turns(unittest.IsolatedAsyncioTestCase):
 if __name__ == "__main__":
     unittest.main()
 
+
+
+class SelfEditFlag(unittest.IsolatedAsyncioTestCase):
+    async def test_a_write_to_the_widgets_own_python_marks_the_turn_and_the_end_clears_it(self):
+        import tempfile
+
+        from harness.agent import agent as agent_module
+        agent = agent_module.LeanAgent("Test", object(), folder=tempfile.mkdtemp())
+        calls = []
+
+        async def widget(method, **params):
+            calls.append((method, params["on"]))
+            return ""
+        agent._widget = widget
+        own = os.path.join(agent_module.OWN_ROOT, "botwidget", "x.py")
+        await agent._begin_self_edit("edit", {"path": os.path.join(agent_module.OWN_ROOT, "README.md")}, "/")
+        await agent._begin_self_edit("shell", {"path": own}, "/")
+        await agent._begin_self_edit("edit", {"path": os.path.join(agent_module.OWN_ROOT, "tests", "t.py")}, "/")
+        self.assertEqual(calls, [], "docs, tests and other tools do not lock anything")
+        await agent._begin_self_edit("edit", {"path": own}, "/")
+        await agent._begin_self_edit("write_file", {"path": own}, "/")
+        self.assertEqual(calls, [("self_edit", True)], "once per turn")
+        await agent._end_self_edit()
+        await agent._end_self_edit()
+        self.assertEqual(calls, [("self_edit", True), ("self_edit", False)])

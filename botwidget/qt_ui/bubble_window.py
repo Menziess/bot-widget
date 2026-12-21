@@ -54,6 +54,7 @@ from PySide6.QtWidgets import (
 )
 
 from botwidget import attachments, menu_pages, power
+from botwidget.acplink import SELF_EDIT_NOTE
 from botwidget.avatar import AVATAR_SIZE, CIRCLE_R, avatar_svg
 from botwidget.bubble import (
     bubble_body_svg,
@@ -1593,11 +1594,16 @@ class BubbleWindow(QWidget):
     def mark_stop_sent(self):
         self._entry.slash_button.mark_stop_sent()
 
-    def set_queueing(self, queueing: bool, waiting: int = 0, answering: bool = False):
+    def set_queueing(self, queueing: bool, waiting: int = 0, answering: bool = False, locked: bool = False):
         """While the bot works, what is typed waits in line instead of going out at once; with a question
-        open, it is the answer. The / button is a stop square while the bot works."""
+        open, it is the answer. The / button is a stop square while the bot works. Locked: the bot is rewriting its
+        own code, so nothing can be typed until it is done."""
         self._entry.slash_button.set_stopping(queueing)
-        if answering:
+        if self._entry.isEnabled() == locked:
+            self._entry.setEnabled(not locked)
+        if locked:
+            self._entry.setPlaceholderText(SELF_EDIT_NOTE)
+        elif answering:
             self._entry.setPlaceholderText("Type your answer…")
         elif not queueing:
             self._entry.setPlaceholderText("Send a message…")

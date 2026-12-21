@@ -550,7 +550,7 @@ class FaceWindow(QWidget):
             painter.setPen(Qt.NoPen)
             painter.setBrush(QColor(DOT_COLOR))
             painter.drawEllipse(self.width() - DOT_SIZE - 2, 0, DOT_SIZE, DOT_SIZE)
-        if self.faces is not None and self.faces.code_update:
+        if getattr(self.faces, "code_update", False):
             painter.setPen(Qt.NoPen)
             painter.setBrush(QColor(UPDATE_COLOR))
             painter.drawEllipse(2, 0, DOT_SIZE, DOT_SIZE)
@@ -1606,7 +1606,8 @@ class FaceWindow(QWidget):
             return
         if not (self._working or self._waiting) or self._has_attention():
             self._answer_view = False  # a question outranks the answer view
-        self.bubble.set_queueing(self._working, len(self._queue), answering=self._open_question() is not None)
+        self.bubble.set_queueing(self._working, len(self._queue), answering=self._open_question() is not None,
+                                 locked=bool(getattr(self.acp, "self_editing", False)))
         self._next_queued()
         stored = chat.get("messages") or []
         bots = [msg["text"] for msg in stored if msg.get("role") == "bot" and msg.get("text")]

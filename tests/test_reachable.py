@@ -482,6 +482,8 @@ class SmallModules(unittest.TestCase):
         kids = []
 
         class Child:
+            pid = 0
+
             def __init__(self):
                 self.returncode = None
                 self.n = len(kids)

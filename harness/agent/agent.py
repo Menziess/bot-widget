@@ -64,6 +64,7 @@ from harness.stream_text import fold_chunk, note_raw
 MAX_STEPS = 100  # default for HARNESS_MAX_STEPS: a tool loop that never settles must still end the turn
 TOOL_WRITE_STUB = 120  # characters of a spilled tool result the session keeps at write time; the whole output stays in the spill file
 SEARCH_STEPS = 10  # default for HARNESS_SEARCH_STEPS: this many steps of only searches in a row end the turn; 0 is off
+OWN_ROOT = os.path.dirname(os.path.dirname(os.path.dirname(os.path.abspath(__file__))))  # the checkout this runs from
 LOOP_REPEATS = 3  # default for HARNESS_LOOP_REPEATS: the same call with the same arguments and result this many times in a row
 FAIL_STEPS = 3  # default for HARNESS_FAIL_STEPS: one kind of call failing this many times in a row ends the turn
 # A skill is over when the model calls one of these. A message that ends without a call (a bare "let me look") gets
@@ -224,6 +225,7 @@ class LeanAgent:
         self._replies: dict[str, object] = {}
         self._queues: dict[str, asyncio.Queue] = {}
         self._tool_stops: dict[str, tuple] = {}  # session -> (event for the tool's thread, event for the loop)
+        self._self_editing = False
         self._tool_pool = ThreadPoolExecutor(max_workers=1, thread_name_prefix="harness-tool")
         self._skill = None  # the store of the skill that is running, made when the first one starts
         self._skill_ended = ""  # done or wait_for_user, once the model has said so in the turn that just ran
@@ -539,6 +541,26 @@ class LeanAgent:
             finally:
                 self._turns.discard(session_id)
                 self._cancelled.discard(session_id)
+                await self._end_self_edit()
+
+    async def _end_self_edit(self) -> None:
+        if self._self_editing:
+            self._self_editing = False
+            await self._widget("self_edit", on=False)
+
+    async def _begin_self_edit(self, name: str, arguments: dict, workspace: str = "") -> None:
+        """A write to this widget's own Python files: the widget locks its input field until the turn is over, and
+        does not restart on the half-written code meanwhile."""
+        if self._self_editing or name not in ("write_file", "edit", "delete_file") or not arguments.get("path"):
+            return
+        try:
+            target = _real_path(workspace or self._workspace or "", str(arguments["path"]))
+        except ToolError:
+            return
+        if target.endswith(".py") and any(target.startswith(os.path.join(OWN_ROOT, part) + os.sep)
+                                          for part in ("botwidget", "harness")):
+            self._self_editing = True
+            await self._widget("self_edit", on=True)
 
     async def _instant(self, session_id: str, main: SessionStore, text: str) -> PromptResponse | None:
         """A message that is one fixed action runs that tool at once, with no model call; None when it is not."""
@@ -1062,6 +1084,7 @@ class LeanAgent:
                 finally:
                     self._turns.discard(session_id)
                     self._cancelled.discard(session_id)
+                    await self._end_self_edit()
                     await self._jobs_ping(session_id, followup=False)
 
     async def _usage(self, session_id: str, store: SessionStore, compacted: bool = False) -> None:
@@ -1162,6 +1185,7 @@ class LeanAgent:
                                        _failure_description(name, f"the keychain is not available ({type(error).__name__})"),
                                        call["id"])
             arguments["_env"] = values
+        await self._begin_self_edit(name, arguments)
         try:
             result = await self._run_tool(session_id, tool, arguments)
         except ToolError as error:
@@ -1296,6 +1320,7 @@ class LeanAgent:
                 pass  # path is outside workspace or secret; the tool will refuse
 
         # Now actually write
+        await self._begin_self_edit(name, arguments, workspace)
         write_tool = self.tools.find(name)
         result = f"Wrote to {path}."
         if write_tool:

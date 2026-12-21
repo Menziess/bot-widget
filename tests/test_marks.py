@@ -89,3 +89,32 @@ class FromTheAgentThread(unittest.TestCase):
 
 if __name__ == "__main__":
     unittest.main()
+
+
+class SelfEdit(unittest.TestCase):
+    def test_the_link_locks_while_the_agent_rewrites_the_widget_and_unlocks_with_the_turn(self):
+        from botwidget.acplink import SELF_EDIT_NOTE, AcpLink
+        link = AcpLink("local")
+        self.assertEqual(link._ask_widget("self_edit", {"on": True}), {"text": "ok"})
+        self.assertTrue(link.self_editing)
+        self.assertEqual(link.chat()["activity"], SELF_EDIT_NOTE)
+        link._ask_widget("self_edit", {"on": False})
+        self.assertFalse(link.self_editing)
+        self.assertNotEqual(link.chat()["activity"], SELF_EDIT_NOTE)
+
+    def test_the_bubble_disables_the_field_and_says_why(self):
+        from PySide6.QtWidgets import QApplication
+
+        from botwidget.acplink import SELF_EDIT_NOTE
+        from botwidget.qt_ui import face
+        QApplication.instance() or QApplication([])
+        window = face.FaceWindow("t", "Test", spot=(300, 400))
+        window._poll_timer.stop()
+        self.addCleanup(window.close_face)
+        entry = window.bubble._entry
+        window.bubble.set_queueing(True, locked=True)
+        self.assertFalse(entry.isEnabled())
+        self.assertEqual(entry.placeholderText(), SELF_EDIT_NOTE)
+        window.bubble.set_queueing(False)
+        self.assertTrue(entry.isEnabled())
+        self.assertEqual(entry.placeholderText(), "Send a message…")

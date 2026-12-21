@@ -318,6 +318,8 @@ The widget updates itself, and you can switch that off. At each start, and every
 
 Automatic installing needs the packaged app. Installs through uv or pip only show the link.
 
+While a bot rewrites the widget's own Python files, its input field is greyed out and says "Please wait while I'm modifying my own code…" until the turn ends, and the dev mode holds its restart until then too, instead of restarting on half-written code.
+
 A widget that runs from a git checkout (the local version) does not look for releases. It fetches `origin main` at the start and every 15 minutes and counts commits it has not got. Newer code, out or already pulled by hand but not running, puts a blue dot at the top left of every face. With Install updates automatically on, the widget pulls (a plain fast-forward only) and restarts by itself as soon as no bot is in use; while a bot is in use, or with the switch off, the dot waits, and /settings then starts with the button Newer code is out: update and restart. It leaves the checkout alone when you are on another branch, have changes of your own or commits that are not pushed, and then says so under the button. A restart cuts a running turn off, which is picked up again afterwards.
 
 ## Start at login

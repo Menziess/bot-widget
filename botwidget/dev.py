@@ -18,13 +18,15 @@ DEV_PIDFILE = os.path.join(tempfile.gettempdir(), "bot_widget_dev.pid")
 DEV_WANT_BUSY = os.path.join(tempfile.gettempdir(), "bot_widget_dev.want_busy")
 DEV_BUSY = os.path.join(tempfile.gettempdir(), "bot_widget_dev.busy")
 POLL_S = 0.5
+BUSY_STALE_S = 1800  # a flag left behind by a widget that crashed must not hold the restarts for good
 
 
 def note_tool(active: bool) -> None:
     """The widget asks the dev loop to treat a tool as in progress."""
     path = os.environ.get("BOTWIDGET_DEV_WANT") or DEV_WANT_BUSY
     if active:
-        open(path, "a").close()
+        with open(path, "w") as handle:
+            handle.write(str(os.getpid()))
         return
     if os.path.exists(path):
         os.remove(path)
@@ -40,6 +42,17 @@ def publish_busy() -> bool:
     elif os.path.exists(busy):
         os.remove(busy)
     return on
+
+
+def turn_running(pid: int) -> bool:
+    """Is this widget process in the middle of a turn? Only its own flag counts: a test run or another widget writes
+    the same file, and must not hold the restart of this one. A flag a crashed widget left goes stale."""
+    want = os.environ.get("BOTWIDGET_DEV_WANT") or DEV_WANT_BUSY
+    try:
+        with open(want) as handle:
+            return handle.read().strip() == str(pid) and time.time() - os.stat(want).st_mtime < BUSY_STALE_S
+    except OSError:
+        return False
 
 
 def snapshot(folder: str = PACKAGE) -> dict:
@@ -138,7 +151,9 @@ def run(folder: str = PACKAGE, poll: float = POLL_S, checkout: str | None = None
             time.sleep(poll)
             current = snapshot(folder)
             code = child.poll()
-            if restart_now or needs_restart(current, seen, started):
+            # A bot rewriting the widget's own files restarts it half way through the edit, and the new start is
+            # a widget running broken code: the restart waits for the end of the turn.
+            if (restart_now or needs_restart(current, seen, started)) and not turn_running(child.pid):
                 restart_now = False
                 seen, attempt = current, 0
                 print("code changed, restarting", flush=True)
