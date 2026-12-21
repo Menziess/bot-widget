@@ -176,10 +176,12 @@ class Turns(unittest.IsolatedAsyncioTestCase):
         self.addCleanup(self.model.close)
 
     def client(self, allow=None, **env) -> AcpClient:
+        # The agent inherits the whole environment: a shell that exports
+        # HARNESS_WORKSPACE_PERMISSIONS=allow_all must not make these ask-tests pass by accident.
         return AcpClient(*AGENT.split(), cwd=ROOT, allow=allow,
                          env={"HARNESS_BOT": "Test", "HARNESS_MODEL_BASE_URL": self.model.base_url,
                               "HARNESS_MODEL": "fake-model", "HARNESS_AGENT_DIR": self.folder,
-                              "HARNESS_WORKSPACE": self.folder, **env})
+                              "HARNESS_WORKSPACE": self.folder, "HARNESS_WORKSPACE_PERMISSIONS": "ask", **env})
 
     def last_messages(self) -> list[dict]:
         return self.model.requests[-1]["messages"]

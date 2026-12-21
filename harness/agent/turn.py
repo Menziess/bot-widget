@@ -363,6 +363,8 @@ class LoopDetector:
         self.recent: list[str] = []
         self.kinds: list[str] = []
         self.searching = 0
+        # Budget kinds already nudged this turn: each kind gets one nudge; the second trip of the same kind stops.
+        self.nudged: set[str] = set()
 
     def check(self, step: Step, results: list) -> list[LoopReason]:
         """Call once after the step's tools ran. Empty while every budget holds."""
@@ -417,6 +419,14 @@ class Verdict(NamedTuple):
     reason: LoopReason | None = None  # the budget a "stop" tripped, when a budget did
 
 
+# The one nudge a looped turn gets before it is stopped. A budget tripping is not automatically a dead end:
+# the model is handed this once and allowed to act on it; if it trips the same budget again, the turn stops.
+# Kept out of context.OBLIGATIONS because that block is at its size budget and a loop is not a
+# closing-message obligation — it is a mid-tool-step recovery hint.
+LOOP_NUDGE = ("You are going in circles: this is not producing new information. Conclude from what you "
+              "already have, or take a different approach.")
+
+
 def _verdict(turn: Turn, governor: Governor, loop: LoopDetector, step: Step, results: list) -> Verdict:
     """Every check votes on this step and the strongest reason wins, so a new guard or budget needs no loop
     change. The guards vote on a closing step (no calls); the loop budgets vote once the tools have run."""
@@ -424,6 +434,13 @@ def _verdict(turn: Turn, governor: Governor, loop: LoopDetector, step: Step, res
         return Verdict("stop")
     if step.calls:
         reasons = loop.check(step, results)
-        return Verdict("stop", reason=reasons[0]) if reasons else Verdict("continue")
+        if reasons:
+            # A budget tripping is not automatically a dead end: the first time, nudge the model onto a
+            # different path; the second time the same budget trips, stop the turn.
+            if reasons[0].kind in loop.nudged:
+                return Verdict("stop", reason=reasons[0])
+            loop.nudged.add(reasons[0].kind)
+            return Verdict("nudge", nudge=Nudge(LOOP_NUDGE))
+        return Verdict("continue")
     nudge = governor.review(turn, step)
     return Verdict("nudge", nudge=nudge) if nudge else Verdict("stop")

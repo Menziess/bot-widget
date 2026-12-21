@@ -3,7 +3,7 @@
 import json
 import unittest
 
-from harness.agent.turn import Governor, LoopDetector, Step, Turn, _verdict
+from harness.agent.turn import LOOP_NUDGE, Governor, LoopDetector, Step, Turn, _verdict
 
 OFFERED = {"accessibility", "browser_tabs", "write_file", "shell", "edit"}
 
@@ -295,6 +295,33 @@ class Messages(unittest.TestCase):
         _append_message(messages, "bot", "One ", False)
         _append_message(messages, "bot", "message", False)
         self.assertEqual([m["text"] for m in messages], ["One message"])
+
+
+class LoopNudge(unittest.TestCase):
+    """A loop budget tripping nudges the model once before the turn is stopped."""
+
+    def test_first_trip_nudges_and_the_second_stops(self):
+        loop = LoopDetector(repeats=2)
+        governor = Governor()
+        # Two identical steps trip the repeat budget; the first trip nudges.
+        self.assertEqual(_verdict(turn(), governor, loop, step("", "shell"), ["same"]).action, "continue")
+        first = _verdict(turn(), governor, loop, step("", "shell"), ["same"])
+        self.assertEqual(first.action, "nudge")
+        self.assertEqual(first.nudge.code, LOOP_NUDGE)
+        # The same budget tripping again stops the turn.
+        second = _verdict(turn(), governor, loop, step("", "shell"), ["same"])
+        self.assertEqual(second.action, "stop")
+        self.assertEqual(second.reason.kind, "repeat")
+
+    def test_each_budget_kind_gets_its_own_nudge(self):
+        loop = LoopDetector(repeats=2, search_steps=2)
+        governor = Governor()
+        # Repeat trips on the second identical shell step and is nudged.
+        self.assertEqual(_verdict(turn(), governor, loop, step("", "shell"), ["same"]).action, "continue")
+        self.assertEqual(_verdict(turn(), governor, loop, step("", "shell"), ["same"]).action, "nudge")
+        # Search is a different budget; when it trips it gets its own nudge, not a stop.
+        self.assertEqual(_verdict(turn(), governor, loop, step("", "search"), ["x"]).action, "continue")
+        self.assertEqual(_verdict(turn(), governor, loop, step("", "search"), ["y"]).action, "nudge")
 
 
 if __name__ == "__main__":

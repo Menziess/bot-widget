@@ -397,7 +397,7 @@ class TestWriteTimeStub(unittest.TestCase):
         """
         from harness.agent.agent import TOOL_WRITE_STUB, LeanAgent
         store = self._store()
-        long = os.path.join(os.environ["HARNESS_SPILL_DIR"], "p" * 80)
+        long = os.path.join(os.environ["HARNESS_SPILL_DIR"], "p" * 100)
         os.makedirs(long)
         os.environ["HARNESS_SPILL_DIR"] = long
         LeanAgent._note_tool(store, "shell", "ok", "head " + "x" * 20000 + " tail")

@@ -41,6 +41,13 @@ class Spill(_SpillEnv):
         if os.name != "nt":
             self.assertEqual(os.stat(path).st_mode & 0o777, 0o600)
 
+    def test_the_same_output_twice_gets_the_same_path(self):
+        # A volatile spill name makes every repeat look like a new answer and blinds the loop detector.
+        text = "HEAD" + "x" * 5000 + "TAIL"
+        _, path1 = spill.spill(text, "shell")
+        _, path2 = spill.spill(text, "shell")
+        self.assertEqual(path1, path2)
+
     def test_limit_can_be_turned_off_or_changed(self):
         os.environ["HARNESS_TOOL_OUTPUT_LIMIT"] = "0"
         self.assertEqual(spill.spill("y" * 50000)[1], "")

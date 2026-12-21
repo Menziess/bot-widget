@@ -718,6 +718,12 @@ class LeanAgent:
                     break
                 turn.tool_failed = bool(results) and all(str(result).startswith("The tool failed") for result in results)
                 verdict = _verdict(turn, governor, loop, step, results)
+                if verdict.action == "nudge":
+                    # A loop budget tripped: hand the model the directive and let it act on it, instead of
+                    # ending the turn. The second trip of the same budget stops it.
+                    messages.append({"role": "user", "content": verdict.nudge.code})
+                    required = verdict.nudge.tool
+                    continue
                 if verdict.action == "stop":
                     notice = verdict.reason.notice
                     last["loop"] = verdict.reason.subject

@@ -54,14 +54,16 @@ class Steps(unittest.IsolatedAsyncioTestCase):
     async def test_the_same_call_three_times_in_a_row_stops_the_run(self):
         scripts = [[("tool_calls", [_call(i, n=1)]), ("finish", "tool_calls")] for i in range(10)]
         agent, model, text = await self._run(scripts)
-        self.assertEqual(len(self.pings), 3)  # the third identical call runs, then the turn stops
-        self.assertEqual(len(model.scripts), 7)  # three model steps were used
+        # The third identical call runs, the budget trips, the model is nudged onto a different path,
+        # and the turn stops when the same budget trips again: four steps, four of them the ping.
+        self.assertEqual(len(self.pings), 4)
+        self.assertEqual(len(model.scripts), 6)  # four tool steps, the nudge step and the closing step
         self.assertIn("same arguments 3 times in a row", text)
 
     async def test_two_calls_alternating_stop_the_run(self):
         scripts = [[("tool_calls", [_call(i, n=i % 2)]), ("finish", "tool_calls")] for i in range(12)]
         _agent, _model, text = await self._run(scripts)
-        self.assertEqual(len(self.pings), 6)
+        self.assertEqual(len(self.pings), 7)  # six calls before the cycle trips, one on the nudge step
         self.assertIn("came back round 3 times", text)
 
     async def test_a_model_failure_while_the_summary_runs_is_tried_again_after_it(self):

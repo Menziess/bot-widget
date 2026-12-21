@@ -64,7 +64,9 @@ def spill(text: str, name: str = "tool") -> tuple[str, str]:
         _prune(folder)
         safe = "".join(ch if ch.isalnum() else "-" for ch in name)[:24] or "tool"
         digest = hashlib.sha256(text.encode(errors="replace")).hexdigest()[:8]
-        path = os.path.join(folder, f"{time.strftime('%Y%m%d-%H%M%S')}-{safe}-{digest}.txt")
+        # No timestamp: the digest alone keys the file, so identical output reuses one path. A volatile name here
+        # makes every repeat look like a new answer and blinds the loop detector's repeat budget.
+        path = os.path.join(folder, f"{safe}-{digest}.txt")
         fd = os.open(path, os.O_WRONLY | os.O_CREAT | os.O_TRUNC, 0o600)
         with os.fdopen(fd, "w") as fh:
             fh.write(text)
