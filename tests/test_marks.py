@@ -118,3 +118,30 @@ class SelfEdit(unittest.TestCase):
         window.bubble.set_queueing(False)
         self.assertTrue(entry.isEnabled())
         self.assertEqual(entry.placeholderText(), "Send a message…")
+
+
+class UpdateDot(unittest.TestCase):
+    def test_a_click_on_the_blue_dot_opens_settings_and_a_click_elsewhere_does_not(self):
+        from unittest import mock
+
+        from PySide6.QtCore import QPoint, QPointF, Qt
+        from PySide6.QtGui import QMouseEvent
+        from PySide6.QtWidgets import QApplication
+
+        from botwidget.qt_ui import face
+        QApplication.instance() or QApplication([])
+        window = face.FaceWindow("t", "Test", spot=(300, 400))
+        window._poll_timer.stop()
+        self.addCleanup(window.close_face)
+        window.faces = mock.Mock(code_update=True)
+        self.assertTrue(window._on_update_dot(QPoint(5, 5)))
+        self.assertFalse(window._on_update_dot(QPoint(50, 50)))
+
+        def press(x, y):
+            return QMouseEvent(QMouseEvent.MouseButtonPress, QPointF(x, y), QPointF(x, y), Qt.LeftButton,
+                               Qt.LeftButton, Qt.NoModifier)
+        with mock.patch.object(window, "open_menu") as open_menu:
+            window.mousePressEvent(press(5, 5))
+        open_menu.assert_called_once_with("settings")
+        window.faces = mock.Mock(code_update=False)
+        self.assertFalse(window._on_update_dot(QPoint(5, 5)), "no dot, no button")

@@ -95,7 +95,7 @@ The rules below are what the user expects. A change that breaks one is a bug, al
 ### The bot
 - An approval shows a dot and a cloud with Accept and Decline, and Always allow when the agent offers to remember the command. The cloud opens by itself when the approval comes, also when the pointer is elsewhere, and goes by itself after the time it takes to read unless the pointer is on it; the dot stays. It waits ten minutes, and is logged with who answered
 - A relay status of stuck or needs you shows that same dot. start and done do not. With no local approval the bubble shows the status line, not Accept or Decline
-- A widget running from a checkout with newer code (out, or pulled but not running) shows a blue dot at the top left of each face. It updates and restarts itself when no bot is in use and Install updates automatically is on; otherwise /settings offers the button
+- A widget running from a checkout with newer code (out, or pulled but not running) shows a blue dot at the top left of each face. It updates and restarts itself when no bot is in use and Install updates automatically is on; otherwise a click on the dot (tooltip: newer code is out) opens /settings, which starts with the button
 - A turn that a restart cut off is picked up again when the widget is back
 - The eyes follow the pointer wherever it is
 

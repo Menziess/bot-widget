@@ -10,7 +10,7 @@ import threading
 import time
 import uuid
 
-from PySide6.QtCore import QEasingCurve, QPoint, QRectF, Qt, QTimer, QVariantAnimation, Signal
+from PySide6.QtCore import QEasingCurve, QEvent, QPoint, QRect, QRectF, Qt, QTimer, QVariantAnimation, Signal
 from PySide6.QtGui import (
     QBrush,
     QColor,
@@ -21,7 +21,7 @@ from PySide6.QtGui import (
     QLinearGradient,
     QPainter,
 )
-from PySide6.QtWidgets import QApplication, QWidget
+from PySide6.QtWidgets import QApplication, QToolTip, QWidget
 
 from botwidget import (
     __version__,
@@ -681,11 +681,24 @@ class FaceWindow(QWidget):
             self._stopped = True
             self.link.cancel()
 
+    def _on_update_dot(self, point) -> bool:
+        """Is this point on the blue dot that says newer code is out?"""
+        return getattr(self.faces, "code_update", False) is True and QRect(2, 0, DOT_SIZE, DOT_SIZE).contains(point)
+
+    def event(self, event):
+        if event.type() == QEvent.ToolTip and self._on_update_dot(event.pos()):
+            QToolTip.showText(event.globalPos(), "Newer code is out. Click to update and restart.", self)
+            return True
+        return super().event(event)
+
     def mousePressEvent(self, event):
         if event.button() == Qt.RightButton:
             self.open_command_menu()
             return
         if event.button() != Qt.LeftButton:
+            return
+        if self._on_update_dot(event.position().toPoint()):
+            self.open_menu("settings")  # its first line is the button that updates and restarts
             return
         self._coasting = False
         point = event.globalPosition()
