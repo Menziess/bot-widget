@@ -289,7 +289,7 @@ Generic browsers: `harness/browser_local.py` held Chrome in four places (port fi
 ### 16. Displays, Spaces and the hard stop
 
 - **Displays and Spaces (2026-12-18).** Pointer, keyboard, drag and window moves already use global coordinates, so they reach every display. `computer_window` maximize always used the first display; it now uses the display the window is on (`macos_desktop.py`, STATE). Tried on the one display this Mac has: a 500x400 Finder window became 0,33 1728x1084, which is the visible frame. Not tried with two displays. Spaces: System Events lists only the windows of the current Space, so the bot cannot see or raise a window on another one; `computer_key ctrl+right` switches Space only if the owner has that shortcut on. No public macOS API does more, so this is a limit, not an open item.
-- [ ] **Esc twice stops a computer task, from any app** Blocked on the owner: it needs an event tap (a new Input Monitoring grant for the widget or a small helper app) and AGENTS.md says not to widen permissions without asking. The in-bubble Escape and the stop square already stop a turn.
+- [?] **Esc twice stops a computer task, from any app** (feature) The in-bubble Escape and the stop square already stop a turn. Needs Stefan: allow an Input Monitoring grant for the widget or a small helper app?
 
 ### 17. Demo through the widget, and the list that was left (2026-12-19)
 
