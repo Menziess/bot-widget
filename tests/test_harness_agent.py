@@ -164,6 +164,8 @@ class Store(unittest.TestCase):
         self.assertEqual(again.summary, "They agreed on the plan.")
 
     def test_instructions_summary_and_facts_are_system_messages(self):
+        from unittest import mock
+
         from harness.agent import context
         folder = tempfile.mkdtemp()
         self.addCleanup(shutil.rmtree, folder, True)
@@ -175,7 +177,10 @@ class Store(unittest.TestCase):
         store.set("facts", "Stefan wants short answers.")
         store.add("bot", "", calls='[{"id": "c1", "type": "function", "function": {"name": "write_file", "arguments": "{}"}}]')
         store.add("tool", "The user declined this action. Do not try it another way.", call_id="c1")
-        built = context.build(store, "Test")
+        # The host shell may export HARNESS_CONTEXT_PATHS (skills) or HARNESS_WORKSPACE; either adds a
+        # system message and breaks the expected count. Build with no extra context.
+        with mock.patch.dict(os.environ, {"HARNESS_CONTEXT_PATHS": "", "HARNESS_WORKSPACE": ""}):
+            built = context.build(store, "Test")
         self.assertEqual([message["role"] for message in built],
                          ["system", "system", "system", "user", "assistant", "assistant", "tool"])
         self.assertEqual(built[-1]["role"], "tool")
