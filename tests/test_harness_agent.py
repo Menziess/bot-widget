@@ -519,9 +519,9 @@ class Turns(unittest.IsolatedAsyncioTestCase):
             # Now send a prompt that hits 429 on the first try; condensation should kick in.
             started = clock.monotonic()
             turn = await client.prompt("third task")
+            took = clock.monotonic() - started  # inside the block: stopping the agent is not part of the retry
         self.assertEqual(turn.stop_reason, "end_turn",
                          "429 should trigger condensation and retry, not refusal")
-        took = clock.monotonic() - started
         self.assertLess(took, 30.0, "condensation and retry do not wait out a backoff")
         # The answer should contain words from the normal reply, proving the retry succeeded.
         text = "".join(update.text for update in turn.updates if update.kind == "text")

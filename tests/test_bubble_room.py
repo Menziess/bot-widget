@@ -21,6 +21,7 @@ class GrowingBubble(test_right_click_settings.RightClickOnlySettings.__bases__[0
             self.assertTrue(bubble.geometry().contains(bubble.card()))
             seen.add(bubble.geometry().getRect())
         bubble._growth_done()
+        bubble._release_hold()  # a real pointer that happens to be on it keeps the old area, rightly
         self.assertEqual(bubble.geometry(), bubble.card())
         return seen
 
