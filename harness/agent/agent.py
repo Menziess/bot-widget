@@ -42,7 +42,7 @@ from acp.schema import (
 )
 
 from harness import RESUME_PROMPT, approvals
-from harness.agent import context
+from harness.agent import app_task, context
 from harness.agent.models import ModelError
 from harness.agent.procs import CANCEL
 from harness.agent.store import SessionStore, agent_dir
@@ -1163,6 +1163,14 @@ class LeanAgent:
         except json.JSONDecodeError:
             return "The arguments were not valid JSON."
         arguments.pop("_env", None)  # only the vault below may set it, never the model
+        if name == app_task.NAME and self._delegates():
+            apart = SessionStore(os.path.join(self.folder, "app"))
+            try:
+                apart.reset()
+                result = await app_task.run(self, session_id, apart, str(arguments.get("task") or ""))
+            finally:
+                apart.close()
+            return self._note_tool(store, name, "ok", result, call["id"])
         tool = self.tools.find(name)
         if tool is None:
             return f"There is no tool called {name}."
@@ -1846,7 +1854,18 @@ class LeanAgent:
                                         title=title, kind="other", status=progress))
         await self.conn.session_update(session_id=session_id, update=update)
 
-    async def _events(self, session_id: str, messages: list[dict], tool: str = ""):
+    def _request_specs(self) -> list[dict]:
+        """The tools a request of the conversation carries. Desktop work goes through use_app."""
+        specs = self.tools.specs()
+        if not self._delegates():
+            return specs
+        return app_task.delegated(specs)
+
+    def _delegates(self) -> bool:
+        skill_on = any(name in self.tools.tools for name in SKILL_ENDINGS)
+        return not skill_on and self.tools.find("computer_press") is not None
+
+    async def _events(self, session_id: str, messages: list[dict], tool: str = "", specs: list | None = None):
         """The model stream, read in a thread: a 56 s wait must not freeze the ACP loop, or a cancel
         and a permission request would only be seen after the answer.
         """
@@ -1859,9 +1878,10 @@ class LeanAgent:
 
         def pump() -> None:
             try:
-                specs = context.cap_schemas(self.tools.specs(), getattr(self.model, "context_size", 0))
-                context.fit(messages, specs, getattr(self.model, "context_size", 0))
-                for event in self.model.stream(messages, tools=specs, stop=stop,
+                offered = self._request_specs() if specs is None else specs
+                capped = context.cap_schemas(offered, getattr(self.model, "context_size", 0))
+                context.fit(messages, capped, getattr(self.model, "context_size", 0))
+                for event in self.model.stream(messages, tools=capped, stop=stop,
                                                opened=lambda reply: self._replies.__setitem__(session_id, reply),
                                                **({"tool": tool} if tool else {})):
                     loop.call_soon_threadsafe(queue.put_nowait, event)

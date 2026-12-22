@@ -493,6 +493,7 @@ class Tools:
         self.used: set[str] = set()  # tools that ran correctly this turn: their shape is in the conversation, so the request drops the schema
         self.query = ""  # the current turn's words, for specs(turn)'s trim
         self.recent: list[str] = []  # the last tools used, kept across turns so a follow-up does not lose them
+        self._offered: set[str] = set()  # the tools this turn's requests have carried
         self._specs: list[dict] | None = None  # cached tool-spec list, rebuilt when the tool set changes
         self._edit = None  # EditStore for undo
         self._stack = AsyncExitStack()
@@ -621,6 +622,7 @@ class Tools:
         if turn is not None:
             text = turn.user_text or ""
             self.query = "" if turn.skill_on or text.startswith(TOOL_OUTPUT) else text
+            self._offered = set()
             self._specs = None  # the turn changed: rebuild the trimmed list
         if self._specs is not None:
             return self._specs
@@ -634,7 +636,10 @@ class Tools:
         families = {_family(name) for name in self.recent}
         kept = [spec for spec in full if spec in named or _family(spec["function"]["name"]) in families
                 or spec["function"]["name"] in _CORE | {"list_tools"}] if named else []
-        self._specs = kept or full
+        # Within a turn the list only grows: it sits at the front of the prompt, and dropping a tool between two steps
+        # makes a local model read the whole conversation again.
+        self._offered |= {spec["function"]["name"] for spec in kept or full}
+        self._specs = [spec for spec in full if spec["function"]["name"] in self._offered]
         return self._specs
 
     def _all_specs(self) -> list[dict]:

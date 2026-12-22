@@ -29,6 +29,17 @@ def names(specs) -> set[str]:
 class SpecTurnTrim(unittest.TestCase):
     """specs(turn) trims the list to the tools the turn's words need."""
 
+    def test_the_steps_of_one_turn_carry_the_same_tools(self):
+        """Should not shrink the list once a tool of the turn has run."""
+        from types import SimpleNamespace
+
+        from harness.agent.tools import Tools
+        tools = Tools("", workspace=".")
+        turn = SimpleNamespace(user_text="Reken dit uit in die app", skill_on=False)
+        first = tools.specs(turn)
+        tools.mark_used("computer_open")
+        self.assertEqual(tools.specs(), first)
+
     def test_specs_trimmed_when_irrelevant(self):
         tools = Tools()
         full = names(tools.specs())
