@@ -10,7 +10,18 @@ import threading
 import time
 import uuid
 
-from PySide6.QtCore import QEasingCurve, QEvent, QPoint, QRect, QRectF, Qt, QTimer, QVariantAnimation, Signal
+from PySide6.QtCore import (
+    QEasingCurve,
+    QEvent,
+    QPoint,
+    QPointF,
+    QRect,
+    QRectF,
+    Qt,
+    QTimer,
+    QVariantAnimation,
+    Signal,
+)
 from PySide6.QtGui import (
     QBrush,
     QColor,
@@ -20,6 +31,8 @@ from PySide6.QtGui import (
     QGuiApplication,
     QLinearGradient,
     QPainter,
+    QPen,
+    QPolygonF,
 )
 from PySide6.QtWidgets import QApplication, QToolTip, QWidget
 
@@ -164,10 +177,10 @@ class ThinkingRow(QWidget):
         self._ink = color(SAND_INK_SOFT)
         self._metrics = QFontMetrics(font)
         self._text = THINKING_TEXT
-        self.setFixedSize(self._width_of(THINKING_TEXT, WATCHING_TEXT), self._metrics.height() + 2 * THINKING_PAD_Y)
+        self.setFixedSize(self._width_of(THINKING_TEXT), self._metrics.height() + 2 * THINKING_PAD_Y)
 
-    def _width_of(self, *texts: str) -> int:
-        return max(self._metrics.horizontalAdvance(text) for text in texts) + 2 * THINKING_PAD_X
+    def _width_of(self, text: str) -> int:
+        return self._metrics.horizontalAdvance(text) + 2 * THINKING_PAD_X
 
     def text(self) -> str:
         return self._text
@@ -175,6 +188,7 @@ class ThinkingRow(QWidget):
     def set_text(self, text: str):
         if text != self._text:
             self._text = text
+            self.setFixedWidth(self._width_of(text))
             self.update()
 
     def _apply_flags(self):
@@ -359,8 +373,9 @@ class FaceWindow(QWidget):
         self._faces = ("neutral", "neutral")  # the face the eyes come from and go to
         self._asked = False  # a message went out: the next answer is its reply
         self._asked_at = 0.0  # when, as a time since the epoch
+        self._tool = ""  # the tool that runs now, named under the face
         self._think_quiet = False  # the cloud closed itself: a new thought does not open it again
-        # You just sent something: the cloud stays at its dots, also with the pointer on it, until the pointer has
+        # You just sent something: the cloud stays empty, also with the pointer on it, until the pointer has
         # left and comes back, or you click the face. Only then do the thought and the field open.
         self._think_held = False
         self._last_bot = None
@@ -551,9 +566,12 @@ class FaceWindow(QWidget):
             painter.setBrush(QColor(DOT_COLOR))
             painter.drawEllipse(self.width() - DOT_SIZE - 2, 0, DOT_SIZE, DOT_SIZE)
         if getattr(self.faces, "code_update", False):
-            painter.setPen(Qt.NoPen)
+            # An arrow up, edged in white so it reads on any face.
+            painter.setPen(QPen(QColor("white"), 1.5))
             painter.setBrush(QColor(UPDATE_COLOR))
-            painter.drawEllipse(2, 0, DOT_SIZE, DOT_SIZE)
+            s = DOT_SIZE
+            painter.drawPolygon(QPolygonF([QPointF(2 + x * s, y * s) for x, y in
+                                           ((.5, 0), (1, .5), (.68, .5), (.68, 1), (.32, 1), (.32, .5), (0, .5))]))
         if self.unsent():
             painter.setPen(Qt.NoPen)
             painter.setBrush(QColor(WARN_COLOR))
@@ -598,7 +616,7 @@ class FaceWindow(QWidget):
         show = self.isVisible() and (watching or (
             self._busy() and not self._has_attention() and not self._thinking_cloud_open()))
         if show:
-            row.set_text(WATCHING_TEXT if watching else THINKING_TEXT)
+            row.set_text(WATCHING_TEXT if watching else self._tool.replace("_", " ").capitalize() or THINKING_TEXT)
             row.place()
             if not row.isVisible():
                 row.show()
@@ -682,7 +700,7 @@ class FaceWindow(QWidget):
             self.link.cancel()
 
     def _on_update_dot(self, point) -> bool:
-        """Is this point on the blue dot that says newer code is out?"""
+        """Is this point on the blue arrow that says newer code is out?"""
         return getattr(self.faces, "code_update", False) is True and QRect(2, 0, DOT_SIZE, DOT_SIZE).contains(point)
 
     def event(self, event):
@@ -1008,7 +1026,7 @@ class FaceWindow(QWidget):
         return True
 
     def shrink_think(self) -> bool:
-        """The pointer left the thought: back to the dots while the turn lasts. False when there is nothing to shrink."""
+        """The pointer left the thought: back to the empty cloud while the turn lasts. False when there is nothing to shrink."""
         if self.pinned or self._chat is None or not self._show_think():
             return False
         if getattr(self, "_think_on_bot", False):
@@ -1608,6 +1626,7 @@ class FaceWindow(QWidget):
         # A turn the face did not start (remote ask, a finished job) shows no activity until the model's first word.
         self._working = bool(chat.get("activity")) or self._has_attention() or bool(chat.get("turn"))
         self._waiting = bool(chat.get("waiting"))
+        self._tool = chat.get("tool") or ""
         # OpenBot: the last turn failed (a spent provider, say). The face shows it like Grok Bot offline.
         self._failed_note = chat.get("failed") or ""
         if self._asked and self._failed_note and not self._working and self._failed_since_asked(chat.get("failed_at")):
@@ -1696,12 +1715,12 @@ class FaceWindow(QWidget):
         spoken = bool(stored) and stored[-1].get("role") == "bot" and bool((stored[-1].get("text") or "").strip())
         if self.acp and self._asked and not self._sending and not self._outbox.items and not self._queue and (
                 spoken or (not self.acp.active() and not self._working)):
-            # Words are already in, or the turn ended before this look. The dots must not hide them.
+            # Words are already in, or the turn ended before this look. The busy cloud must not hide them.
             show_now = True
             self._asked = False
             pending = False
         elif self._asked and not self.grok and not self.hermes and not self._working and not self._sending and not self._outbox.items and not self._queue:
-            # Do not clear _asked: the dots should stay until an answer arrives.
+            # Do not clear _asked: the busy cloud should stay until an answer arrives.
             pass
         if pending and not self.pinned and not show_now and not replace_menu:
             # Hover shows the thought and the field. Without it there is no cloud, only "Thinking" under the face: a
@@ -1731,7 +1750,7 @@ class FaceWindow(QWidget):
                             "queued": item["id"]} for item in self._queue]
                 blocks += conversation_blocks(waiting, self.bot_name, limit=len(waiting), max_chars=10 ** 9)
             if not self._has_attention():  # the bot does not think while it waits for you
-                blocks += [role_panel("bot"), plain_block("dots")]
+                blocks += [role_panel("bot"), plain_block("busy")]
             text = block_text(blocks) + "|field"
             if force or text != self._shown_text or self.bubble.kind != "think":
                 self._shown_text = text
@@ -1739,7 +1758,7 @@ class FaceWindow(QWidget):
             return
         if self._asked and self.link and self.link.stopped:
             self._asked = False
-        # Do not clear _asked here: keep the dots showing until an answer arrives or _answer_pending clears it.
+        # Do not clear _asked here: keep the busy cloud showing until an answer arrives or _answer_pending clears it.
         if (self._working or self._sending or self._outbox.items or self._asked) and not (self.pinned or self._answer_view or reading or show_now):
             # The cloud closed itself. The chat stays away until this turn is over.
             return
@@ -1757,11 +1776,11 @@ class FaceWindow(QWidget):
         if self.pinned:
             self._shown_text = text
             if not self.bubble.shows("say", text, True):
-                self.bubble.show_blocks(blocks, "say", input=True, older=older, hover_field=hover_field)
+                self.bubble.show_blocks(blocks, "say", input=True, older=older, hover_field=hover_field, reveal=show_now)
         elif blocks and (force or show_now or text != self._shown_text):
             # A reply opens even when those words were already laid out for a later hover.
             self._shown_text = text
-            self.bubble.show_blocks(blocks, "say", input=True, older=older, hover_field=hover_field)
+            self.bubble.show_blocks(blocks, "say", input=True, older=older, hover_field=hover_field, reveal=show_now)
         elif not blocks and self.bubble.kind and not self.bubble.commands_held():
             # The conversation is gone (a new chat): the bubble goes too, unless the pointer is engaged with it.
             self.bubble.close_bubble("empty")
@@ -1908,7 +1927,7 @@ class FaceWindow(QWidget):
         self._sync_bubble(self._chat, force=True)
 
     def _chat_blocks(self, messages: list, greet: bool) -> list:
-        """The conversation, then the dots while a message is on its way, then why it is not going out."""
+        """The conversation, then the busy marker while a message is on its way, then why it is not going out."""
         shown = messages[-self._depth:]
         blocks = conversation_blocks(shown, self.bot_name, limit=len(shown), max_chars=10 ** 9)
         if blocks and len(messages) > len(shown):
@@ -1922,7 +1941,7 @@ class FaceWindow(QWidget):
             blocks = [status_block(note)] if note else []
             return blocks + self._relay_status_blocks()
         if self._working or (self._outbox.items and not self._send_status):
-            blocks += [role_panel("bot"), plain_block("dots")]
+            blocks += [role_panel("bot"), plain_block("busy")]
         blocks += self._attention_blocks()
         # Confirm primitive: the pending confirm's blocks.
         blocks += self._confirm_blocks()

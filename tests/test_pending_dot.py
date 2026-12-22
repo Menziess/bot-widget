@@ -168,11 +168,11 @@ class PendingDot(unittest.TestCase):
         self.window._sync_bubble({"messages": [], "activity": "reading"}, force=True)
         self.app.processEvents()
         self.assertEqual(action_labels(self.window.bubble._control_widgets), ["Accept", "Decline"])
-        self.assertEqual(self.window.bubble._dots_lines, [], "no dots while the question waits")
+        self.assertEqual(self.window.bubble._busy_lines, [], "no dots while the question waits")
         self.window._set_attention({"prompts": [], "approvals": [], "browserTakeovers": []})
         self.window._sync_bubble({"messages": [], "activity": "reading"}, force=True)
         self.app.processEvents()
-        self.assertNotEqual(self.window.bubble._dots_lines, [], "the dots are back once nothing waits")
+        self.assertNotEqual(self.window.bubble._busy_lines, [], "the dots are back once nothing waits")
 
     def test_should_post_an_openbot_decline_on_the_existing_respond_path(self):
         calls = []

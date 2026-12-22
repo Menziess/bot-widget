@@ -886,21 +886,23 @@ class Detection(unittest.TestCase):
 
 
 class Thinking(unittest.TestCase):
-    """Should move the dots in short smooth steps and show the whole activity."""
+    """Should move the busy light in short smooth steps and show the whole thought."""
 
-    def test_the_dots_tick_short_enough_to_look_fluid(self):
-        self.assertLessEqual(theme.DOTS_MS, 40, "a short timer, not a slideshow")
-        step = theme.DOTS_MS / 1000 / theme.DOTS_CYCLE_S
-        self.assertGreaterEqual(1 / step, 20, "at least 20 frames per wave")
+    def test_the_light_moves_often_enough_to_look_fluid(self):
+        self.assertGreaterEqual(1000 / theme.BUSY_MS, 20, "at least 20 frames a second")
 
-    def test_the_dot_wave_slows_at_its_crest(self):
-        def radius(phase):
-            svg = bubble.dots_svg(0, 0, phase, "#000")
-            return float(svg.split('r="')[1].split('"')[0])
+    def test_the_light_follows_the_puffs_of_the_cloud_and_stays_on_the_bubble(self):
+        from PySide6.QtCore import QRectF
 
-        climb = abs(radius(0.25) - radius(0.20))
-        crest = abs(radius(0.30) - radius(0.25))
-        self.assertLess(crest, climb, "a smooth crest, not a corner")
+        from botwidget.qt_ui.bubble_window import outline_path
+        points, _radius = bubble.cloud_arcs(200, 60)
+        path = outline_path("think", 200, 60)
+        for x, y in points[:3]:
+            self.assertTrue(path.intersects(QRectF(x - 1, y - 1, 2, 2)), "it passes where two puffs meet")
+        bounds = path.boundingRect()
+        self.assertLess(bounds.right(), 200 + 2 * theme.PAD_SVG, "the puffs bulge out, not past the window")
+        self.assertLess(bounds.bottom(), 60 + 2 * theme.PAD_SVG)
+        self.assertEqual(outline_path("say", 200, 60).boundingRect().width(), 200)
 
     def test_a_thought_is_rendered_markdown_in_the_muted_ink_and_never_cut_off(self):
         thought = "Checking `_check_hover` first.\n\n" + "A long thought. " * 100
@@ -1250,6 +1252,68 @@ class UpdateTick(unittest.TestCase):
         self.assertEqual(me.calls, ["probe"])
 
 
+class HiddenForAnUpdate(unittest.TestCase):
+    """Should be gone while an update runs, and come back when no restart follows."""
+
+    @classmethod
+    def setUpClass(cls):
+        UpdateTick.setUpClass.__func__(cls)
+
+    def put_away(self, updating, until):
+        from types import SimpleNamespace
+        shown = []
+        return SimpleNamespace(_updating=updating, _hidden_until=until, shown=shown,
+                               _hidden=[SimpleNamespace(show=lambda: shown.append(True))], _unhide=lambda: None)
+
+    def test_stays_away_while_the_update_runs(self):
+        me = self.put_away(True, time.monotonic() + 60)
+        self.faces.Faces._unhide(me)
+        self.assertEqual(me.shown, [])
+
+    def test_comes_back_when_the_pull_failed_or_no_restart_came(self):
+        for me in (self.put_away(False, time.monotonic() + 60), self.put_away(True, time.monotonic() - 1)):
+            self.faces.Faces._unhide(me)
+            self.assertEqual(me.shown, [True])
+            self.assertFalse(me._updating)
+
+
+class WordByWord(unittest.TestCase):
+    """Should show a new answer a word at a time, without moving what is already there."""
+
+    @classmethod
+    def setUpClass(cls):
+        os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
+        try:
+            from botwidget.qt_ui import face
+        except ImportError as error:
+            raise unittest.SkipTest(f"no Qt: {error}") from error
+        from PySide6.QtWidgets import QApplication
+        cls.app = QApplication.instance() or QApplication([])
+        cls.face = face
+
+    def test_the_unseen_words_shrink_until_the_whole_answer_shows(self):
+        window = self.face.FaceWindow("t", "Test", spot=(300, 400))
+        self.addCleanup(window.close)
+        bubble_window = window.bubble
+        self.addCleanup(bubble_window.hide)
+        from botwidget.markdown import conversation_blocks
+
+        blocks = conversation_blocks([{"role": "bot", "text": "one two three four"}], "Test")
+        bubble_window.show_blocks(blocks, "say", reveal=True)
+        size = bubble_window._doc.document().size()
+
+        def unseen():
+            return [part.cursor.selectedText() for part in bubble_window._doc.extraSelections()]
+
+        self.assertIn("one two three four", unseen()[0])
+        bubble_window._tick_reveal()
+        self.assertNotIn("one", unseen()[0])
+        while bubble_window._revealer.isActive():
+            bubble_window._tick_reveal()
+        self.assertEqual(unseen(), [])
+        self.assertEqual(bubble_window._doc.document().size(), size)
+
+
 class BubbleScroll(unittest.TestCase):
     """Should keep the end of a long answer in view."""
 
@@ -1589,7 +1653,7 @@ class BubbleHover(unittest.TestCase):
         self.assertEqual(bubble.kind, "think")
         before = bubble.changed
         time.sleep(0.01)
-        bubble._tick_dots()
+        bubble._tick_busy()
         self.assertEqual(bubble.changed, before)
 
     def test_selected_words_keep_the_bubble_open_until_the_selection_goes(self):
@@ -1974,18 +2038,18 @@ class BubbleHover(unittest.TestCase):
     def test_the_dots_at_the_end_of_the_thought_move(self):
         self.start_working()
         bubble = self.window.bubble
-        self.assertTrue(bubble._dots_lines)
-        self.assertTrue(bubble._dots.isActive(), "the animation timer runs as soon as there are dots")
-        phase = bubble._dots_phase
-        bubble._tick_dots()
-        self.assertNotEqual(bubble._dots_phase, phase)
+        self.assertTrue(bubble._busy_lines)
+        self.assertTrue(bubble._busy.isActive(), "the light runs as soon as the bot is busy")
+        phase = bubble._busy_phase
+        bubble._tick_busy()
+        self.assertNotEqual(bubble._busy_phase, phase)
 
     def test_a_message_that_waits_for_openbot_shows_the_note_and_no_dots(self):
         self.window.pin()
         self.window._outbox.add("Hello there", "c9")
         self.window._on_message_done("c9", False, True, "HTTP 503")
         self.assertIn("Hello there", self.window.bubble.full_text)
-        self.assertFalse(self.window.bubble._dots_lines)
+        self.assertFalse(self.window.bubble._busy_lines)
 
     def test_a_refused_message_stays_visible_next_to_the_reason(self):
         self.window.pin()
@@ -2436,13 +2500,13 @@ class BubbleHover(unittest.TestCase):
         self.MESSAGES = [{"role": "user", "text": "Ready?"}, {"role": "bot", "text": "A long line. " * 200}]
         from botwidget.markdown import conversation_blocks, plain_block, role_panel
         bubble = self.window.bubble
-        blocks = conversation_blocks(self.MESSAGES, "Test") + [role_panel("bot"), plain_block("dots")]
+        blocks = conversation_blocks(self.MESSAGES, "Test") + [role_panel("bot"), plain_block("busy")]
         bubble.show_blocks(blocks, "say", input=True)
         self.finish_growth()
-        self.assertTrue(bubble._dots_lines)
+        self.assertTrue(bubble._busy_lines)
         bar = bubble._scroll.verticalScrollBar()
         bar.setValue(40)
-        bubble._tick_dots()
+        bubble._tick_busy()
         self.assertEqual(bar.value(), 40)
 
     def test_a_copied_notice_stays_on_its_message_when_an_older_one_loads_above(self):
@@ -4322,8 +4386,8 @@ class BubbleHover(unittest.TestCase):
         self.start_working()
         bubble, _bar = self.think("reading")
         panels = bubble._geom[0]
-        self.assertEqual(panels[-1]["lines"][-1]["kind"], "dots")
-        self.assertNotIn("dots", [line["kind"] for line in panels[0]["lines"]])
+        self.assertEqual(panels[-1]["lines"][-1]["kind"], "busy")
+        self.assertNotIn("busy", [line["kind"] for line in panels[0]["lines"]])
 
     def test_a_message_is_still_read_from_its_top(self):
         self.MESSAGES = [{"role": "bot", "text": "A long line. " * 200}]
@@ -4559,7 +4623,7 @@ class BubbleHover(unittest.TestCase):
         bubble = self.window.bubble
         bubble.show_blocks(conversation_blocks([{"role": "bot", "text": "Ready?"}], "T"), "say", input=True)
         self.finish_growth()
-        bubble.show_blocks([role_panel("bot"), plain_block("dots")], "think")
+        bubble.show_blocks([role_panel("bot"), plain_block("busy")], "think")
         self.assertEqual(bubble.kind, "think")
         self.assertTrue(bubble._growth is not None and bubble._growth.opening, "not a speech bubble that shrinks")
         self.assertLess(bubble.windowOpacity(), 1.0)
@@ -4567,9 +4631,9 @@ class BubbleHover(unittest.TestCase):
     def test_a_thought_that_grows_the_cloud_is_read_from_the_top_until_it_has_grown(self):
         from botwidget.qt_ui.face import plain_block, role_panel, thought_blocks
         bubble = self.window.bubble
-        bubble.show_blocks([role_panel("bot"), plain_block("dots")], "think")
+        bubble.show_blocks([role_panel("bot"), plain_block("busy")], "think")
         self.finish_growth()
-        long = [role_panel("bot")] + thought_blocks("A long thought about the files. " * 30) + [role_panel("bot"), plain_block("dots")]
+        long = [role_panel("bot")] + thought_blocks("A long thought about the files. " * 30) + [role_panel("bot"), plain_block("busy")]
         bubble.show_blocks(long, "think", input=True)
         self.assertIsNotNone(bubble._growth)
         bubble._growth_step(0.5)
@@ -5303,24 +5367,6 @@ class BubbleHover(unittest.TestCase):
             trail.hide()
         self.assertEqual(trail._balls, [], "gone with the cloud")
 
-    def test_the_thinking_dots_pulse_in_bursts_and_rest_in_between(self):
-        from unittest import mock
-
-        from botwidget.theme import DOTS_BURST_CYCLES, DOTS_CYCLE_S, DOTS_MS
-        self.hover()
-        bubble = self.window.bubble
-        bubble._dots_lines = [{"phase": 0.0}]
-        bubble._dots_on = True
-        bubble._dots.start()
-        with mock.patch("botwidget.qt_ui.bubble_window.QTimer.singleShot") as later:
-            for _ in range(round((DOTS_BURST_CYCLES + 1) * DOTS_CYCLE_S * 1000 / DOTS_MS) + 2):
-                bubble._tick_dots()
-        self.assertFalse(bubble._dots.isActive(), "no timer runs while the dots rest")
-        later.assert_called_once()
-        bubble._resume_dots()
-        self.assertTrue(bubble._dots.isActive(), "and they pulse again after the rest")
-        bubble._dots.stop()
-
     def test_a_mood_clip_plays_once_and_then_rests(self):
         from botwidget import motion
         move = motion.Motion(seed=1)
@@ -5384,38 +5430,6 @@ class BubbleHover(unittest.TestCase):
                     rests.append(move.rest)
                     break
         self.assertGreater(rests[1], 2 * motion.MOOD_REST_S[0] - 0.001)
-
-    def test_the_dots_start_with_none_of_them_at_its_biggest(self):
-        import re
-
-        from botwidget import bubble
-        from botwidget.theme import DOTS_R, DOTS_START_PHASE
-        sizes = [float(r) for r in re.findall(r'r="([\d.]+)"', bubble.dots_svg(0, 0, DOTS_START_PHASE, "#000"))]
-        self.assertLess(max(sizes), DOTS_R * 0.9, "the first frame has no big dot")
-
-    def test_the_dots_die_out_in_a_last_cycle_so_none_shrinks_at_once(self):
-        import re
-
-        from botwidget import bubble
-        from botwidget.theme import DOTS_BURST_CYCLES
-        sizes = lambda phase: [float(r) for r in re.findall(r'r="([\d.]+)"', bubble.dots_svg(0, 0, phase, "#000"))]
-        rest = sizes(-1.0)
-        before_end = max(max(abs(a - b) for a, b in zip(sizes(t), sizes(t + 0.02), strict=True))
-                         for t in [DOTS_BURST_CYCLES + step / 50 for step in range(0, 49)])
-        self.assertLess(before_end, 0.2, "no dot jumps while the wave dies out")
-        self.assertEqual(sizes(DOTS_BURST_CYCLES + 1), rest, "the last cycle ends exactly at rest")
-        self.assertLess(max(abs(a - b) for a, b in zip(sizes(DOTS_BURST_CYCLES + 0.98), rest, strict=True)), 0.2,
-                        "and nothing jumps into the rest")
-
-    def test_at_rest_all_three_dots_are_small(self):
-        import re
-
-        from botwidget import bubble
-        sizes = lambda svg: [float(r) for r in re.findall(r'r="([\d.]+)"', svg)]
-        rest = sizes(bubble.dots_svg(0, 0, -1.0, "#000"))
-        self.assertEqual(len(set(rest)), 1, "all the same")
-        self.assertLess(rest[0], bubble.DOTS_R, "and small")
-        self.assertGreater(max(sizes(bubble.dots_svg(0, 0, 0.0, "#000"))), rest[0], "pulsing makes one big")
 
     def test_the_app_is_not_activated_while_its_bubble_sits_on_another_desktop(self):
         from unittest import mock
@@ -6666,7 +6680,7 @@ class MenuInBubble(unittest.TestCase):
             self.window._sync_bubble(busy)
             self.window._check_hover()
         self.assertTrue(bubble.commands_held(), "the menu stays")
-        bubble._tick_dots()  # the dots of the thought before must not trip over a bubble without text
+        bubble._tick_busy()  # the dots of the thought before must not trip over a bubble without text
         self.assertEqual(bubble._slash.rows, list(menu_pages.commands(dev=__import__("botwidget.demo_chat", fromlist=["dev_running"]).dev_running())))
         self.window.on_user_message("/settings")
         self.assertIn("Sound on a new answer", self.text())

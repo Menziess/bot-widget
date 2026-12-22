@@ -429,8 +429,8 @@ class SmallModules(unittest.TestCase):
         self.assertEqual(bubble.line_height({"kind": "control", "control": "editor"}), 220)
         self.assertIn("opacity", bubble.more_svg(0, 0, 100, 0.2, False, 0.5))
         self.assertIn("stroke", bubble.more_svg(0, 0, 100, 0.9, True, 0.4))
-        drawn = bubble.panel_svg([{"role": "bot", "lines": [{"kind": "dots", "phase": 0.2}]}], 80)
-        self.assertIn("circle", drawn)
+        drawn = bubble.panel_svg([{"role": "bot", "lines": [{"kind": "busy"}]}], 80)
+        self.assertEqual(drawn, "")  # the light is the widget's, not part of the picture
         self.assertTrue(config.check_updates())
         plain = block_text(bots({"bots": [{"id": "a", "name": "Ada", "source": "OpenBot", "on": True,
                                            "muted": True, "acp": True}], "armed": "bot-remove/a"}))
@@ -1940,7 +1940,7 @@ class OffscreenCalls(unittest.TestCase):
         from PySide6.QtGui import QKeyEvent, QWheelEvent
 
         from botwidget.markdown import status_block
-        from botwidget.qt_ui.bubble_window import DOTS_MS, CopyNotice
+        from botwidget.qt_ui.bubble_window import BUSY_MS, CopyNotice
         from botwidget.qt_ui.controls import TextEditor
 
         home = self._face("home", "Home", (80, 80))
@@ -2028,9 +2028,6 @@ class OffscreenCalls(unittest.TestCase):
         bubble.kind = "say"
         bubble._geom = bubble._parts()
         bubble.restyle()
-        bubble._spots = [(index, 0, "#111", 0) for index in range(300)]
-        bubble._draw_dots()
-        self.assertLess(len(bubble._dot_frames), 256)
         bubble._geom = None
         bubble._place_controls()
         editor = bubble._make_control({"control": "editor", "command": "editor", "value": "hi"})
@@ -2044,7 +2041,7 @@ class OffscreenCalls(unittest.TestCase):
         bubble.hide()
         bubble._geom[0][0]["back"] = "close"
         bubble._built = bubble._content_key(blocks, "say", False, None)
-        bubble._dots_lines = []
+        bubble._busy_lines = []
         bubble._show_blocks(blocks, "say")
         bubble.blocks = [{"role": "more", "back": "page/commands"}]
         sent = []
@@ -2066,13 +2063,12 @@ class OffscreenCalls(unittest.TestCase):
         bubble._watch_arrow(time.monotonic())
         self.assertFalse(bubble._more_hover)
 
-        bubble._dots_lines = [{"kind": "dots"}]
-        bubble._spots = []
+        bubble._busy_lines = [{"kind": "busy"}]
         bubble._geom = ([{"role": "bot", "lines": []}], 20, 10)
-        bubble._dots.setInterval(1)
+        bubble._busy.setInterval(1)
         with mock.patch("botwidget.qt_ui.bubble_window.power.reduced", return_value=True):
-            bubble._tick_dots()
-        self.assertEqual(bubble._dots.interval(), DOTS_MS * 2)
+            bubble._tick_busy()
+        self.assertEqual(bubble._busy.interval(), BUSY_MS * 2)
         called = []
         with mock.patch("botwidget.qt_ui.bubble_window.always_on_top", return_value=False), \
                 mock.patch("botwidget.qt_ui.bubble_window.send_behind_windows", side_effect=called.append):
@@ -2087,11 +2083,11 @@ class OffscreenCalls(unittest.TestCase):
         with mock.patch("botwidget.qt_ui.bubble_window.power.reduced", return_value=True):
             bubble._tick()
         self.assertEqual(bubble._physics.interval(), 33)
-        bubble._dots_on = False
-        bubble._dots_lines = [{"kind": "dots"}]
+        bubble._busy_on = False
+        bubble._busy_lines = [{"kind": "busy"}]
         bubble.place("say")
-        self.assertTrue(bubble._dots.isActive())
-        bubble._dots.stop()
+        self.assertTrue(bubble._busy.isActive())
+        bubble._busy.stop()
         bubble._physics.stop()
 
     def test_face_drags_polls_and_sends_without_a_server(self):
@@ -2395,7 +2391,7 @@ class OffscreenCalls(unittest.TestCase):
         self.assertTrue(home._refused)
         home._poll_timer.stop()
         home._anim_timer.stop()
-        home.bubble._dots.stop()
+        home.bubble._busy.stop()
         home.bubble._physics.stop()
 
 

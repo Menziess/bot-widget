@@ -62,7 +62,7 @@ The rules below are what the user expects. A change that breaks one is a bug, al
 - Pointing at a face opens its bubble with the latest answer, and the field only shows while the pointer is on the bubble or its face
 - A background job that fails does not appear as a message from the user. The bot is told, and it restates that error at the start of its reply. A job that finishes cleanly still arrives as it does now
 - A new answer opens the bubble by itself and keeps it for the time it takes to read, unless the pointer is on it
-- Sending a message closes the bubble, at once and also with the pointer on it: the face says "Thinking" under it until the bot has answered. Pointing at the face opens the cloud with the thoughts and the field (moving dots trail the thoughts); moving away closes it
+- Sending a message closes the bubble, at once and also with the pointer on it: the face says "Thinking" under it until the bot has answered. Pointing at the face opens the cloud with the thoughts and the field (while the bot works a light runs along its outline); moving away closes it. The cloud holds thoughts only; a running tool is named under the face instead of "Thinking". A new answer appears word by word
 - A question or approval outranks everything in the cloud: clicking the face while one waits never swaps it for the last answer. Without one, a click on a thinking face switches between the thought and the last answer; with the bot idle, a click pins the answer
 - The demo checklist goes when the next message is sent
 - The bubble stays while the pointer is on the face or the bubble, with a margin around it
@@ -95,7 +95,7 @@ The rules below are what the user expects. A change that breaks one is a bug, al
 ### The bot
 - An approval shows a dot and a cloud with Accept and Decline, and Always allow when the agent offers to remember the command. The cloud opens by itself when the approval comes, also when the pointer is elsewhere, and goes by itself after the time it takes to read unless the pointer is on it; the dot stays. It waits ten minutes, and is logged with who answered
 - A relay status of stuck or needs you shows that same dot. start and done do not. With no local approval the bubble shows the status line, not Accept or Decline
-- A widget running from a checkout with newer code (out, or pulled but not running) shows a blue dot at the top left of each face. It updates and restarts itself when no bot is in use and Install updates automatically is on; otherwise a click on the dot (tooltip: newer code is out) opens /settings, which starts with the button
+- A widget running from a checkout with newer code (out, or pulled but not running) shows a blue arrow up at the top left of each face. It updates and restarts itself when no bot is in use and Install updates automatically is on; otherwise a click on the arrow (tooltip: newer code is out) opens /settings, which starts with the button. An update hides the widget at once; it comes back if the pull or the restart fails
 - A turn that a restart cut off is picked up again when the widget is back
 - The eyes follow the pointer wherever it is
 

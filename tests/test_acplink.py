@@ -505,9 +505,10 @@ class AcpTurns(unittest.TestCase):
         for piece in ("Op", " ", "November", " ", "26"):
             link._updated(Update("thought", piece))
         self.assertEqual(link.chat()["activity"], "Op November 26")
-        link._updated(Update("tool", "shell ls"))
+        link._updated(Update("tool", "shell: ls"))
         link._updated(Update("thought", " "))
-        self.assertEqual(link.chat()["activity"], "shell ls", "a space alone never starts a thought")
+        self.assertEqual(link.chat()["activity"], "Op November 26", "a tool is not a thought, and a space starts none")
+        self.assertEqual(link.chat()["tool"], "shell")
 
     def test_a_second_send_waits_and_a_silent_turn_says_nothing_came_back(self):
         """Should refuse a send while one is running, and say so when a turn ends with no words."""
@@ -535,8 +536,9 @@ class AcpTurns(unittest.TestCase):
         link._loading = False
         link._sending = True
         link._updated(Update("tool", "   "))
-        link._updated(Update("tool", "read file"))
-        self.assertIn("read file", link.chat()["activity"])
+        link._updated(Update("tool", "read_file: a.txt"))
+        link._updated(Update("tool", ""))
+        self.assertEqual((link.chat()["tool"], link.chat()["activity"]), ("read_file", ""))
         link._sending = False
         link._updated(Update("usage", extra={"used": 1, "size": 0}))
         self.assertEqual(link.note(), "")
@@ -682,7 +684,7 @@ class AcpFace(unittest.TestCase):
             self.assertIs(window.link, window.acp)
             self.assertIsNone(window.grok)
             self.assertIsNone(window.hermes)
-            self.assertEqual(window._latest(), {"messages": [], "activity": "", "failed": "", "turn": False, "approvals": []})
+            self.assertEqual(window._latest(), {"messages": [], "activity": "", "failed": "", "turn": False, "approvals": [], "tool": ""})
 
 
 class LoopClosed(unittest.TestCase):

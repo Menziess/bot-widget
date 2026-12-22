@@ -59,11 +59,11 @@ CHIP_PAD_X = 4
 CHIP_RX = 4
 CODE_INDENT = 8
 PAD_SVG = 18
-PAD_BODY = 12
-PAD_PANEL_X = 12
-PAD_PANEL_Y = 11
-PAD_DOTS_Y = 4  # the dots of a cloud, which have no panel to see
-GAP_PANEL = 10
+PAD_BODY = 8  # the field's distance from the bubble's edge
+PAD_PANEL_X = 9  # the field's own padding and border, so messages start where typed words do
+PAD_PANEL_Y = 8
+PAD_BUSY_Y = 4  # the busy marker of a cloud, which has no panel to see
+GAP_PANEL = 8
 # The arrow that says there are earlier messages: a slim strip that sits close to the message below it.
 MORE_PAD = 2
 MORE_GAP = -8  # a white message under it can sit closer ...
@@ -76,16 +76,16 @@ ITEM_ACTIONS_H = 32  # the line of buttons under a named element
 CONTROL_SWITCH_W = 46
 CONTROL_SLIDER_W = 130  # the track of a slider, next to its label
 CONTROL_BUTTON_PAD = 28
-# Thinking dots in the bubble: three circles with a wave running through them.
-DOTS_W = 62
-DOTS_R = 4.5
-DOTS_GAP = 12.0
-# A short tick so the wave moves smoothly instead of in steps; one wave takes this many seconds.
-DOTS_MS = 32
-DOTS_CYCLE_S = 1.2
-DOTS_BURST_CYCLES = 2  # the dots pulse this many times, then rest, so the screen is not redrawn all the time
-DOTS_REST_S = 3.0
-DOTS_START_PHASE = 0.18  # where the wave starts: all three small, none of them already at its biggest
+# While the bot works a stretch of light runs along the bubble's outline.
+BUSY_W = 62  # how narrow a cloud with nothing to say yet may be
+BUSY_MS = 40
+BUSY_CYCLE_S = 2.0  # one lap
+BUSY_SHARE = 0.22  # of the outline that is lit
+BUSY_WIDTH = 2.5
+# A new answer appears word by word.
+REVEAL_MS = 40
+REVEAL_MAX_TICKS = 150  # a long answer shows several words a tick, so it is never longer than this
+
 # A bubble nobody points at goes away after the time to read it: this many seconds plus a bit per
 # word, never longer than the maximum. One that was pointed at closes as soon as the pointer leaves.
 BUBBLE_LINGER = 4.0
@@ -98,10 +98,10 @@ TAIL_ROOM = 22
 SHADOW_GROW = 3
 SHADOW_BLUR = 4.0
 SHADOW_ALPHA = 0.24
-# Line heights in the bubble (bubble.py line_height): gap, rule, dots, and per-line padding.
+# Line heights in the bubble (bubble.py line_height): gap, rule, busy marker, and per-line padding.
 LINE_GAP_H = 10
 LINE_RULE_H = 14
-LINE_DOTS_H = 26
+LINE_BUSY_H = 6
 LINE_CODE_PAD = 12
 LINE_TEXT_PAD = 10
 # Bubble layout constants (bubble_layout.py): sizing for layout calculations and small UI text.

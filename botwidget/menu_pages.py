@@ -118,7 +118,7 @@ def _back(where: str = "page/commands") -> list:
 
 
 def settings(state: dict) -> list:
-    blocks = _back() + [_heading("Settings"), plain_block("gap")]
+    blocks = _back() + [_heading("Settings"), plain_block("rule")]
     if state.get("code_update"):
         blocks.append(_button("Newer code is out: update and restart", "action/code-update"))
         if state.get("code_update_error"):
@@ -137,10 +137,10 @@ def settings(state: dict) -> list:
         if state.get("local_repo_error"):
             blocks.append(_row((state["local_repo_error"], "b")))
     blocks += [
-        plain_block("gap"),
+        plain_block("rule"),
         _toggle("Sound on a new answer", "toggle/sound", state["sound"]),
         _toggle(f"No sound from {QUIET_FROM}:00 to {QUIET_TO:02d}:00", "toggle/quiet_hours", state["quiet_hours"]),
-        plain_block("gap"),
+        plain_block("rule"),
     ]
     if state.get("can_glass"):
         blocks.append(control_block("slider", "Glass transparency", "slider/glass", state["glass_clear"]))
@@ -149,13 +149,13 @@ def settings(state: dict) -> list:
         blocks.append(_toggle("Show on all desktops", "toggle/all_desktops", state["all_desktops"]))
     blocks += [
         _toggle("Fewer animations on battery or in low power mode", "toggle/save_battery", state["save_battery"]),
-        plain_block("gap"),
+        plain_block("rule"),
         _toggle("Start at login", "toggle/login", state["login"]),
         _toggle("Check for updates", "toggle/check_updates", state["check_updates"]),
     ]
     if state.get("can_install_updates"):
         blocks.append(_toggle("Install updates automatically", "toggle/auto_update", state["auto_update"]))
-    blocks += [plain_block("gap"), _button("Quit Bot Widget", "action/quit")]
+    blocks += [plain_block("rule"), _button("Quit Bot Widget", "action/quit")]
     return blocks
 
 
@@ -171,7 +171,7 @@ def _remove_button(state: dict, command: str, name: str) -> dict:
 def bots(state: dict) -> list:
     blocks = _back() + [_heading("Bots"),
                         _row(("Shift+click a face to mute its thinking. Reset clears a bot's conversation and restarts it.", "dim")),
-                        plain_block("gap")]
+                        plain_block("rule")]
     for bot in state["bots"]:
         # Where the bot lives: OpenBot, Grok Bot, Hermes or a harness bot.
         label = f"{bot['name']} · {bot['source']}" if bot.get("source") else bot["name"]
@@ -187,7 +187,7 @@ def bots(state: dict) -> list:
         blocks.append(_item(label, f"bot/{bot['id']}", bot["on"], actions))
     if not state["bots"]:
         blocks.append(_row(("No bots found yet", "dim")))
-    blocks += [plain_block("gap"), _button("New bot", "page/bot"), _button("Edit widget.json", "page/widget-json")]
+    blocks += [plain_block("rule"), _button("New bot", "page/bot"), _button("Edit widget.json", "page/widget-json")]
     return blocks
 
 
@@ -217,7 +217,7 @@ def bot_form(state: dict) -> list:
         _button(f"Face: {form.get('face') or 'automatic'}", "cycle/face"),
         _button(f"Colour: {form.get('color') or 'automatic'}", "cycle/color"),
         _face_preview(form),
-        plain_block("gap"),
+        plain_block("rule"),
         _button(_connection_label(state, form), "cycle/connection"),
     ]
     ws = form.get("workspace") or ""
@@ -231,7 +231,7 @@ def bot_form(state: dict) -> list:
     if state.get("bot_error"):
         blocks.append(_row((state["bot_error"], "b")))
     blocks += [
-        plain_block("gap"),
+        plain_block("rule"),
         _button("Save bot", "action/save-bot"),
     ]
     if editing:
@@ -247,7 +247,7 @@ def widget_json(state: dict) -> list:
     if state.get("json_error"):
         blocks.append(_row((state["json_error"], "dim")))
     blocks.append({**control_block("editor", "widget.json", "editor"), "value": state.get("json_text") or ""})
-    blocks += [plain_block("gap"), _button("Save widget.json", "action/save-json")]
+    blocks += [plain_block("rule"), _button("Save widget.json", "action/save-json")]
     return blocks
 
 
@@ -282,7 +282,7 @@ def connections(state: dict) -> list:
     else:
         blocks.append({**_button("Link Grok bots", "action/link-grok"), "indent": CONTROL_SWITCH_W})
     blocks += _app(state, "Hermes Bot", "hermesbot", state.get("hermes"), "Ready")
-    blocks += [plain_block("gap"), _heading("Models"),
+    blocks += [plain_block("rule"), _heading("Models"),
                _row(("The AI services your own bots think with. Add one here (address, model, key file), then pick it "
                      "when you make a bot. Turn one off to pause every bot that uses it.", "dim"))]
     if state.get("connection_error"):
@@ -329,7 +329,7 @@ def connection_form(state: dict) -> list:
     ]
     if state.get("connection_error"):
         blocks.append(_row((state["connection_error"], "b")))
-    blocks += [plain_block("gap"), _button("Save connection", "action/save-connection")]
+    blocks += [plain_block("rule"), _button("Save connection", "action/save-connection")]
     if editing:
         blocks.append(_remove_button(state, f"connection-remove/{form['id']}", "Remove connection"))
     return blocks
@@ -358,7 +358,7 @@ def memory_page(state: dict) -> list:
             forget = f"memory-forget/{mem_id}"
             blocks.append(_item("", "", None, [("Edit", f"page/memory/edit/{mem_id}"),
                                                (_armed(state, forget, "Remove"), forget)]))
-    blocks += [plain_block("gap"),
+    blocks += [plain_block("rule"),
                _button("New memory", "page/memory/new")]
     return blocks
 
@@ -371,7 +371,7 @@ def approvals_page(state: dict) -> list:
     if state.get("approvals_error"):
         blocks.append(_row((state["approvals_error"], "dim")))
     blocks.append({**control_block("editor", "approvals.json", "editor"), "value": state.get("approvals_text") or ""})
-    blocks += [plain_block("gap"), _button("Save approvals.json", "action/save-approvals")]
+    blocks += [plain_block("rule"), _button("Save approvals.json", "action/save-approvals")]
     return blocks
 
 
@@ -387,7 +387,7 @@ def vault_page(state: dict) -> list:
         for sid in ids:
             remove = f"vault-delete/{sid}"
             blocks.append(_item(sid, "", None, [(_armed(state, remove, "Remove"), remove)]))
-    blocks += [plain_block("gap"),
+    blocks += [plain_block("rule"),
                _button("New secret", "page/vault/new")]
     return blocks
 
@@ -401,7 +401,7 @@ def vault_new_page(state: dict) -> list:
     blocks += [
         _field("Secret ID", "field/vault_new_id", state.get("_vault_new_id", "")),
         _field("Secret value", "field/vault_new_value", state.get("_vault_new_value", "")),
-        plain_block("gap"),
+        plain_block("rule"),
         _button("Save secret", "action/save-secret"),
     ]
     return blocks
@@ -422,7 +422,7 @@ def memory_add(state: dict) -> list:
         blocks.append(_button(f"Scope: {state.get('_memory_scope') or 'user'}", "cycle/memory_scope"))
     blocks += [
         _field("Topic (optional)", "field/memory_topic", state.get("_memory_topic", "")),
-        plain_block("gap"),
+        plain_block("rule"),
         _button("Save memory", "action/memory-save"),
     ]
     return blocks

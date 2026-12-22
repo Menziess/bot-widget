@@ -6,12 +6,11 @@ from botwidget.markdown import md_blocks, split_panels
 from botwidget.theme import (
     BUBBLE_CODE_FONT,
     BUBBLE_MAX_W,
+    BUSY_W,
     CODE_INDENT,
     CONTROL_BUTTON_PAD,
     CONTROL_SLIDER_W,
     CONTROL_SWITCH_W,
-    DOTS_START_PHASE,
-    DOTS_W,
     MEET_SLACK,
     MIN_CONTENT_W,
     MIN_TEXT_ROOM,
@@ -184,12 +183,11 @@ def md_layout(measure, text, max_w: int = BUBBLE_MAX_W) -> tuple:
         if kind in ("gap", "rule"):
             laid.append({**block, "words": [], "width": 0})
             continue
-        if kind == "dots":
-            # Thinking dots: three circles that the widget itself makes pulse.
-            laid.append({"kind": "dots", "size": SMALL_FONT, "indent": 0, "prefix": "",
-                         "grey": False, "head": False, "words": [], "xs": [], "ws": [],
-                         "width": DOTS_W, "phase": DOTS_START_PHASE})
-            widest = max(widest, DOTS_W)
+        if kind == "busy":
+            # Takes next to no room: the widget draws it as light along the outline.
+            laid.append({"kind": "busy", "size": SMALL_FONT, "indent": 0, "prefix": "", "grey": False,
+                         "head": False, "chunks": [], "width": BUSY_W})
+            widest = max(widest, BUSY_W)
             continue
         if kind == "control":
             label_w = width([(block["label"], "")], SMALL_FONT)

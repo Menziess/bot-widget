@@ -8,14 +8,11 @@ from botwidget.theme import (
     BUBBLE_LINGER_MAX,
     BUBBLE_PER_WORD,
     CONTROL_H,
-    DOTS_BURST_CYCLES,
-    DOTS_GAP,
-    DOTS_R,
     GAP_PANEL,
     GLASS_ALPHA_FLAT,
     ITEM_ACTIONS_H,
+    LINE_BUSY_H,
     LINE_CODE_PAD,
-    LINE_DOTS_H,
     LINE_GAP_H,
     LINE_RULE_H,
     LINE_TEXT_PAD,
@@ -25,7 +22,7 @@ from botwidget.theme import (
     MORE_OVAL_HALF_W,
     MORE_PAD,
     PAD_BODY,
-    PAD_DOTS_Y,
+    PAD_BUSY_Y,
     PAD_PANEL_X,
     PAD_PANEL_Y,
     PAD_SVG,
@@ -36,7 +33,6 @@ from botwidget.theme import (
     SAND_HAIRLINE,
     SAND_INK,
     SAND_LINE_USER,
-    SAND_ON_USER,
     SAND_PANEL_USER_BOTTOM,
     SAND_PANEL_USER_TOP,
     SAND_RADIUS,
@@ -67,27 +63,27 @@ def reading_seconds(text: str) -> float:
     return min(BUBBLE_LINGER_MAX, BUBBLE_LINGER + BUBBLE_PER_WORD * len(text.split()))
 
 
-def _only_dots(panel: dict | None) -> bool:
-    return bool(panel) and all(line["kind"] == "dots" for line in panel["lines"])
+def _only_busy(panel: dict | None) -> bool:
+    return bool(panel) and all(line["kind"] == "busy" for line in panel["lines"])
 
 
 def panel_pad(panel: dict) -> int:
-    if _only_dots(panel):
-        return PAD_DOTS_Y
+    if _only_busy(panel):
+        return PAD_BUSY_Y
     return MORE_PAD if panel["role"] == "more" else PAD_PANEL_Y
 
 
 def panel_gap(panel: dict, following: dict | None = None) -> int:
     """Space between this panel and the one under it."""
-    if _only_dots(following):
-        return 0  # the dots tuck under the thought: the cloud stays small
+    if _only_busy(following):
+        return 0  # the marker tucks under the thought: the cloud stays small
     if panel["role"] != "more":
         return GAP_PANEL
     return MORE_GAP_DARK if following and following["role"] == "user" else MORE_GAP
 
 
 def line_height(block: dict) -> int:
-    """Line height in the bubble: text, blank line, rule, dots or code line."""
+    """Line height in the bubble: text, blank line, rule, busy marker or code line."""
     if block["kind"] == "more":
         return MORE_H
     if block["kind"] == "control":
@@ -103,8 +99,8 @@ def line_height(block: dict) -> int:
         return LINE_GAP_H
     if block["kind"] == "rule":
         return LINE_RULE_H
-    if block["kind"] == "dots":
-        return LINE_DOTS_H
+    if block["kind"] == "busy":
+        return LINE_BUSY_H
     if block.get("code"):
         return block["size"] + LINE_CODE_PAD
     return block["size"] + LINE_TEXT_PAD
@@ -168,17 +164,15 @@ def bubble_width(panels: list) -> int:
     return max((panel["text_w"] for panel in panels), default=16) + 2 * PAD_PANEL_X
 
 
-def panel_svg(panels: list, box_w: int, ox: float = 0, oy: float = 0, spots: list | None = None) -> str:
-    """The shapes behind the text: the dark user panel, rules and the thinking dots.
+def panel_svg(panels: list, box_w: int, ox: float = 0, oy: float = 0) -> str:
+    """The shapes behind the text: the dark user panel and rules.
 
     The words themselves are not drawn here: a real text surface draws them, so they
-    can be selected and their links clicked. With spots, the dots are not drawn but their (x, y, ink, phase) is
-    added to it, so they can be drawn on their own: they move, the rest does not.
+    can be selected and their links clicked.
     """
     out, y = [], oy
     for index, panel in enumerate(panels):
         user = panel["role"] == "user"
-        ink = SAND_ON_USER if user else SAND_INK
         hair = SAND_LINE_USER if user else SAND_HAIRLINE
         lines = panel["lines"]
         heights = [line_height(line) for line in lines]
@@ -192,16 +186,7 @@ def panel_svg(panels: list, box_w: int, ox: float = 0, oy: float = 0, spots: lis
             tops.append(acc)
             acc += h
         for n, line in enumerate(lines):
-            if line["kind"] == "dots":
-                # The group is two gaps wide; its middle dot sits in the middle of the cloud.
-                spot = (ox + box_w / 2 - DOTS_GAP, tops[n] + line_height(line) / 2, ink, line.get("phase", 0.0))
-                if spots is None:
-                    # The spot is (x, y, ink, phase), the order the patch path stores. dots_svg takes the phase first.
-                    x, y, ink, phase = spot
-                    out.append(dots_svg(x, y, phase, ink))
-                else:
-                    spots.append(spot)
-            elif line["kind"] == "more":
+            if line["kind"] == "more":
                 out.append(more_svg(ox, tops[n], box_w, line.get("progress", 0.0), line.get("hover", False),
                                     line.get("shown", 1.0)))
             elif line["kind"] == "rule":
@@ -267,35 +252,12 @@ def more_svg(x: float, y: float, width: float, progress: float = 0.0, hover: boo
     return "".join(out)
 
 
-def dots_svg(x: float, y: float, phase: float, ink: str) -> str:
-    """Three thinking dots; phase counts the cycles of a smooth wave through the dots. The wave runs for
-    DOTS_BURST_CYCLES, then one more cycle in which it dies out, so the three end small together instead of the last
-    one shrinking at once. A negative phase is the rest: all three small."""
-    out = []
-    swell = max(0.0, min(1.0, DOTS_BURST_CYCLES + 1 - phase))
-    for i in range(3):
-        wave = (phase - i * 0.18) % 1.0
-        lift = 0.0 if phase < 0 else swell * (1 - math.cos(math.tau * wave)) / 2
-        r = DOTS_R * (0.6 + 0.4 * lift)
-        out.append(f'<circle cx="{x + i * DOTS_GAP:.2f}" cy="{y - 2.5 * lift:.2f}"'
-                   f' r="{r:.2f}" fill="{ink}" opacity="{0.35 + 0.6 * lift:.2f}"/>')
-    return "".join(out)
-
-
-def bubble_deco_svg(panels: list, box_w: int, spots: list | None = None) -> str:
-    """What scrolls: the panel shapes, rules and dots on a transparent background."""
+def bubble_deco_svg(panels: list, box_w: int) -> str:
+    """What scrolls: the panel shapes and rules on a transparent background."""
     return (
         f'<svg xmlns="http://www.w3.org/2000/svg" width="{box_w}"'
-        f' height="{content_height(panels)}">' + panel_svg(panels, box_w, spots=spots) + "</svg>"
+        f' height="{content_height(panels)}">' + panel_svg(panels, box_w) + "</svg>"
     )
-
-
-def dots_patch_svg(x: float, y: float, ink: str, phase: float) -> tuple[str, float, float]:
-    """The dots alone, in a small picture; with the position of its top left corner in the bubble."""
-    left, top = x - DOTS_R - 1, y - DOTS_R - 4
-    width, height = 2 * DOTS_GAP + 2 * DOTS_R + 2, 2 * DOTS_R + 8
-    return (f'<svg xmlns="http://www.w3.org/2000/svg" width="{width:.0f}" height="{height:.0f}">'
-            f'<g transform="translate({-left:.2f} {-top:.2f})">{dots_svg(x, y, phase, ink)}</g></svg>', left, top)
 
 
 def _bubble_canvas(body_w: int, body_h: int, inner: str) -> str:
@@ -409,8 +371,8 @@ def _edge_point(w: float, h: float, corner: float, distance: float) -> tuple:
     return centre[0] + corner * math.cos(angle), centre[1] + corner * math.sin(angle)
 
 
-def _cloud_path(body_w: int, body_h: int, grow: float = 0.0) -> str:
-    """The outline of the cloud. The balls toward the head are not in it: they follow the bot (see Trail)."""
+def cloud_arcs(body_w: int, body_h: int, grow: float = 0.0) -> tuple[list, float]:
+    """Where the puffs of the cloud meet, clockwise, and their radius."""
     corner = min(CLOUD_CORNER, body_w / 2, body_h / 2)
     perimeter = 2 * (body_w - 2 * corner) + 2 * (body_h - 2 * corner) + 2 * math.pi * corner
     puffs = max(8, round(perimeter / CLOUD_PUFF_W))
@@ -422,6 +384,12 @@ def _cloud_path(body_w: int, body_h: int, grow: float = 0.0) -> str:
     for i in range(puffs):
         x, y = _edge_point(body_w, body_h, corner, i * perimeter / puffs)
         points.append((ox + x * scale_x, oy + y * scale_y))
+    return points, radius
+
+
+def _cloud_path(body_w: int, body_h: int, grow: float = 0.0) -> str:
+    """The outline of the cloud. The balls toward the head are not in it: they follow the bot (see Trail)."""
+    points, radius = cloud_arcs(body_w, body_h, grow)
     return f"M{points[0][0]:.2f} {points[0][1]:.2f}" + "".join(
         f"A{radius:.2f} {radius:.2f} 0 0 1 {x:.2f} {y:.2f}" for x, y in points[1:] + points[:1]) + "Z"
 

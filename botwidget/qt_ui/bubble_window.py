@@ -7,6 +7,7 @@ and "hint"). A speech bubble can get an input field and a row of links.
 import html
 import math
 import os
+import re
 import sys
 import time
 
@@ -38,6 +39,8 @@ from PySide6.QtGui import (
     QKeySequence,
     QLinearGradient,
     QPainter,
+    QPainterPath,
+    QPen,
     QRegion,
     QShortcut,
     QTextCursor,
@@ -63,10 +66,10 @@ from botwidget.bubble import (
     bubble_shadow_svg,
     bubble_width,
     chat_height_cap,
+    cloud_arcs,
     cloud_body_svg,
     cloud_shadow_svg,
     content_height,
-    dots_patch_svg,
     leave_open,
     line_height,
     menu_height_cap,
@@ -103,7 +106,7 @@ from botwidget.qt_ui.controls import (
 from botwidget.qt_ui.measure import measure
 from botwidget.qt_ui.native import drop_hidden, native_id, raise_window, set_flags
 from botwidget.qt_ui.render import blurred, cut_out, stacked, svg_pixmap
-from botwidget.qt_ui.text_doc import fill_document, selected_text
+from botwidget.qt_ui.text_doc import fill_document, hide_from, selected_text
 from botwidget.system.current import before_show, pointer_window, send_behind_windows
 from botwidget.theme import (
     BUBBLE_FONT,
@@ -111,15 +114,16 @@ from botwidget.theme import (
     BUBBLE_MAX_W,
     BUBBLE_WAIT_MAX,
     BUBBLE_WIDER,
-    DOTS_BURST_CYCLES,
-    DOTS_CYCLE_S,
-    DOTS_MS,
-    DOTS_REST_S,
-    DOTS_START_PHASE,
+    BUSY_CYCLE_S,
+    BUSY_MS,
+    BUSY_SHARE,
+    BUSY_WIDTH,
     GLASS_FADE,
     PAD_BODY,
     PAD_PANEL_X,
     PAD_SVG,
+    REVEAL_MAX_TICKS,
+    REVEAL_MS,
     SAND_ACCENT,
     SAND_GLASS_BOTTOM,
     SAND_GLASS_TOP,
@@ -127,6 +131,7 @@ from botwidget.theme import (
     SAND_ON_USER,
     SAND_PANEL_USER_BOTTOM,
     SAND_PANEL_USER_TOP,
+    SAND_RADIUS,
     SAND_RADIUS_PANEL,
     SAND_SANS,
     SHADOW_BLUR,
@@ -836,6 +841,49 @@ def _watch_taps() -> TapWatcher:
     return _tap_watcher
 
 
+def outline_path(kind: str, body_w: int, body_h: int) -> QPainterPath:
+    """The edge of the glass in the coordinates of the chrome: the cloud's puffs, or a rounded rectangle."""
+    path = QPainterPath()
+    if kind != "think":
+        path.addRoundedRect(QRectF(PAD_SVG, PAD_SVG, body_w, body_h), SAND_RADIUS, SAND_RADIUS)
+        return path
+    points, radius = cloud_arcs(body_w, body_h)
+    path.moveTo(*points[0])
+    for (ax, ay), (bx, by) in zip(points, points[1:] + points[:1], strict=True):
+        dx, dy = bx - ax, by - ay
+        chord = math.hypot(dx, dy) or 1.0
+        rise = math.sqrt(max(0.0, radius * radius - chord * chord / 4))
+        cx, cy = (ax + bx) / 2 - dy / chord * rise, (ay + by) / 2 + dx / chord * rise
+        start = math.degrees(math.atan2(cy - ay, ax - cx))
+        sweep = (math.degrees(math.atan2(cy - by, bx - cx)) - start) % -360
+        path.arcTo(QRectF(cx - radius, cy - radius, 2 * radius, 2 * radius), start, sweep)
+    return path
+
+
+class BusyEdge(QWidget):
+    """A stretch of light that runs along the bubble's outline while the bot works."""
+
+    def __init__(self, parent):
+        super().__init__(parent)
+        self.setAttribute(Qt.WA_TransparentForMouseEvents)
+        self.path, self.phase = QPainterPath(), 0.0
+        self.hide()
+
+    def paintEvent(self, _event):
+        length = self.path.length()
+        if not length:
+            return
+        pen = QPen(QColor(SAND_ACCENT), BUSY_WIDTH)
+        pen.setCapStyle(Qt.RoundCap)
+        # Dashes are counted in pen widths; one dash and one space make exactly one lap.
+        pen.setDashPattern([length * BUSY_SHARE / BUSY_WIDTH, length * (1 - BUSY_SHARE) / BUSY_WIDTH])
+        pen.setDashOffset(-self.phase * length / BUSY_WIDTH)
+        painter = QPainter(self)
+        painter.setRenderHint(QPainter.Antialiasing)
+        painter.setPen(pen)
+        painter.drawPath(self.path)
+
+
 class BubbleWindow(QWidget):
     travels = True  # it belongs to the desktop of its face, wherever that is now, see desktops.apply
     older = Signal()
@@ -903,17 +951,19 @@ class BubbleWindow(QWidget):
         self._tip = None
         self._vx = self._vy = 0.0
         self._physics_on = False
-        self._dots_on = False
-        self._dots_phase = DOTS_START_PHASE
-        self._dots_lines = []
-        self._spots = []  # where the dots are, and how they look now
-        self._dot_labels = []
-        self._dot_frames = {}  # one picture per step of the wave: it comes round again and again
+        self._reveal = ("", [])
+        self._revealer = QTimer(self)
+        self._revealer.setInterval(REVEAL_MS)
+        self._revealer.timeout.connect(self._tick_reveal)
+        self._busy_on = False
+        self._busy_phase = 0.0
+        self._busy_lines = []
 
         # Everything that shows sits on the card; the window around it can be bigger (see _hold_after).
         self._card = QWidget(self)
         self._card_at = QPoint(0, 0)  # where the card is on the screen
         self._chrome = QLabel(self._card)
+        self._edge = BusyEdge(self._card)
         self._text = QLabel()
         self._text.setAttribute(Qt.WA_TranslucentBackground)
         self._doc = BubbleText(self._text)
@@ -1002,9 +1052,9 @@ class BubbleWindow(QWidget):
         self._slide.setEasingCurve(QEasingCurve.OutCubic)
         self._slide.valueChanged.connect(self._growth_step)
         self._slide.finished.connect(self._growth_done)
-        self._dots = QTimer(self)
-        self._dots.setInterval(DOTS_MS)
-        self._dots.timeout.connect(self._tick_dots)
+        self._busy = QTimer(self)
+        self._busy.setInterval(BUSY_MS)
+        self._busy.timeout.connect(self._tick_busy)
 
     # ── Input ───────────────────────────────────────────────────
 
@@ -1475,8 +1525,8 @@ class BubbleWindow(QWidget):
         if self._has_older and not self._more_open:
             blocks = blocks[2:]
         panels = self._panels(blocks) or bubble_panels(measure, md_blocks("…"))
-        self._dots_lines = [line for panel in panels for line in panel["lines"]
-                            if line["kind"] == "dots"]
+        self._busy_lines = [line for panel in panels for line in panel["lines"]
+                            if line["kind"] == "busy"]
         box_w = bubble_width(panels)
         if self._input or self._links:
             box_w = max(box_w, MIN_INTERACTIVE_W)
@@ -1806,8 +1856,8 @@ class BubbleWindow(QWidget):
             return
         bar = self._scroll.verticalScrollBar()
         # The effect redraws the whole view on every repaint: it only runs where there is an edge to fade, and
-        # not while the dots pulse (that was a quarter of a core).
-        scrolls = bar.maximum() > bar.minimum() and not self._dots_lines
+        # not while the busy light runs (that was a quarter of a core).
+        scrolls = bar.maximum() > bar.minimum() and not self._busy_lines
         self._fade.setEnabled(scrolls)
         if not scrolls:
             return
@@ -1838,10 +1888,8 @@ class BubbleWindow(QWidget):
 
     def _set_text_picture(self):
         panels, box_w, inner = self._geom
-        spots = []
-        pix = svg_pixmap(bubble_deco_svg(panels, box_w, spots))
+        pix = svg_pixmap(bubble_deco_svg(panels, box_w))
         self._text.setPixmap(pix)
-        self._spots = spots
         size = pix.deviceIndependentSize().toSize()
         if size != self._text.size():
             # Resizing puts the text back in the corner of the scroll area, which would undo a bounce.
@@ -1850,30 +1898,22 @@ class BubbleWindow(QWidget):
         top = panel_pad(panels[0]) if panels else 0
         self._doc.setGeometry(0, top, box_w, max(1, inner - top))
         self._doc.setVisible(self.kind != "")
-        self._draw_dots()
+        self._draw_busy()
         self._place_controls()
 
-    def _draw_dots(self):
-        """The dots are drawn on their own, so a frame of them does not draw the whole bubble again."""
-        while len(self._dot_labels) < len(self._spots):
-            label = QLabel(self._text)
-            label.setAttribute(Qt.WA_TranslucentBackground)
-            label.setAttribute(Qt.WA_TransparentForMouseEvents)
-            self._dot_labels.append(label)
-        for index, label in enumerate(self._dot_labels):
-            if index >= len(self._spots):
-                label.hide()
-                continue
-            svg, left, top = dots_patch_svg(*self._spots[index])
-            pix = self._dot_frames.get(svg)
-            if pix is None:
-                pix = self._dot_frames[svg] = svg_pixmap(svg)
-                if len(self._dot_frames) > 256:
-                    self._dot_frames.clear()
-            label.setPixmap(pix)
-            label.setGeometry(round(left), round(top), *(round(v) for v in (pix.deviceIndependentSize().width(),
-                                                                          pix.deviceIndependentSize().height())))
-            label.show()
+    def _draw_busy(self):
+        """Lay the light along the outline the bubble has now; the timer only moves it."""
+        if not (self._busy_lines and self._geom):
+            self._edge.hide()
+            return
+        _panels, box_w, _inner = self._geom
+        body_w, body_h = self._shown_w(box_w) + 2 * PAD_BODY, self._body_h(self._shown_inner())
+        self._edge.path = outline_path(self.kind, body_w, body_h)
+        self._edge.phase = self._busy_phase
+        self._edge.setGeometry(self._card.rect())
+        self._edge.show()
+        self._edge.raise_()
+        self._edge.update()
 
     def _place_controls(self):
         """Real switches and buttons over the lines the menu page reserved for them."""
@@ -1991,7 +2031,7 @@ class BubbleWindow(QWidget):
         the same blocks later is then only the opening. False when it was already there, or could not be."""
         if self.isVisible() or self.kind or self._yielding or self.commands_held() or not blocks:
             return False
-        if any(block.get("kind") == "dots" for block in blocks) or self._content_key(blocks, kind, input, None) \
+        if any(block.get("kind") == "busy" for block in blocks) or self._content_key(blocks, kind, input, None) \
                 == self._built:
             return False
         self._toggling = False
@@ -2009,17 +2049,44 @@ class BubbleWindow(QWidget):
         return True
 
     def show_blocks(self, blocks: list, kind: str, input: bool = False, links: list | None = None,
-                    older: bool = False, keep_scroll: bool = False, hover_field: bool = False):
+                    older: bool = False, keep_scroll: bool = False, hover_field: bool = False, reveal: bool = False):
         """New content; a bubble that gets smaller under the pointer keeps the area it covered, see _hold_after.
         With hover_field the field for a message is only there while the pointer is on the bubble (or on its face, or
-        it has the focus or words in it), and comes and goes with it."""
+        it has the focus or words in it), and comes and goes with it. With reveal the last message appears word by word,
+        from where the words on screen end."""
         old = self._area_under_pointer()
+        seen = self._doc.toPlainText() if self.isVisible() and self.kind == "say" else ""
         self._hover_field = hover_field
         input = input and (not hover_field or self._field_wanted())
         try:
             self._show_blocks(blocks, kind, input, links, older, keep_scroll)
         finally:
             self._hold_after(old)
+        if reveal:
+            self._start_reveal(seen)
+
+    def _start_reveal(self, seen: str):
+        panels = self._geom[0] if self._geom else []
+        if not panels or panels[-1]["role"] == "user":
+            return
+        text = self._doc.toPlainText()
+        first = self._doc.document().findBlockByNumber(sum(len(panel["lines"]) for panel in panels[:-1]))
+        start = max(first.position(), len(os.path.commonprefix((seen, text))))
+        ends = [found.end() for found in re.finditer(r"\S+", text) if found.end() > start]
+        step = max(1, len(ends) // REVEAL_MAX_TICKS)
+        self._reveal = (text, [start] + ends[step - 1::step] + [len(text)])
+        hide_from(self._doc, start)
+        self._revealer.start()
+
+    def _tick_reveal(self):
+        text, stops = self._reveal
+        if self._doc.toPlainText() != text or not self.isVisible():
+            stops.clear()  # other words, or nobody looking: all of it, at once
+        else:
+            stops.pop(0)
+        hide_from(self._doc, stops[0] if stops else len(text))
+        if not stops:
+            self._revealer.stop()
 
     def _show_blocks(self, blocks: list, kind: str, input: bool = False, links: list | None = None,
                      older: bool = False, keep_scroll: bool = False, silent: bool = False):
@@ -2031,7 +2098,7 @@ class BubbleWindow(QWidget):
         visible = self.isVisible()
         # The same words again (the field came or went, a poll, the bubble reopened after it slid away): stay where
         # you were reading. A closed bubble has no scroll area to ask, so the place is kept aside.
-        same_page = ((kind, text) == self._scroll_page and not self._dots_lines) or keep_scroll
+        same_page = ((kind, text) == self._scroll_page and not self._busy_lines) or keep_scroll
         # While the cloud is still growing the bar says little about where you are: keep what was.
         self._follow = kind == "think" and (self.kind != "think" or not visible
                                             or (self._follow and self._growth is not None)
@@ -2044,7 +2111,7 @@ class BubbleWindow(QWidget):
             self._scroll_target = 0
         if visible and self.kind and ((kind == "think") != (self.kind == "think")
                                       or (kind == "think" and input != self._input)):
-            # A speech bubble and a thinking cloud do not grow into each other, nor do the dots and the thought with
+            # A speech bubble and a thinking cloud do not grow into each other, nor do the busy marker and the thought with
             # its field: the old one goes, the new one opens.
             self.hide()
             visible = False
@@ -2062,7 +2129,7 @@ class BubbleWindow(QWidget):
         if not self._toggling:
             self._more_open = False  # new content: the arrow for the message before shows again when asked for
         key = self._content_key(blocks, kind, input, links)
-        if key == self._built and not self._dots_lines:
+        if key == self._built and not self._busy_lines:
             # The same bubble as before, only hidden: showing it again needs no new layout or shadow.
             self.changed = time.monotonic()
             if not visible and not self._yielding:
@@ -2091,9 +2158,9 @@ class BubbleWindow(QWidget):
         restyle = kind != self.kind
         self.kind = kind
         self._geom = self._parts()
-        if self._dots_lines and not self._dots_on:
-            self._dots_on = True
-            self._dots.start()
+        if self._busy_lines and not self._busy_on:
+            self._busy_on = True
+            self._busy.start()
         # same_think skips a fresh open. A longer thought still grows the cloud that is already there.
         if silent:
             pass
@@ -2338,36 +2405,21 @@ class BubbleWindow(QWidget):
     def _scroll_to_top(self):
         self._place_scroll(self._scroll_value())
 
-    def _resume_dots(self):
-        if self._dots_lines and not self._dots.isActive():
-            self._dots_on = True
-            self._dots_phase = DOTS_START_PHASE
-            self._dots.start()
-
-    def _tick_dots(self):
-        """Make the thinking dots pulse for as long as the bot is thinking."""
-        if not self._dots_lines:
-            self._dots_on = False
-            self._dots.stop()
+    def _tick_busy(self):
+        """Move the light on for as long as the bot is working."""
+        if not self._busy_lines:
+            self._busy_on = False
+            self._busy.stop()
+            self._edge.hide()
             self._update_fade()
             return
         self._fade.setEnabled(False)
         calm = 2 if power.reduced() else 1
-        if self._dots.interval() != DOTS_MS * calm:
-            self._dots.setInterval(DOTS_MS * calm)
-        self._dots_phase += self._dots.interval() / 1000 / DOTS_CYCLE_S
-        if self._dots_phase >= DOTS_BURST_CYCLES + 1:
-            # Rest: the last cycle has died out, so all three are small. Still dots for a while, no timer running;
-            # they pulse again afterwards.
-            self._dots_phase = -1.0
-            self._dots_on = False
-            self._dots.stop()
-            QTimer.singleShot(round(DOTS_REST_S * calm * 1000), self._resume_dots)
-        for line in self._dots_lines:
-            line["phase"] = self._dots_phase
-        if self._geom:
-            self._spots = [(x, y, ink, self._dots_phase) for x, y, ink, _ in self._spots]
-            self._draw_dots()
+        if self._busy.interval() != BUSY_MS * calm:
+            self._busy.setInterval(BUSY_MS * calm)
+        self._busy_phase = (self._busy_phase + self._busy.interval() / 1000 / BUSY_CYCLE_S) % 1
+        self._edge.phase = self._busy_phase
+        self._edge.update()
 
     # ── Position and movement ───────────────────────────────────
 
@@ -2513,7 +2565,7 @@ class BubbleWindow(QWidget):
             self.changed = now
         elif self._was_near:
             # The pointer left the bubble: close it straight away. A thinking cloud of a bot that is still busy
-            # shrinks back to its dots instead, which go by themselves after a while.
+            # shrinks back to the running light instead, which go by themselves after a while.
             # Moving from the face onto its own bubble is already handled by
             # face.pointer_near(self) being true, which is caught above.
             if self.kind == "think" and self.face.shrink_think():
@@ -2640,9 +2692,9 @@ class BubbleWindow(QWidget):
             self._placed()
             return
         self.changed = time.monotonic()
-        if not self._dots_on and self._dots_lines:
-            self._dots_on = True
-            self._dots.start()
+        if not self._busy_on and self._busy_lines:
+            self._busy_on = True
+            self._busy.start()
         pix = self._paint_chrome()
         tx, ty, tip = self._goal()
         if tip != self._tip:

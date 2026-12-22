@@ -262,6 +262,10 @@ LAPSE_MS = 2500  # a "Sure?" or "Done" goes back to its first words after this l
 DESTRUCTIVE = ("bot-remove", "connection-remove", "memory-forget", "vault-delete", "reset")
 
 
+UPDATE_HIDE_S = 30  # a restart that has not come by now failed
+UPDATE_WATCH_MS = 500
+
+
 class Faces(QObject):
     grok_probed = Signal()  # the roster came back, so the Grok Bot face can take its own avatar
     relay_message = Signal(object)  # a relay message, handled on the Qt thread
@@ -285,6 +289,8 @@ class Faces(QObject):
         self._started_head = checkout.head(startup.PACKAGE_ROOT) if startup.from_checkout() else ""
         self._dot_shown = False
         self._updating = False
+        self._hidden = []  # the windows put away for an update
+        self._hidden_until = 0.0
         self.wanted = set()  # connections turned on that were not found: the page is open, the toggle stays on
         self.hotkey_on = False
         # ── semicircle state ────────────────────────────────────
@@ -447,7 +453,23 @@ class Faces(QObject):
         """The user chose to update: pull what is new, then restart the way the OS starts the widget at login. The
         restart is a program of its own, because it stops this one."""
         self._updating = True
+        # Gone at once, so the press is seen to work; _unhide brings the windows back if no restart follows.
+        self._hidden = [window for window in QApplication.topLevelWidgets() if window.isVisible()]
+        self._hidden_until = time.monotonic() + UPDATE_HIDE_S
+        for window in self._hidden:
+            window.hide()
         threading.Thread(target=self._update_code, daemon=True).start()
+        QTimer.singleShot(UPDATE_WATCH_MS, self._unhide)
+
+    def _unhide(self):
+        """The pull failed, or the restart never came: show what was put away, with the error on the settings page."""
+        if self._updating and time.monotonic() < self._hidden_until:
+            QTimer.singleShot(UPDATE_WATCH_MS, self._unhide)
+            return
+        self._updating = False
+        hidden, self._hidden = self._hidden, []
+        for window in hidden:
+            window.show()
 
     def _update_code(self):
         root = startup.PACKAGE_ROOT

@@ -253,6 +253,7 @@ class AcpLink:
         self._jobs = 0
         self._job_line = ""  # the command still running; a bare count is not shown
         self._tool = False  # a tool is running: the last thing the agent said was a tool, not a thought
+        self._tool_name = ""  # which one, for the line under the face
         self.jobs_finished = 0  # counts up when a background job ends, so the face can react to the change
         self._said = False  # did this turn put any text in the bubble
         self._loading = False  # replaying a stored session: that text goes in front of the new message
@@ -334,7 +335,8 @@ class AcpLink:
         with self._lock:
             messages = [dict(message) for message in self.messages]
             return {"messages": messages, "activity": SELF_EDIT_NOTE if self.self_editing else self._activity, "failed": self.failed,
-                    "turn": self._sending or self._followup, "approvals": self._approval_rows()}
+                    "turn": self._sending or self._followup, "approvals": self._approval_rows(),
+                    "tool": self._tool_name if self._tool and (self._sending or self._followup) else ""}
 
     def available_commands(self) -> tuple:
         """Skill commands the agent advertised, as (name, description). Empty until an update arrives."""
@@ -726,10 +728,15 @@ class AcpLink:
             elif update.kind == "tool" and not running:
                 pass
             elif update.kind == "tool":
+                # The cloud holds thoughts only; what tool runs is told by its name under the face.
                 self._tool = True
                 self._thought = ""
-                self._activity = _bubble_line(update.text) or self._activity
-                tool = True
+                named = re.match(r"\w+", update.text or "")  # an update of a running call has no title
+                if named:
+                    self._tool_name = named[0]
+                if self._activity.startswith("Waking"):
+                    self._activity = ""
+                tool = wake = True
             elif update.kind == "usage":
                 if update.extra.get("jobs_only"):
                     # A job count must not wipe the context meter.
