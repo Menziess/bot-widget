@@ -19,12 +19,18 @@ jobs:
       - uses: astral-sh/ruff-action@v3
 
   # test_logic.py holds about half of the tests: it runs next to all the others, so a run takes the time of half.
+  # Not on macOS: GitHub often has no Mac runner free, so a run asks for as few of them as it can.
   test:
     strategy:
       fail-fast: false
       matrix:
         os: [ubuntu-latest, macos-latest, windows-latest]
         shard: [logic, rest]
+        exclude:
+          - os: macos-latest
+        include:
+          - os: macos-latest
+            shard: all
     runs-on: ${{ matrix.os }}
     name: test (${{ matrix.os }}, ${{ matrix.shard }})
     steps:
@@ -50,10 +56,10 @@ jobs:
           QT_QPA_PLATFORM: offscreen
         run: |
           modules=tests.test_logic
-          if [ "${{ matrix.shard }}" = rest ]; then
+          if [ "${{ matrix.shard }}" != logic ]; then
             modules=""
             for file in tests/test_*.py; do
-              [ "$file" = tests/test_logic.py ] && continue
+              [ "${{ matrix.shard }}" = rest ] && [ "$file" = tests/test_logic.py ] && continue
               module=${file%.py}
               modules="$modules ${module//\//.}"
             done
@@ -62,7 +68,7 @@ jobs:
           python -m unittest -v $modules
 
       - name: The Qt layer imports
-        if: matrix.shard == 'logic'
+        if: matrix.shard != 'rest'
         env:
           QT_QPA_PLATFORM: offscreen
         run: cd tests && python -c "import botwidget.qt_ui.app"
@@ -79,6 +85,8 @@ jobs:
 
   # The same script for real on a Mac, against the latest release, into a throwaway home.
   install-script-macos:
+    needs: changes
+    if: needs.changes.outputs.packaging == 'true'
     runs-on: macos-latest
     steps:
       - uses: actions/checkout@v4
@@ -93,7 +101,7 @@ jobs:
           test -d "$home/Applications/Bot Widget.app"
           codesign --verify --deep --strict "$home/Applications/Bot Widget.app"
 
-  # The MSIX is only built again when the packaging can have changed; a release builds it itself.
+  # The MSIX and the Mac install only run again when the packaging can have changed; a release builds it itself.
   changes:
     runs-on: ubuntu-latest
     outputs:

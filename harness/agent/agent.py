@@ -1869,6 +1869,9 @@ class LeanAgent:
         """The model stream, read in a thread: a 56 s wait must not freeze the ACP loop, or a cancel
         and a permission request would only be seen after the answer.
         """
+        if session_id in self._cancelled:  # stopped while the step was prepared: there was no stream to stop yet
+            yield "cancelled", ""
+            return
         queue: asyncio.Queue = asyncio.Queue()
         loop = asyncio.get_running_loop()
         stop = threading.Event()

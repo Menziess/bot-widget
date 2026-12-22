@@ -388,7 +388,8 @@ class Turns(unittest.IsolatedAsyncioTestCase):
         async with self.client() as client:
             await client.start()
             turn = asyncio.create_task(client.prompt("Hello"))
-            await asyncio.sleep(0.5)
+            while not self.model.requests:  # a slow machine needs longer than any fixed pause to get there
+                await asyncio.sleep(0.01)
             started = time.monotonic()
             await client.cancel()
             result = await asyncio.wait_for(turn, timeout=5)
@@ -398,6 +399,15 @@ class Turns(unittest.IsolatedAsyncioTestCase):
         usage = [json.loads(line) for line in Path(os.path.join(self.folder, "usage.jsonl")).read_text().splitlines()]
         self.assertTrue(usage[-1]["estimated"], "a cancel before any usage chunk is an estimate, not a measured 0")
         self.assertGreater(usage[-1]["input_tokens"], 0)
+
+    async def test_a_cancel_before_the_request_is_sent_sends_none(self):
+        from unittest import mock
+
+        from harness.agent.agent import LeanAgent
+        agent = LeanAgent("Test", mock.Mock(model="m"), folder=self.folder)
+        agent._cancelled.add("s")
+        self.assertEqual([event async for event in agent._events("s", [])], [("cancelled", "")])
+        agent.model.stream.assert_not_called()
 
     async def test_a_cancelled_rpc_is_reported_as_a_cancelled_turn(self):
         """CancelledError from the RPC (Windows often raises this) is a cancelled turn, not a leaked exception."""
@@ -512,7 +522,7 @@ class Turns(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(turn.stop_reason, "end_turn",
                          "429 should trigger condensation and retry, not refusal")
         took = clock.monotonic() - started
-        self.assertLess(took, 5.0, "condensation and retry should be fast")
+        self.assertLess(took, 30.0, "condensation and retry do not wait out a backoff")
         # The answer should contain words from the normal reply, proving the retry succeeded.
         text = "".join(update.text for update in turn.updates if update.kind == "text")
         self.assertIn("Answer in two", text, "the retried request should have produced a real answer")

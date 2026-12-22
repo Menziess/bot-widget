@@ -1295,9 +1295,8 @@ class WordByWord(unittest.TestCase):
 
     def test_the_unseen_words_shrink_until_the_whole_answer_shows(self):
         window = self.face.FaceWindow("t", "Test", spot=(300, 400))
-        self.addCleanup(window.close)
+        self.addCleanup(window.close_face)
         bubble_window = window.bubble
-        self.addCleanup(bubble_window.hide)
         from botwidget.markdown import conversation_blocks
 
         blocks = conversation_blocks([{"role": "bot", "text": "one two three four"}], "Test")
@@ -1307,7 +1306,7 @@ class WordByWord(unittest.TestCase):
         def unseen():
             return [part.cursor.selectedText() for part in bubble_window._doc.extraSelections()]
 
-        self.assertIn("one two three four", unseen()[0])
+        self.assertIn("one two three four", " ".join(unseen()[0].split()))  # a wide font wraps these words
         bubble_window._tick_reveal()
         self.assertNotIn("one", unseen()[0])
         while bubble_window._revealer.isActive():
@@ -1339,8 +1338,7 @@ class LiveAnswerInTheBubble(unittest.TestCase):
 
     def test_the_chat_opens_while_the_answer_is_still_being_written(self):
         window = self.face.FaceWindow("t", "Test", spot=(300, 400))
-        self.addCleanup(window.close)
-        self.addCleanup(window.bubble.hide)
+        self.addCleanup(window.close_face)
         messages = [{"role": "user", "text": "hi"}, {"role": "bot", "text": "Half an"}]
         with mock.patch("botwidget.qt_ui.face.openbot_installed", return_value=True):
             window._sync_bubble({"messages": messages, "activity": "", "turn": True, "live": True})
