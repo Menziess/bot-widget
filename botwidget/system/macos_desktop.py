@@ -9,8 +9,11 @@ the model is never part of the code.
 import ctypes
 import ctypes.util
 import json
+import os
 import subprocess
 import time
+
+from botwidget.system import macos_ax
 
 PRELUDE = """
 ObjC.import("ApplicationServices");
@@ -145,54 +148,6 @@ function walk(root, visit) {
 }
 """
 
-CONTROLS = """function run(argv) {
-  const a = JSON.parse(argv[0]); allowed();
-  const out = [];
-  let texts = 0;
-  walk(Application("System Events").processes.byName(a.app).windows[a.index], child => {
-    const role = attribute(child, "role");
-    if (role === "AXStaticText" && texts < 15) {
-      const text = String(attribute(child, "value") || "").slice(0, 80);
-      if (text && !/^[\\uE000-\\uF8FF]+$/.test(text)) {  // an icon font's glyph is no line of text
-        texts++;
-        const [x, y] = attribute(child, "position") || [0, 0], [width, height] = attribute(child, "size") || [0, 0];
-        out.push({role, name: "", value: text, x, y, width, height});
-      }
-      return true;
-    }
-    if (!roles.includes(role)) return true;
-    const secret = attribute(child, "subrole") === "AXSecureTextField";
-    const value = secret ? "" : String(attribute(child, "value") || "").slice(0, 80);
-    const [x, y] = attribute(child, "position") || [0, 0], [width, height] = attribute(child, "size") || [0, 0];
-    out.push({role, name: label(child), value, x, y, width, height});
-    return out.length - texts < a.limit;
-  });
-  return JSON.stringify(out);
-}"""
-
-PRESS = """function run(argv) {
-  const a = JSON.parse(argv[0]); allowed();
-  const same = (left, right) => left.trim().toLowerCase() === right.trim().toLowerCase();
-  let found = null;
-  walk(Application("System Events").processes.byName(a.app).windows[a.index], child => {
-    const role = attribute(child, "role");
-    if (!roles.includes(role) || (a.role && role !== a.role) || !same(label(child), a.name)) return true;
-    found = child;
-    return false;
-  });
-  if (!found) throw new Error("NOT_FOUND");
-  if (a.value !== null) {
-    if (attribute(found, "subrole") === "AXSecureTextField") throw new Error("SECURE_FIELD");
-    found.value = a.value;
-    return;
-  }
-  try { found.actions.byName("AXPress").perform(); } catch (e) {
-    const [x, y] = found.position(), [width, height] = found.size(), [down, up, button] = events.left;
-    mouse($.kCGEventMouseMoved, x + width / 2, y + height / 2, button); delay(0.02);
-    mouse(down, x + width / 2, y + height / 2, button); mouse(up, x + width / 2, y + height / 2, button);
-  }
-}"""
-
 MENU = """function run(argv) {
   const a = JSON.parse(argv[0]); allowed();
   const process = Application("System Events").processes.byName(a.app);
@@ -219,9 +174,11 @@ FRONT = """function run(argv) {
 
 MODIFIERS = {"ctrl": "control down", "control": "control down", "cmd": "command down", "command": "command down",
              "super": "command down", "alt": "option down", "option": "option down", "shift": "shift down"}
+KEY_CHARS = {"plus": "+", "minus": "-", "equal": "=", "equals": "=", "comma": ",", "period": ".", "slash": "/",
+             "asterisk": "*"}
 KEY_CODES = {"enter": 36, "return": 36, "tab": 48, "space": 49, "backspace": 51, "delete": 51, "esc": 53,
              "escape": 53, "left": 123, "right": 124, "down": 125, "up": 126}
-NOT_ALLOWED = ("NOT_TRUSTED", "-25211", "-1719", "assistive")
+NOT_ALLOWED = ("NOT_TRUSTED", "-25211", "assistive")
 NOT_AUTHORISED = ("-1743", "Not authorized")
 
 
@@ -256,35 +213,39 @@ def explain(stderr: str) -> str:
 
 def parse_combo(combo: str) -> dict:
     """`cmd+shift+a` as a key and its modifiers: a key code for a named key, else the character itself."""
-    *mods, key = [part.strip().lower() for part in str(combo).split("+") if part.strip()] or [""]
+    text = str(combo).strip()
+    if text == "+" or text.endswith("++"):
+        text = text[:-1] + "plus"
+    *mods, key = [part.strip().lower() for part in text.split("+") if part.strip()] or [""]
+    key = KEY_CHARS.get(key, key)
     unknown = [mod for mod in mods if mod not in MODIFIERS]
     if unknown or not key or (key not in KEY_CODES and len(key) != 1):
         raise _unavailable(f"cannot press {combo}")
     return {"key": key, "code": KEY_CODES.get(key), "mods": [MODIFIERS[mod] for mod in mods]}
 
 
-_woken = set()
+_pids: dict = {}  # asking System Events for a pid takes longer than reading the whole window
 
 
-def wake(app: str) -> None:
-    """Electron and Chromium build their accessibility tree only when asked, and the ask is this flag on the app. Another
-    kind of app answers with an error, which is fine. The tree appears a moment later, so the first look waits for it."""
+def process_id(app: str) -> int:
+    """The pid of a running app by the name System Events knows it by. Electron and Chromium build their accessibility
+    tree only when asked, and the ask is a flag on the app (another kind of app answers with an error, which is fine).
+    The tree appears a moment later, so the first look waits for it."""
+    app = str(app)
+    if app in _pids:
+        try:
+            os.kill(_pids[app], 0)
+            return _pids[app]
+        except OSError:
+            del _pids[app]  # it quit since, and may be back under another pid
     pids = subprocess.run(["osascript", "-e", 'on run argv\ntell application "System Events" to return unix id of process (item 1 of argv)\nend run', app],
-                          capture_output=True, text=True).stdout.split()
-    if not pids or pids[0] in _woken:
-        return
-    _woken.add(pids[0])
-    services = ctypes.CDLL(ctypes.util.find_library("ApplicationServices"))
-    core = ctypes.CDLL(ctypes.util.find_library("CoreFoundation"))
-    core.CFStringCreateWithCString.restype = ctypes.c_void_p
-    core.CFStringCreateWithCString.argtypes = [ctypes.c_void_p, ctypes.c_char_p, ctypes.c_uint32]
-    services.AXUIElementCreateApplication.restype = ctypes.c_void_p
-    services.AXUIElementCreateApplication.argtypes = [ctypes.c_int]
-    services.AXUIElementSetAttributeValue.argtypes = [ctypes.c_void_p, ctypes.c_void_p, ctypes.c_void_p]
-    flag = core.CFStringCreateWithCString(None, b"AXManualAccessibility", 0x08000100)
-    if services.AXUIElementSetAttributeValue(services.AXUIElementCreateApplication(int(pids[0])), flag,
-                                             ctypes.c_void_p.in_dll(core, "kCFBooleanTrue")) == 0:
+                          capture_output=True, text=True, timeout=30).stdout.split()
+    if not pids:
+        raise _unavailable(explain("Can't get process"))
+    _pids[app] = pid = int(pids[0])
+    if macos_ax.wake(pid):
         time.sleep(2)
+    return pid
 
 
 class Macos:
@@ -298,6 +259,16 @@ class Macos:
         if getattr(done, "returncode", 0) != 0:
             raise _unavailable(explain(getattr(done, "stderr", "") or ""))
         return (getattr(done, "stdout", "") or "").strip()
+
+    def locked(self) -> bool:
+        return macos_ax.locked()
+
+    def idle_seconds(self) -> float:
+        """Since the last mouse or keyboard input of anyone, the bot included."""
+        services = ctypes.CDLL(ctypes.util.find_library("ApplicationServices"))
+        since = services.CGEventSourceSecondsSinceLastEventType
+        since.restype, since.argtypes = ctypes.c_double, [ctypes.c_int32, ctypes.c_uint32]
+        return since(0, 0xFFFFFFFF)  # the combined session state, any input
 
     def click(self, x, y, button="left"):
         if button not in ("left", "right", "middle"):
@@ -333,17 +304,35 @@ class Macos:
 
     def controls(self, app, index=0, limit=60) -> list:
         """The buttons, fields, boxes, menus and links of one window: role, name, value, place and size, and up to 15
-        lines of text (a calculator's display, a status line) as AXStaticText. A password field shows no value. Asking costs one request per control, so the walk stops at limit controls."""
-        wake(str(app))
-        return json.loads(self._script(CONTROLS, {"app": str(app), "index": int(index), "limit": int(limit)}) or "[]")
+        lines of text (a calculator's display, a status line) as AXStaticText. A password field shows no value."""
+        if self.locked():
+            from botwidget.system.control import LOCKED
+            raise _unavailable(LOCKED)
+        try:
+            return macos_ax.controls(process_id(app), int(index), int(limit))
+        except IndexError:
+            raise _unavailable(f"{app} has no window on this screen; computer_open brings it here") from None
 
     def press(self, app, name, role="", value=None, index=0):
         """Press the control with that name (and role, when given), or set its value for a text field. Falls back to a
         click in the middle of the control when it has no press action."""
         if not str(name).strip():
             raise _unavailable("press needs the name of the control")
-        self._script(PRESS, {"app": str(app), "name": str(name), "role": str(role or ""), "index": int(index),
-                             "value": None if value is None else str(value)})
+        try:
+            found = macos_ax.find(process_id(app), str(name), str(role or ""), int(index))
+        except IndexError:
+            raise _unavailable(f"{app} has no window on this screen; computer_open brings it here") from None
+        if found is None:
+            have = ", ".join(dict.fromkeys(row["name"] for row in self.controls(app, index)
+                                           if row["name"] and row["role"] in macos_ax.ROLES))
+            raise _unavailable(f"{explain('NOT_FOUND')}. It has now: {have or 'none'}")
+        if value is not None:
+            if macos_ax.is_secret(found):
+                raise _unavailable(explain("SECURE_FIELD"))
+            if not macos_ax.set_value(found, str(value)):
+                raise _unavailable(f"{name} does not take a value")
+        elif not macos_ax.press(found):
+            self.click(*macos_ax.centre(found))
 
     def open_app(self, app, path=""):
         """Start an app, or open a file in it, the way `open -a` does."""

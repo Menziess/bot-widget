@@ -10,7 +10,7 @@ import urllib.error
 from io import BytesIO
 from unittest import mock
 
-from harness.agent.models import AnthropicMessages, ChatCompletions
+from harness.agent.models import AnthropicMessages, ChatCompletions, _nearest_effort
 from tests.fake_anthropic import FakeAnthropic
 
 # Tool definitions like the agent sends: identical across turns, worth caching.
@@ -20,6 +20,15 @@ TOOLS = [{"type": "function",
           for name, description in (("read_file", "Read a file from the workspace."),
                                     ("write_file", "Write a file in the workspace, after asking."),
                                     ("search", "Search the workspace for a pattern."))]
+
+
+class ReasoningEffort(unittest.TestCase):
+    def test_should_ask_for_the_nearest_level_the_server_takes(self):
+        refusal = '{"message":"reasoning_effort \\"medium\\" is not supported, supported levels: low, high, xhigh","type":"x"}'
+        for wanted, taken in (("medium", "low"), ("max", "xhigh"), ("minimal", "low")):
+            with self.subTest(wanted=wanted):
+                self.assertEqual(_nearest_effort(wanted, refusal), taken)
+        self.assertEqual(_nearest_effort("medium", "reasoning_effort is unknown"), "")
 
 
 class ModelLoading(unittest.TestCase):

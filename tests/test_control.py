@@ -1,9 +1,11 @@
 """Computer control asks first, then calls one backend."""
 
+import asyncio
 import json
 import os
 import shutil
 import tempfile
+import time
 import unittest
 from unittest import mock
 
@@ -90,6 +92,81 @@ class FakeBackend(unittest.TestCase):
         self.assertEqual(moved, [(90, 35)])
 
 
+class LockedScreen(unittest.TestCase):
+    def test_should_do_nothing_on_a_locked_screen(self):
+        backend = control.Fake()
+        backend.locked = lambda: True
+        desk = control.Desktop(backend)
+        for action in ("key", "click", "press", "open_app"):
+            with self.subTest(action=action), self.assertRaisesRegex(control.ControlUnavailable, "locked"):
+                desk.dispatch(action, {"combo": "a", "app": "TextEdit", "names": ["x"]})
+        self.assertEqual(backend.calls, [])
+
+
+class PressInOneStep(unittest.TestCase):
+    def test_should_press_a_sequence_and_say_what_was_done_before_a_miss(self):
+        backend = control.Fake()
+        desk = control.Desktop(backend)
+        desk.dispatch("press", {"app": "Calculator", "names": ["1", "Add", "2"]})
+        self.assertEqual([call[2] for call in backend.calls], ["1", "Add", "2"])
+
+        def press(app, name, role="", value=None):
+            if name == "nope":
+                raise control.ControlUnavailable("no control")
+
+        backend.press = press
+        with self.assertRaisesRegex(control.ControlUnavailable, "no control. Already pressed: 1"):
+            desk.dispatch("press", {"app": "Calculator", "names": ["1", "nope"]})
+
+
+class OutOfTheUsersWay(unittest.TestCase):
+    def test_should_do_nothing_while_the_user_types_or_another_app_is_in_front(self):
+        backend = control.Fake()
+        backend.front = "Code"
+        desk = control.Desktop(backend)
+        with self.assertRaisesRegex(control.ControlUnavailable, "Code is in front"):
+            desk.dispatch("key", {"combo": "a", "app": "Calculator"})
+        backend.idle_seconds = lambda: 0.0
+        with mock.patch.object(control, "YIELD_WAIT_S", 0), \
+                self.assertRaisesRegex(control.ControlUnavailable, "user is using"):
+            desk.dispatch("key", {"combo": "a", "app": "Code"})
+        self.assertEqual(backend.calls, [])
+
+    def test_should_not_click_outside_the_app(self):
+        backend = control.Fake()
+        backend.front = "Calculator"
+        backend.windows = lambda: [{"app": "Calculator", "windows": [{"x": 700, "y": 500, "width": 200, "height": 400}]}]
+        desk = control.Desktop(backend)
+        with self.assertRaisesRegex(control.ControlUnavailable, "x 700 to 900, y 500 to 900"):
+            desk.dispatch("click", {"x": 272, "y": 855, "app": "Calculator"})
+        desk.dispatch("click", {"x": 800, "y": 600, "app": "Calculator"})
+        self.assertEqual(backend.calls, [("click", 800, 600, "left")])
+
+    def test_should_tell_the_model_why_it_was_refused(self):
+        backend = control.Fake()
+        backend.front = "Code"
+        previous = control.desktop.backend
+        control.bind_backend(backend)
+        self.addCleanup(control.bind_backend, previous)
+        folder = tempfile.mkdtemp()
+        self.addCleanup(shutil.rmtree, folder, True)
+        agent = LeanAgent("Test", object(), folder=folder, tools=Tools())
+        agent.conn = _Conn(True)
+        store = SessionStore(folder)
+        self.addCleanup(store.close)
+        call = {"id": "c1", "function": {"name": "computer_key",
+                                         "arguments": json.dumps({"combo": "1", "app": "Calculator"})}}
+        self.assertIn("Code is in front", asyncio.run(agent._use_tool("s", store, call)))
+
+    def test_should_not_take_its_own_input_for_the_users(self):
+        backend = control.Fake()
+        backend.idle_seconds = lambda: 0.4
+        desk = control.Desktop(backend)
+        desk.acted = time.monotonic() - 0.4
+        desk.dispatch("key", {"combo": "a"})
+        self.assertEqual(backend.calls, [("key", "a")])
+
+
 class Approval(unittest.IsolatedAsyncioTestCase):
     def setUp(self):
         self.folder = tempfile.mkdtemp()
@@ -161,7 +238,7 @@ class Approval(unittest.IsolatedAsyncioTestCase):
 
     async def test_press_asks_first_and_reaches_the_backend_only_after_accept(self):
         """Should press a control by name only after Accept, and say so where the desktop cannot."""
-        arguments = {"app": "Finder", "name": "Save", "role": "AXButton"}
+        arguments = {"app": "Finder", "names": ["Save"], "role": "AXButton"}
         await self._call("computer_press", arguments, allow=False)
         self.assertEqual(self.backend.calls, [])
         self.assertIn("ok", await self._call("computer_press", arguments, allow=True))
@@ -179,7 +256,7 @@ class Approval(unittest.IsolatedAsyncioTestCase):
 
     async def test_a_refused_app_never_reaches_the_backend_whatever_the_tool(self):
         """Should stop press, menu, open, window and a pointer action on a refused app in the one shared place."""
-        for name, arguments in (("computer_press", {"app": "keychain access", "name": "x"}),
+        for name, arguments in (("computer_press", {"app": "keychain access", "names": ["x"]}),
                                 ("computer_menu", {"app": "1Password", "path": "File > Lock"}),
                                 ("computer_open", {"app": "System Settings"}),
                                 ("computer_window", {"app": "Passwords", "state": "raise"})):
@@ -209,9 +286,9 @@ class Approval(unittest.IsolatedAsyncioTestCase):
         self.backend.front = "Notes"
         with mock.patch("botwidget.config.widget_config", return_value={"computer_allow_apps": ["notes"]}):
             self.assertIn("allow list", await self._call("computer_open", {"app": "Mail"}, allow=True))
-            self.assertIn("allow list", await self._call("computer_press", {"app": "Mail", "name": "x"}, allow=True))
+            self.assertIn("allow list", await self._call("computer_press", {"app": "Mail", "names": ["x"]}, allow=True))
             self.assertEqual(self.backend.calls, [])
-            said = await self._call("computer_press", {"app": "Notes", "name": "New Note"}, allow=True)
+            said = await self._call("computer_press", {"app": "Notes", "names": ["New Note"]}, allow=True)
         self.assertIn("In front now: Notes, window 'Title'", said, "the answer says what is in front after the action")
         self.assertEqual(len(self.backend.calls), 1)
         with mock.patch("botwidget.config.widget_config", return_value={"computer_allow_apps": ["notes"],

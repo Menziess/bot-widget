@@ -2078,6 +2078,18 @@ class BubbleHover(unittest.TestCase):
         bubble._tick_busy()
         self.assertNotEqual(bubble._busy_phase, phase)
 
+    def test_the_light_follows_the_bubble_while_it_grows(self):
+        self.start_working()
+        bubble = self.window.bubble
+        from botwidget.qt_ui.bubble_window import Growth
+
+        bubble._growth = Growth(bubble._geom[1], 40)  # a bubble that goes from 40 high to its size
+        heights = []
+        for progress in (0.0, 1.0):
+            bubble._growth_step(progress)
+            heights.append(bubble._edge.path.boundingRect().height())
+        self.assertLess(heights[0], heights[1], "the outline is laid again at every size")
+
     def test_a_message_that_waits_for_openbot_shows_the_note_and_no_dots(self):
         self.window.pin()
         self.window._outbox.add("Hello there", "c9")

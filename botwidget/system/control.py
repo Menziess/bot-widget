@@ -10,6 +10,9 @@ import os
 import shutil
 import subprocess
 import sys
+import time
+
+from harness.agent.procs import CANCEL
 
 # The in-widget dialog is not built. install_after_agree is the only install entry.
 CONSENT = {
@@ -19,6 +22,10 @@ CONSENT = {
     "choices": ("Agree", "Not now"),
     "install": "install_after_agree",
 }
+
+LOCKED = "the screen is locked, so no app can be seen or used. Tell the user to unlock it, then try again"
+QUIET_S = 2.0  # this long without input and the mouse and keyboard are the bot's to use
+YIELD_WAIT_S = 15.0
 
 _BUTTONS = {"left": "1", "middle": "2", "right": "3"}
 
@@ -282,6 +289,26 @@ class Desktop:
         self.mover = mover
         self.screen = screen
         self.size = size
+        self.acted = float("-inf")  # when the bot last did something itself
+
+    def yield_to_user(self) -> None:
+        """Wait until the user leaves the mouse and keyboard alone. The system counts the bot's own input too, so only
+        input from after the bot's last action is the user's."""
+        idle = getattr(self.backend, "idle_seconds", None)
+        if idle is None:
+            return
+        cancel = CANCEL.get()
+        deadline = time.monotonic() + YIELD_WAIT_S
+        while True:
+            quiet = idle()
+            if quiet >= QUIET_S or quiet >= time.monotonic() - self.acted - 0.5:
+                return
+            if cancel is not None and cancel.is_set():
+                raise ControlUnavailable("the user stopped the turn")
+            if time.monotonic() >= deadline:
+                raise ControlUnavailable("the user is using the mouse or keyboard, so nothing was done. computer_press "
+                                         "and computer_menu work without them; otherwise ask the user to let go")
+            time.sleep(0.25)
 
     def check(self, arguments, pointer=False) -> str:
         """Refuse an app on the refusal list: the one named, or for the pointer and keyboard the one in front.
@@ -299,7 +326,41 @@ class Desktop:
 
     def dispatch(self, action, arguments) -> str:
         arguments = arguments or {}
-        self.check(arguments, pointer=action in ("click", "scroll", "type_text", "key", "drag"))
+        locked = getattr(self.backend, "locked", None)
+        if action != "move_window" and locked is not None and locked():
+            raise ControlUnavailable(LOCKED)
+        pointer = action in ("click", "scroll", "type_text", "key", "drag")
+        if pointer:
+            self.yield_to_user()
+        self.check(arguments, pointer=pointer)
+        app = str(arguments.get("app") or "")
+        if pointer and app and hasattr(self.backend, "frontmost"):
+            front = str(self.backend.frontmost() or "")
+            if front:
+                check_app(front)
+            if front and app.lower() not in front.lower():
+                raise ControlUnavailable(f"{front} is in front, not {app}, so nothing was done: the input would have "
+                                         f"gone to {front}. Use computer_press, or raise {app} with computer_window first")
+        if action in ("click", "drag") and app:
+            self._inside(app, int(arguments.get("x") or 0), int(arguments.get("y") or 0))
+        try:
+            return self._do(action, arguments)
+        finally:
+            self.acted = time.monotonic()
+
+    def _inside(self, app: str, x: int, y: int) -> None:
+        """A click for an app lands in one of its windows: a guessed position would hit whatever else is there."""
+        windows = getattr(self.backend, "windows", None)
+        if windows is None:
+            return
+        rects = [(w["x"], w["y"], w["width"], w["height"]) for entry in windows()
+                 if app.lower() in entry["app"].lower() for w in entry["windows"]]
+        if not any(left <= x < left + width and top <= y < top + height for left, top, width, height in rects):
+            where = "; ".join(f"x {left} to {left + width}, y {top} to {top + height}"
+                              for left, top, width, height in rects) or "no window on this screen"
+            raise ControlUnavailable(f"({x}, {y}) is outside {app}, so nothing was clicked. It has {where}")
+
+    def _do(self, action, arguments) -> str:
         if action == "move_window":
             edge = str(arguments.get("edge") or "")
             if edge:
@@ -335,8 +396,17 @@ class Desktop:
             if press is None:
                 raise ControlUnavailable("pressing a control by name is not available on this desktop")
             value = arguments.get("value")
-            press(str(arguments.get("app") or ""), str(arguments.get("name") or ""),
-                  str(arguments.get("role") or ""), None if value is None else str(value))
+            names = arguments.get("names") or ""
+            done: list = []
+            for name in [names] if isinstance(names, str) else names:
+                try:
+                    press(str(arguments.get("app") or ""), str(name), str(arguments.get("role") or ""),
+                          None if value is None else str(value))
+                except ControlUnavailable as error:
+                    if not done:
+                        raise
+                    raise ControlUnavailable(f"{error}. Already pressed: {', '.join(done)}") from error
+                done.append(str(name))
             return "ok"
         if action == "click":
             self.backend.click(int(arguments.get("x") or 0), int(arguments.get("y") or 0),

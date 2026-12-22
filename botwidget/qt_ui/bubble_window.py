@@ -1842,6 +1842,7 @@ class BubbleWindow(QWidget):
             self._entry.setFocus()
         self._move_notice()
         self._place_controls()
+        self._draw_busy()  # the outline changes with the size, also while the bubble grows
 
     def _remember_place(self, value: int):
         """Keep where this page was left. Hiding the bubble pins its scroll area back to the top, so the place has to

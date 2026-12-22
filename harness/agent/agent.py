@@ -1181,7 +1181,7 @@ class LeanAgent:
                 lands_on = desktop.check(arguments, pointer=name in _POINTER_TOOLS)
             except ControlUnavailable as error:
                 await self._tool_call(session_id, call["id"], tool_title(name, arguments), "completed", "failed")
-                return self._note_tool(store, name, f"failed: {error}", _failure_description(name, str(error)),
+                return self._note_tool(store, name, f"failed: {error}", f"The tool failed ({name}): {error}",
                                        call["id"])
         if name == "read_file":
             stubbed = await self._unchanged_read(session_id, store, name, arguments)
@@ -1237,8 +1237,11 @@ class LeanAgent:
             result = await self._run_tool(session_id, tool, arguments)
         except ToolError as error:
             await self._tool_call(session_id, call["id"], title, "completed", "failed")
+            # A refusal of computer control is our own sentence and says what to do instead, so the model reads it.
+            ours = name.startswith("computer_")
             error = self._redact(str(error), values)
-            return self._note_tool(store, name, f"failed: {error}", _failure_description(name, str(error)),
+            return self._note_tool(store, name, f"failed: {error}",
+                                   f"The tool failed ({name}): {error}" if ours else _failure_description(name, error),
                                    call["id"])
         result = self._redact(result, values)
         await self._tool_call(session_id, call["id"], title, "completed", "completed")

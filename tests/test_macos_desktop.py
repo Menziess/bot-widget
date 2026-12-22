@@ -55,42 +55,50 @@ class Backend(unittest.TestCase):
         listing = [{"app": "Chrome", "frontmost": True, "windows": [{"title": "Tab", "x": 1, "y": 2, "width": 3, "height": 4}]}]
         self.assertEqual(Macos(Osascript(stdout=json.dumps(listing))).windows(), listing)
 
-    def test_controls_come_back_as_data_and_the_walk_is_capped(self):
+    def test_punctuation_keys_have_names_and_a_bare_plus_works(self):
+        for combo, key in (("+", "+"), ("plus", "+"), ("cmd++", "+"), ("shift+equal", "="), ("cmd+minus", "-")):
+            with self.subTest(combo=combo):
+                self.assertEqual(macos_desktop.parse_combo(combo)["key"], key)
+
+    def test_a_window_that_is_not_there_is_not_called_a_permission_problem(self):
+        self.assertIn("no running app", macos_desktop.explain("System Events got an error: Invalid index. (-1719)"))
+
+    def test_controls_come_from_the_accessibility_api(self):
         rows = [{"role": "AXButton", "name": "OK", "value": "", "x": 1, "y": 2, "width": 3, "height": 4}]
-        osa = Osascript(stdout=json.dumps(rows))
-        with mock.patch.object(macos_desktop, "wake") as wake:
-            self.assertEqual(Macos(osa).controls("Finder", limit=5), rows)
-        wake.assert_called_once_with("Finder")
-        self.assertIn("depth > 30", osa.calls[0][4], "an Electron window nests its controls far deeper than 10 levels")
-        self.assertEqual(json.loads(osa.calls[0][5]), {"app": "Finder", "index": 0, "limit": 5})
-        self.assertIn("AXSecureTextField", osa.calls[0][4], "a password field shows no value")
-        self.assertIn("AXStaticText", osa.calls[0][4], "a display or status line can be read")
-        self.assertIn("Date.now() < stop", osa.calls[0][4], "a huge window gives a partial list, not osascript's 60 s timeout")
+        with mock.patch.object(macos_desktop, "process_id", return_value=42), \
+                mock.patch.object(macos_desktop.macos_ax, "locked", return_value=False), \
+                mock.patch.object(macos_desktop.macos_ax, "controls", return_value=rows) as read:
+            self.assertEqual(Macos(Osascript()).controls("Finder", limit=5), rows)
+        read.assert_called_once_with(42, 0, 5)
 
-    def test_waking_an_app_that_is_not_running_does_nothing(self):
+    def test_an_app_that_is_not_running_is_said_so(self):
         with mock.patch.object(macos_desktop.subprocess, "run", return_value=SimpleNamespace(stdout="")), \
-                mock.patch.object(macos_desktop.time, "sleep") as sleep:
-            macos_desktop.wake("Nothing")
-        sleep.assert_not_called()
+                self.assertRaisesRegex(control.ControlUnavailable, "no running app"):
+            macos_desktop.process_id("Nothing")
 
-    def test_press_sends_the_name_as_data_and_a_value_only_for_a_field(self):
-        osa = Osascript()
-        mac = Macos(osa)
-        mac.press("Finder", "Save", "AXButton")
-        mac.press("Notes", "Title", value="it's $(x)")
-        first, second = (json.loads(call[5]) for call in osa.calls)
-        self.assertEqual(first, {"app": "Finder", "name": "Save", "role": "AXButton", "index": 0, "value": None})
-        self.assertEqual(second["value"], "it's $(x)")
-        self.assertNotIn("$(x)", osa.calls[1][4], "text from the model is data, never part of the code")
+    def test_press_presses_sets_a_value_and_says_what_is_wrong(self):
+        ax = macos_desktop.macos_ax
+        mac = Macos(Osascript())
+        with mock.patch.object(macos_desktop, "process_id", return_value=42), \
+                mock.patch.object(ax, "locked", return_value=False), \
+                mock.patch.object(ax, "find", return_value="element") as find, \
+                mock.patch.object(ax, "press", return_value=True) as press, \
+                mock.patch.object(ax, "set_value", return_value=True) as set_value, \
+                mock.patch.object(ax, "is_secret", return_value=False) as secret:
+            mac.press("Finder", "Save", "AXButton")
+            find.assert_called_once_with(42, "Save", "AXButton", 0)
+            press.assert_called_once_with("element")
+            mac.press("Notes", "Title", value="it's $(x)")
+            set_value.assert_called_once_with("element", "it's $(x)")
+            secret.return_value = True
+            with self.assertRaisesRegex(control.ControlUnavailable, "password"):
+                mac.press("Notes", "Title", value="x")
+            find.return_value = None
+            with mock.patch.object(ax, "controls", return_value=[{"name": "All Clear", "role": "AXButton"}]), \
+                    self.assertRaisesRegex(control.ControlUnavailable, "list the controls.*All Clear"):
+                mac.press("Finder", "x")
         with self.assertRaises(control.ControlUnavailable):
             mac.press("Finder", "  ")
-
-    def test_a_missing_or_secret_control_says_what_to_do(self):
-        for stderr, word in (("execution error: NOT_FOUND", "list the controls"),
-                             ("execution error: SECURE_FIELD", "password")):
-            with self.subTest(stderr=stderr), self.assertRaises(control.ControlUnavailable) as caught:
-                Macos(Osascript(stderr=stderr, code=1)).press("Finder", "x")
-            self.assertIn(word, str(caught.exception))
 
     def test_open_menu_raise_and_front_carry_what_they_need(self):
         osa = Osascript(stdout="Notes\n")

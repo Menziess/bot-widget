@@ -287,13 +287,32 @@ def _computer(action: str):
 
     def run(arguments):
         from botwidget.system.control import ControlUnavailable, desktop, perform
+        def shown() -> list:
+            """What the window says: checking a press then takes no step of its own."""
+            read = getattr(desktop.backend, "controls", None) if action == "press" else None
+            if read is None:
+                return []
+            return [row["value"] for row in read(str(arguments.get("app") or "")) if row["role"] == "AXStaticText"]
+
         try:
+            try:
+                before = shown()
+            except ControlUnavailable:
+                before = []  # the press itself says what is wrong
             perform(desktop, action, arguments, approved=True)
-            state = getattr(desktop.backend, "front_state", None)
+            said = shown()
+            # After a press that changed nothing, the window in front is left out: it differs as soon as the user
+            # moves on, and the loop guard would take the same useless press for progress.
+            state = None if said and said == before else getattr(desktop.backend, "front_state", None)
             front = state() if state else None
         except ControlUnavailable as error:
             raise ToolError(str(error)) from error
-        return f"ok. In front now: {front[0]}" + (f", window '{front[1]}'" if front[1] else "") if front else "ok"
+        text = f"ok. In front now: {front[0]}" + (f", window '{front[1]}'" if front[1] else "") if front else "ok"
+        if said:
+            text += f". Text in {arguments.get('app')} now, top to bottom (the newest is usually the last): {' | '.join(said)}"
+            if said == before:
+                text += ". None of it changed"
+        return text
 
     return run
 
@@ -301,9 +320,11 @@ def _computer(action: str):
 def _computer_tools() -> list[Tool]:
     """Pointer, keyboard and moving the widget. Each one asks in the approval bubble."""
     point = {"x": {"type": "integer"}, "y": {"type": "integer"}}
+    target = {"app": {"type": "string", "description": "The app it is meant for; refused when another is in front."}}
     return [
         Tool("computer_click", "Click at a screen position. Needs Accept. One click only.",
-             {"type": "object", "properties": {**point, "button": {"type": "string"}}, "required": ["x", "y"]},
+             {"type": "object", "properties": {**point, "button": {"type": "string"}, **target},
+              "required": ["x", "y", "app"]},
              _computer("click"), writes=True,
              short_description="Click at a screen position. Needs Accept."),
         Tool("computer_scroll", "Scroll by a number of steps. Needs Accept.",
@@ -312,26 +333,29 @@ def _computer_tools() -> list[Tool]:
              _computer("scroll"), writes=True,
              short_description="Scroll by dx, dy steps. Needs Accept."),
         Tool("computer_type", "Type text at the focus. Needs Accept. Does not press Enter.",
-             {"type": "object", "properties": {"text": {"type": "string"}}, "required": ["text"]},
+             {"type": "object", "properties": {"text": {"type": "string"}, **target}, "required": ["text", "app"]},
              _computer("type_text"), writes=True,
              short_description="Type text at the current focus. Needs Accept."),
         Tool("computer_key", "Press a key combination such as ctrl+a. Needs Accept.",
-             {"type": "object", "properties": {"combo": {"type": "string"}}, "required": ["combo"]},
+             {"type": "object", "properties": {"combo": {"type": "string"}, **target}, "required": ["combo", "app"]},
              _computer("key"), writes=True,
              short_description="Press a key combination like ctrl+a. Needs Accept."),
         Tool("computer_drag", "Drag from one point to another. Needs Accept.",
-             {"type": "object", "properties": {**point, "to_x": {"type": "integer"}, "to_y": {"type": "integer"}},
-              "required": ["x", "y", "to_x", "to_y"]},
+             {"type": "object", "properties": {**point, "to_x": {"type": "integer"}, "to_y": {"type": "integer"}, **target},
+              "required": ["x", "y", "to_x", "to_y", "app"]},
              _computer("drag"), writes=True,
              short_description="Drag from (x,y) to (to_x,to_y). Needs Accept."),
         Tool("computer_press", "macOS only. Press a button, checkbox, link or menu button of an app by its name as the "
              "accessibility tool lists it with app set, or put value into a text field. Prefer this over "
-             "computer_click: no guessed coordinates. Needs Accept.",
-             {"type": "object", "properties": {"app": {"type": "string"}, "name": {"type": "string"},
+             "computer_click and computer_key: no guessed coordinates, and the user can keep working. Give every "
+             "control to press in names, in order, in one call. The answer shows the window's text, top to bottom. "
+             "Needs Accept.",
+             {"type": "object", "properties": {"app": {"type": "string"},
+                                               "names": {"type": "array", "items": {"type": "string"}},
                                                "role": {"type": "string"}, "value": {"type": "string"}},
-              "required": ["app", "name"]},
+              "required": ["app", "names"]},
              _computer("press"), writes=True,
-             short_description="Press a control by name, or set a text field. macOS. Needs Accept."),
+             short_description="Press controls by name, in order, or set a text field. macOS. Needs Accept."),
         Tool("computer_open", "macOS only. Start an app by name, or open a file in it (path). Needs Accept.",
              {"type": "object", "properties": {"app": {"type": "string"}, "path": {"type": "string"}},
               "required": ["app"]},

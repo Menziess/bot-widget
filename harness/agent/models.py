@@ -5,6 +5,7 @@ Only the standard library is used, so the agent starts with nothing but python a
 """
 
 import json
+import re
 import socket
 import time
 import urllib.error
@@ -88,6 +89,21 @@ def _json_complete(text: str) -> bool:
     return True
 
 
+EFFORTS = ("none", "minimal", "low", "medium", "high", "xhigh", "max")
+
+
+def _nearest_effort(wanted: str, refusal: str) -> str:
+    """The level to ask for after a refusal that names the levels it takes: the highest one not above what was asked,
+    else the lowest. Leaving the field off let a model think at its own maximum, for minutes on one step. Empty when the
+    refusal names none."""
+    _, found, listed = refusal.partition("supported levels:")
+    levels = [level for level in EFFORTS if found and re.search(rf"\b{level}\b", listed.split('"')[0])]
+    if not levels or wanted not in EFFORTS:
+        return ""
+    below = [level for level in levels if EFFORTS.index(level) <= EFFORTS.index(wanted)]
+    return below[-1] if below else levels[0]
+
+
 def _completion_limits(env) -> tuple[str, int]:
     """reasoning_effort and max_completion_tokens. Empty and 0 are left off the request.
 
@@ -153,7 +169,7 @@ class ChatCompletions:
         low = detail.lower()
         dropped = False
         if self.reasoning and "reasoning_effort" in low:
-            self.reasoning = ""
+            self.reasoning = _nearest_effort(self.reasoning, low)
             dropped = True
         if self.max_completion_tokens and "max_completion_tokens" in low:
             self.max_completion_tokens = 0
