@@ -21,10 +21,10 @@ def shown(conn) -> str:
 class FoldedBubble(unittest.TestCase):
     """Should fold chunks the way the bubble stores them."""
 
-    def test_a_doubled_sentinel_reads_as_notformenotforme_until_it_is_folded(self):
-        """Should show why the bubble used to end in notformenotforme, and not after the fold."""
+    def test_a_doubled_sentinel_shows_in_the_bubble_until_it_is_folded(self):
+        """Should show a doubled sentinel as it is, and not after the fold."""
         raw = "available in this chat.not_for_menot_for_me"
-        self.assertIn("notformenotforme", plain_text(raw).replace(" ", ""))
+        self.assertIn("not_for_menot_for_me", plain_text(raw))
         messages = []
         _append_message(messages, "bot", "available in this chat.", fold=True)
         _append_message(messages, "bot", "not_for_me", fold=True)

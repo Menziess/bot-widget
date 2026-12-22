@@ -15,8 +15,7 @@ import json
 import os
 import re
 
-# A skill ending the model wrote as words. The bubble's italic markdown eats `_for_`, so
-# not_for_me twice, glued, reads as notformenotforme. wait_for_user is the same kind of leak.
+# A skill ending the model wrote as words, also twice and glued: not_for_menot_for_me. wait_for_user is the same kind of leak.
 # A name cut short (not_for) is the same leak.
 _LEAK = re.compile(
     r"(?:not_for(?:_me)?|NOT_FOR(?:_ME)?|notforme|wait_for(?:_user)?|WAIT_FOR(?:_USER)?|waitforuser)+$"

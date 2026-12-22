@@ -85,11 +85,12 @@ class Reply:
     def __init__(self, broken=False):
         self.broken = broken
         self.closed = False
+        self.fp = self.raw = self._sock = self  # the socket under an HTTPResponse
 
-    def close(self):
+    def shutdown(self, how):
         self.closed = True
         if self.broken:
-            raise RuntimeError("socket")
+            raise OSError("socket")
 
 
 class Conn:

@@ -370,6 +370,8 @@ class AcpTurns(unittest.TestCase):
         link.send("slow down")
         self.assertTrue(wait_for(lambda: link.chat()["activity"].startswith("step")))
         link.cancel()
+        shown = link.chat()
+        self.assertEqual((shown["turn"], shown["activity"]), (False, ""), "stopped at once, before the agent is")
         self.assertTrue(wait_for(lambda: not link.active()))
         self.assertEqual(link.note(), "Cancelled.")
 

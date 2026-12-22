@@ -15,6 +15,7 @@ import inspect
 import json
 import os
 import platform
+import socket
 import sqlite3
 import threading
 import time
@@ -533,9 +534,11 @@ class LeanAgent:
             stop.set()
         if reply := self._replies.get(session_id):
             try:
-                reply.close()  # unblocks the reading thread between chunks
-            except Exception:
-                pass
+                # Not close(): it waits for the reading thread's lock, so it held the whole agent until the model's
+                # next chunk. A shutdown ends that read at once and the server stops generating.
+                reply.fp.raw._sock.shutdown(socket.SHUT_RDWR)
+            except (AttributeError, OSError):
+                pass  # already closed
         if queue := self._queues.get(session_id):
             queue.put_nowait(("cancelled", ""))
 

@@ -702,6 +702,9 @@ class FaceWindow(QWidget):
             self.bubble.mark_stop_sent()
             self._stopped = True
             self.link.cancel()
+            # Now, not when the agent has wound down: the busy animations end with the click.
+            self._asked = False
+            self._sync_bubble(self._latest(), force=True)
 
     def _on_update_dot(self, point) -> bool:
         """Is this point on the blue arrow that says newer code is out?"""

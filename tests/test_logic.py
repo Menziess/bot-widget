@@ -92,6 +92,7 @@ class Markdown(unittest.TestCase):
 
     def test_inline_styles(self):
         self.assertEqual(markdown.md_inline("plain"), [("plain", "")])
+        self.assertEqual(markdown.md_inline("call_what_ever a__b__c"), [("call_what_ever a__b__c", "")])
         self.assertEqual(markdown.md_inline("**bold**"), [("bold", "b")])
         self.assertEqual(markdown.md_inline("*italic*"), [("italic", "i")])
         self.assertEqual(markdown.md_inline("`code`"), [("code", "code")])

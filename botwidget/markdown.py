@@ -8,7 +8,7 @@ from botwidget.theme import BUBBLE_CODE_LINES, BUBBLE_FONT, MD_HEAD_SIZE
 from harness.agent.jobs import is_background_notice
 
 MD_INLINE_RE = re.compile(
-    r"(\*\*.+?\*\*|__.+?__|`[^`]+?`|\*[^*\s][^*]*?\*|_[^_\s][^_]*?_"
+    r"(\*\*.+?\*\*|(?<!\w)__.+?__(?!\w)|`[^`]+?`|\*[^*\s][^*]*?\*|(?<!\w)_[^_\s][^_]*?_(?!\w)"
     r"|\[[^\]]+?\]\((?:[^()\s]|\([^()\s]*\))*\)"
     r"|https?://[^\s<>\"'`]+)"
     r"|(?:[A-Za-z]:\\\\|~/|/home/|/usr/)[^\s<>\"'`]*[.](?:png|jpg|jpeg|gif|webp|bmp|svg|ico|pdf|txt|md|csv|log|py|js|ts|html|css|sh|bat|exe|dll|dylib|so|mp4|avi|mov|mkv|mp3|wav|flac|zip|tar|gz|7z|rar|dmg|deb|rpm|appimage|appx|msi|apk)"

@@ -255,6 +255,7 @@ class AcpLink:
         self._tool = False  # a tool is running: the last thing the agent said was a tool, not a thought
         self._tool_name = ""  # which one, for the line under the face
         self._waking = False  # the model is still loading for this turn
+        self._halted = False  # the user stopped this turn: nothing of it shows as busy while it winds down
         self._live = False  # the last thing that came was a word of the answer: the chat shows while it is written
         self.jobs_finished = 0  # counts up when a background job ends, so the face can react to the change
         self._said = False  # did this turn put any text in the bubble
@@ -321,7 +322,7 @@ class AcpLink:
             if self._sending:
                 return False, "still answering the last message"
             self._sending = True
-            self._live = False
+            self._halted = self._live = False
             self._note = ""
             self.failed = ""
             self.messages.append({"role": "user", "text": text})
@@ -338,11 +339,17 @@ class AcpLink:
         """The conversation so far, one line of activity, and any approval that waits."""
         with self._lock:
             messages = [dict(message) for message in self.messages]
-            return {"messages": messages, "activity": SELF_EDIT_NOTE if self.self_editing else self._activity, "failed": self.failed,
-                    "turn": self._sending or self._followup, "approvals": self._approval_rows(),
-                    "live": self._live and (self._sending or self._followup),
-                    "waking": (self._sending or self._followup) and (self._waking or self._activity.startswith("Waking")),
-                    "tool": self._tool_name if self._tool and (self._sending or self._followup) else ""}
+            busy = self._running()
+            activity = "" if self._halted else self._activity
+            return {"messages": messages, "activity": SELF_EDIT_NOTE if self.self_editing else activity, "failed": self.failed,
+                    "turn": busy, "approvals": self._approval_rows(),
+                    "live": self._live and busy,
+                    "waking": busy and (self._waking or activity.startswith("Waking")),
+                    "tool": self._tool_name if self._tool and busy else ""}
+
+    def _running(self) -> bool:
+        """A turn to show as busy: one is under way and the user has not stopped it. Call with the lock held."""
+        return (self._sending or self._followup) and not self._halted
 
     def available_commands(self) -> tuple:
         """Skill commands the agent advertised, as (name, description). Empty until an update arrives."""
@@ -443,10 +450,12 @@ class AcpLink:
     def cancel(self) -> None:
         """Stop the turn that is answering. Starting up is not a turn: a cancel then would end the next one."""
         with self._lock:
-            sending = self._sending
-        if not sending or self._client is None:
-            return
-        asyncio.run_coroutine_threadsafe(self._client.cancel(), self._loop)
+            if not (self._sending or self._followup):
+                return
+            self._halted, self._live = True, False
+        self._changed()
+        if self._client is not None:
+            asyncio.run_coroutine_threadsafe(self._client.cancel(), self._loop)
 
     def interrupt(self) -> None:
         """Decline what waits for an answer and stop the turn, so a new message can go out."""
@@ -521,6 +530,10 @@ class AcpLink:
         epoch = self._epoch
         try:
             client = await self._ensure()
+            with self._lock:
+                if self._halted and epoch == self._epoch:  # stopped while the agent was starting
+                    self._activity, self._note, self._sending = "", "Cancelled.", False
+                    return
             turn = await client.prompt(text)
         except Exception as error:
             with self._lock:
@@ -724,7 +737,7 @@ class AcpLink:
                 _append_message(self._history, role, update.text, fold=role == "bot", message_id=update.message_id)
                 return
             # A lone space is a piece of the thought: without it "November 26" read "November26".
-            running = self._sending or self._followup  # a late thought after the turn ended would leave the cloud up for good
+            running = self._running()  # a late thought after the turn ended would leave the cloud up for good
             if update.kind == "thought" and not running:
                 pass
             elif update.kind == "thought" and (update.text.strip() or (self._thought and update.text)):
@@ -758,6 +771,8 @@ class AcpLink:
                             self._job_line = ""
                     if update.extra.get("followup") is not None:
                         self._followup = bool(update.extra.get("followup"))
+                        if self._followup:
+                            self._halted = False
                         self._live = False
                         if not self._followup:
                             # A turn the agent started itself (a finished job) ends here; nothing else clears its thought.
@@ -794,7 +809,7 @@ class AcpLink:
                         _append_message(self.messages, "bot", update.text, fold=True, message_id=update.message_id)
                 self._live = bool(update.text)
                 wake = True
-            elif update.kind == "text" and update.text:
+            elif update.kind == "text" and update.text and not self._halted:
                 self._tool = False
                 self._thought = ""
                 self._said = True
