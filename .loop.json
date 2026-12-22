@@ -2,5 +2,6 @@
   "backlog": "roadmap/08-backlog.md",
   "test": "python -m unittest discover -s tests -t .",
   "lint": "uvx ruff check .",
-  "model": "llamacpp/local"
+  "model": "llamacpp/local",
+  "host": "linux"
 }
