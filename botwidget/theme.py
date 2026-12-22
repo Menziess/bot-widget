@@ -62,7 +62,7 @@ PAD_SVG = 18
 PAD_BODY = 8  # the field's distance from the bubble's edge
 PAD_PANEL_X = 9  # the field's own padding and border, so messages start where typed words do
 PAD_PANEL_Y = 8
-PAD_BUSY_Y = 4  # the busy marker of a cloud, which has no panel to see
+PAD_BUSY_Y = 0  # the busy marker of a cloud is the light on its edge: it takes no room
 GAP_PANEL = 8
 # The arrow that says there are earlier messages: a slim strip that sits close to the message below it.
 MORE_PAD = 2
@@ -101,7 +101,7 @@ SHADOW_ALPHA = 0.24
 # Line heights in the bubble (bubble.py line_height): gap, rule, busy marker, and per-line padding.
 LINE_GAP_H = 10
 LINE_RULE_H = 14
-LINE_BUSY_H = 6
+LINE_BUSY_H = 0
 LINE_CODE_PAD = 12
 LINE_TEXT_PAD = 10
 # Bubble layout constants (bubble_layout.py): sizing for layout calculations and small UI text.

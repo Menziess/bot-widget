@@ -12,6 +12,7 @@ from acp.schema import AgentMessageChunk, TextContentBlock
 from harness.agent import agent as agent_module
 from harness.agent.agent import LeanAgent
 from harness.agent.tools import Tool
+from tests.answers import on_screen
 from tests.test_h7_diffs import ScriptModel, _Conn
 
 
@@ -38,7 +39,7 @@ class Steps(unittest.IsolatedAsyncioTestCase):
                              lambda a: self.pings.append(a) or "pong"))
         opened = await agent.new_session(cwd=folder)
         await agent.prompt(opened.session_id, [TextContentBlock(type="text", text="go")])
-        text = "".join(u.content.text for _s, u in conn.updates if isinstance(u, AgentMessageChunk))
+        text = on_screen(u for _s, u in conn.updates)
         return agent, model, text
 
     def test_default_is_one_hundred(self):
@@ -61,10 +62,10 @@ class Steps(unittest.IsolatedAsyncioTestCase):
         self.assertIn("same arguments 3 times in a row", text)
 
     async def test_two_calls_alternating_stop_the_run(self):
-        scripts = [[("tool_calls", [_call(i, n=i % 2)]), ("finish", "tool_calls")] for i in range(12)]
+        scripts = [[("tool_calls", [_call(i, n=i % 2)]), ("finish", "tool_calls")] for i in range(20)]
         _agent, _model, text = await self._run(scripts)
-        self.assertEqual(len(self.pings), 7)  # six calls before the cycle trips, one on the nudge step
-        self.assertIn("came back round 3 times", text)
+        self.assertEqual(len(self.pings), 13)  # two new, ten with nothing new, one on the nudge step
+        self.assertIn("without anything new", text)
 
     async def test_a_model_failure_while_the_summary_runs_is_tried_again_after_it(self):
         import asyncio
@@ -97,7 +98,7 @@ class Steps(unittest.IsolatedAsyncioTestCase):
         agent._summary_task = asyncio.ensure_future(summary())
         with mock.patch("harness.agent.context.SUMMARY_WAIT_S", 0.05):
             await agent.prompt(opened.session_id, [TextContentBlock(type="text", text="go")])
-        text = "".join(u.content.text for _s, u in conn.updates if isinstance(u, AgentMessageChunk))
+        text = on_screen(u for _s, u in conn.updates)
         self.assertEqual(order, ["request", "summary done", "request"])
         self.assertIn("fine", text)
 
@@ -129,6 +130,15 @@ class Steps(unittest.IsolatedAsyncioTestCase):
         self.assertEqual([text for text, _id in chunks][0], "I will look into it.")
         self.assertTrue(all(mid for _text, mid in chunks), "every piece says which message it belongs to")
         self.assertEqual(len({mid for _text, mid in chunks}), 2, "the answer and the notice are two messages")
+
+    async def test_words_go_out_as_they_come_and_progress_is_taken_back(self):
+        scripts = [[("text", "Let me "), ("text", "look."), ("tool_calls", [_call(0, n=1)]), ("finish", "tool_calls")],
+                   [("text", "All "), ("text", "done."), ("finish", "stop")]]
+        _agent, _model, text = await self._run(scripts)
+        sent = [(u.content.text, bool((u.field_meta or {}).get("replace")))
+                for _s, u in self.conn.updates if isinstance(u, AgentMessageChunk)]
+        self.assertEqual(sent, [("Let me ", False), ("look.", False), ("", True), ("All ", False), ("done.", False)])
+        self.assertEqual(text, "All done.")
 
     async def test_different_arguments_do_not_count_as_a_loop(self):
         scripts = [[("tool_calls", [_call(0, n=1)]), ("finish", "tool_calls")],

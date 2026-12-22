@@ -174,6 +174,8 @@ class AcpClient:
             event = Update(kind={"agent_thought_chunk": "thought", "agent_message_chunk": "text",
                                  "user_message_chunk": "user"}[kind], text=_text_of(update.content),
                           message_id=getattr(update, "message_id", None) or "")
+            if (getattr(update, "field_meta", None) or {}).get("replace"):
+                event.extra["replace"] = True
         elif kind in ("tool_call", "tool_call_update"):
             title = getattr(update, "title", "") or ""
             # H6 fix: on tool_call_update, do not re-emit the same title as a new tool line

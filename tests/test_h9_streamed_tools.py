@@ -16,6 +16,7 @@ from unittest import mock
 
 from harness.agent.agent import LeanAgent
 from harness.agent.models import ChatCompletions
+from tests.answers import on_screen
 from tests.test_h7_diffs import _Conn
 
 
@@ -127,9 +128,7 @@ class StreamedToolCall(unittest.IsolatedAsyncioTestCase):
         self.assertLess(starts[0], self.server.usage_sent[0])
         self.assertGreaterEqual(len(self.server.requests), 2)
         self.assertIn("bay data", json.dumps(self.server.requests[-1]))  # the result went back to the model
-        chunks = [update.content.text for _session, update in conn.updates
-                  if getattr(update, "session_update", "") == "agent_message_chunk"]
-        self.assertEqual("".join(chunks), "Bay 4 is free.")
+        self.assertEqual(on_screen(update for _session, update in conn.updates), "Bay 4 is free.")
         self.assertEqual(response.stop_reason, "end_turn")
 
 

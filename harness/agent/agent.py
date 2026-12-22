@@ -59,7 +59,7 @@ from harness.agent.workspace import (
     shell_segments,
     shell_texts,
 )
-from harness.stream_text import fold_chunk, note_raw
+from harness.stream_text import fold_chunk, note_raw, silent_nudge
 
 MAX_STEPS = 100  # default for HARNESS_MAX_STEPS: a tool loop that never settles must still end the turn
 TOOL_WRITE_STUB = 120  # characters of a spilled tool result the session keeps at write time; the whole output stays in the spill file
@@ -172,6 +172,33 @@ def _env_int(name: str, default: int) -> int:
         return int(os.environ.get(name) or default)
     except ValueError:
         return default
+
+
+class LiveAnswer:
+    """The answer of one turn, as one message that is written while the model writes it. Every piece goes through
+    one stage. Words that turn out to be progress are taken back."""
+
+    def __init__(self, agent, session_id: str, endings):
+        self.agent, self.session_id, self.endings = agent, session_id, endings
+        self.message_id = uuid.uuid4().hex
+        self.text = ""
+        self.first = 0.0  # when the first word went out, not the first event
+
+    async def add(self, value: str, new_step: bool) -> None:
+        new = fold_chunk(self.text, value, None, self.endings, new_step)
+        if new == self.text:
+            return
+        old, self.text = self.text, new
+        self.first = self.first or time.monotonic()
+        replace = not new.startswith(old)
+        await self.agent._chunk(self.session_id, "agent", new if replace else new[len(old):], self.message_id, replace)
+
+    async def back(self, text: str) -> None:
+        if self.text == text:
+            return
+        self.text = text
+        self.first = self.first if text else 0.0
+        await self.agent._chunk(self.session_id, "agent", text, self.message_id, True)
 
 
 class LeanAgent:
@@ -622,9 +649,6 @@ class LeanAgent:
         loop = LoopDetector(_env_int("HARNESS_LOOP_REPEATS", LOOP_REPEATS), _env_int("HARNESS_SEARCH_STEPS", SEARCH_STEPS),
                             _env_int("HARNESS_FAIL_STEPS", FAIL_STEPS))
         started = time.monotonic()
-        first = 0.0
-        answer = []
-        shown = ""
         usage = {"prompt_tokens": 0, "completion_tokens": 0, "cached_tokens": 0}
         cancelled = False
         steps = 0
@@ -632,25 +656,10 @@ class LeanAgent:
         max_steps = max(_env_int("HARNESS_MAX_STEPS", MAX_STEPS), 1)
         progress: list[list[str]] = []
         notice = ""
-        answer_id = uuid.uuid4().hex
+        answer = LiveAnswer(self, session_id, SKILL_ENDINGS if skill_on else ())
         await self._wait_for_summary()
         self._stream_idle.clear()
         self._streaming = True
-
-        async def say(chunks: list[str], tool_names: set[str] | None = None) -> None:
-            """The answer: what the closing step said, as one message. Everything before it was progress. Every piece
-            goes through one stage."""
-            nonlocal shown, first
-            for index, value in enumerate(chunks):
-                new = fold_chunk(shown, value, tool_names, SKILL_ENDINGS if skill_on else (), index == 0)
-                if new == shown:
-                    continue
-                extra = new[len(shown):] if new.startswith(shown) else new
-                shown = new
-                if extra:
-                    first = first or time.monotonic()  # the first word, not the first event
-                    answer.append(extra)
-                    await self._chunk(session_id, "agent", extra, answer_id)
 
         try:
             if not self._checked and hasattr(self.model, "ready"):
@@ -661,7 +670,9 @@ class LeanAgent:
             await self._usage(session_id, store)
             for _step in range(max_steps):
                 steps += 1
-                step = await self._step_or_retry_stall(session_id, store, messages, usage, governor.nudged, required)
+                mark = answer.text  # what stays on screen if this step turns out to be progress
+                step = await self._step_or_retry_stall(session_id, store, messages, usage, answer, governor.nudged,
+                                                       required)
                 required = ""
                 cancelled = cancelled or step.cancelled
                 last = {"finish": step.finish, "calls": len(step.calls), "thought_chars": step.thought_chars,
@@ -671,16 +682,14 @@ class LeanAgent:
                     verdict = _verdict(turn, governor, loop, step, [])
                     if verdict.action == "nudge":
                         nudge = verdict.nudge
-                        if nudge.keeps_text:
-                            await say(step.chunks)
-                        else:
+                        if not nudge.keeps_text:
+                            await answer.back(mark)
                             await self._chunk(session_id, "thought", step.text)
                         if step.text.strip():
                             messages.append({"role": "assistant", "content": step.text})
                         messages.append({"role": "user", "content": nudge.code})
                         required = nudge.tool  # asked for one tool: the next request has to call it
                         continue
-                    await say(step.chunks)
                     break
                 turn.called |= step.tool_names
                 if step.tool_names & CHECKERS:
@@ -689,8 +698,10 @@ class LeanAgent:
                     turn.unchecked = True
                 ending = [name for name in step.tool_names if name in SKILL_ENDINGS] if skill_on else []
                 if ending:
-                    await say(step.chunks, step.tool_names)  # the skill's closing words come with its closing call
+                    if silent_nudge(step.tool_names):  # else the skill's closing words come with its closing call
+                        await answer.back(mark)
                 else:
+                    await answer.back(mark)
                     progress.append(step.chunks)
                     await self._chunk(session_id, "thought", step.text)
                 messages.append({"role": "assistant", "content": "", "tool_calls": step.calls})
@@ -737,8 +748,9 @@ class LeanAgent:
                     notice = (f"I stopped after {max_steps} steps in one turn. Say continue and I will "
                               "carry on from here.")
                     last["step_limit"] = max_steps
-            if not answer and progress and not cancelled:
-                await say(progress[-1])  # no closing message: the last thing said is all there is to show
+            if not answer.text and progress and not cancelled:
+                for index, value in enumerate(progress[-1]):  # no closing message: the last thing said is all there is
+                    await answer.add(value, index == 0)
             if notice:
                 await self._chunk(session_id, "agent", notice, uuid.uuid4().hex)
         except ModelError as error:
@@ -776,28 +788,30 @@ class LeanAgent:
                         messages = context.build(store, self.bot, model=self.model, workspace=self._workspace,
                                                  tools=self.tools.specs(turn))
                         # Retry once.
-                        step = await self._step_or_retry_stall(session_id, store, messages, usage, governor.nudged, required)
+                        mark = answer.text
+                        step = await self._step_or_retry_stall(session_id, store, messages, usage, answer,
+                                                               governor.nudged, required)
                         cancelled = cancelled or step.cancelled
                         last = {"finish": step.finish, "calls": len(step.calls), "thought_chars": step.thought_chars,
                                 "text_tail": step.text[-200:], "condensed": True}
                         if not step.cancelled and not step.calls:
                             nudge = governor.review(turn, step)
                             if not nudge:
-                                await say(step.chunks)
                                 # Condensation succeeded: skip the refusal return below,
                                 # fall through to the normal cleanup after `finally`.
                                 self._streaming = False
                                 self._stream_idle.set()
                                 cancelled = cancelled or session_id in self._cancelled
                                 self._cancelled.discard(session_id)
-                                said = "".join(answer)
+                                said = answer.text
                                 if said:
                                     store.add("bot", said)
                                 if notice:
                                     store.add("bot", notice)
                                 self._record_turn(store, said=said, cancelled=cancelled, started=started,
-                                                  first=first, steps=steps, last=last, usage=usage, messages=messages)
+                                                  first=answer.first, steps=steps, last=last, usage=usage, messages=messages)
                                 return PromptResponse(stop_reason="cancelled" if cancelled else "end_turn")
+                        await answer.back(mark)
                         await self._abandon_pending(step)  # the retried step is not executed here; its reads are dropped
                     except Exception:
                         # Condensation failed; fall through to refusal.
@@ -811,12 +825,12 @@ class LeanAgent:
             self._stream_idle.set()
         cancelled = cancelled or session_id in self._cancelled
         self._cancelled.discard(session_id)
-        said = "".join(answer)
+        said = answer.text
         if said:
             store.add("bot", said)
         if notice:
             store.add("bot", notice)
-        self._record_turn(store, said=said, cancelled=cancelled, started=started, first=first, steps=steps, last=last,
+        self._record_turn(store, said=said, cancelled=cancelled, started=started, first=answer.first, steps=steps, last=last,
                           usage=usage, messages=messages)
         return PromptResponse(stop_reason="cancelled" if cancelled else "end_turn")
 
@@ -1855,27 +1869,29 @@ class LeanAgent:
             self._replies.pop(session_id, None)
 
     async def _step_or_retry_stall(self, session_id: str, store: SessionStore, messages: list, usage: dict,
+                                   answer: "LiveAnswer",
                                    nudged: bool, tool: str = "") -> Step:
         """One step; a silent model gets exactly one more try before the error goes on. So does a failure while the
         background summary is still asking the same server: both share its memory, so the retry waits for the summary."""
         try:
-            return await self._step(session_id, store, messages, usage, nudged, tool)
+            return await self._step(session_id, store, messages, usage, answer, nudged, tool)
         except ModelError as error:
             task = self._summary_task
             if not str(error).startswith("The model sent no data"):
                 if task is None or task.done():
                     raise
                 await asyncio.wait({task})
-        return await self._step(session_id, store, messages, usage, nudged, tool)
+        return await self._step(session_id, store, messages, usage, answer, nudged, tool)
 
-    async def _step(self, session_id: str, store: SessionStore, messages: list, usage: dict, nudged: bool,
-                    tool: str = "") -> Step:
-        """One request to the model, read to its end. The reasoning goes out as it comes; the rest is kept, because
-        whether the text is the answer or only progress depends on what else the step did.
+    async def _step(self, session_id: str, store: SessionStore, messages: list, usage: dict,
+                    answer: "LiveAnswer", nudged: bool, tool: str = "") -> Step:
+        """One request to the model, read to its end. Reasoning and words go out as they come. Whether the words were
+        the answer or only progress depends on what else the step did, so the caller takes progress back.
 
         A read-only call whose arguments are already whole starts at once, while the model is still
         streaming; the step keeps the tasks, so the results are collected when the step ends."""
         step = Step()
+        mark = answer.text
         note_raw({"source": "model", "kind": "nudge" if nudged else "step"})
         try:
             async for kind, value in self._events(session_id, messages, tool):
@@ -1900,8 +1916,11 @@ class LeanAgent:
                     await self._chunk(session_id, "thought", value)
                 elif kind == "text":
                     note_raw({"source": "model", "kind": "text", "text": value})
+                    await answer.add(value, not step.chunks)
                     step.chunks.append(value)
-        except BaseException:
+        except BaseException as error:
+            if isinstance(error, ModelError):
+                await answer.back(mark)  # a failed step is tried again, or refused: its half answer goes
             await self._abandon_pending(step)  # a stream that died mid-step must not leave reads behind
             raise
         return step
@@ -1928,12 +1947,15 @@ class LeanAgent:
             task.cancel()
         await asyncio.gather(*tasks, return_exceptions=True)
 
-    async def _chunk(self, session_id: str, role: str, text: str, message_id: str | None = None) -> None:
-        if not text or self.conn is None:
+    async def _chunk(self, session_id: str, role: str, text: str, message_id: str | None = None,
+                     replace: bool = False) -> None:
+        """One piece of a message. With replace it is not a piece but all the message says now; "" takes it back."""
+        if not (text or replace) or self.conn is None:
             return
         content = TextContentBlock(type="text", text=text)
         if role == "agent":
-            update = AgentMessageChunk(session_update="agent_message_chunk", content=content, message_id=message_id)
+            update = AgentMessageChunk(session_update="agent_message_chunk", content=content, message_id=message_id,
+                                       field_meta={"replace": True} if replace else None)
         elif role == "user":
             update = UserMessageChunk(session_update="user_message_chunk", content=content, message_id=message_id)
         else:

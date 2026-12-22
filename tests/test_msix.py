@@ -17,6 +17,16 @@ sys.path.insert(0, os.path.join(os.path.dirname(os.path.dirname(os.path.abspath(
 import build
 import msix
 
+
+def setUpModule():
+    """The assets are drawn with whatever Qt application exists. A bare one would be left behind, and the next test
+    that makes a window would abort."""
+    global _app
+    os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
+    from PySide6.QtWidgets import QApplication
+    _app = QApplication.instance() or QApplication([])
+
+
 # Namespace URIs used in the manifest
 _NS = {
     "": "http://schemas.microsoft.com/appx/manifest/foundation/windows10",

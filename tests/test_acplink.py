@@ -684,7 +684,8 @@ class AcpFace(unittest.TestCase):
             self.assertIs(window.link, window.acp)
             self.assertIsNone(window.grok)
             self.assertIsNone(window.hermes)
-            self.assertEqual(window._latest(), {"messages": [], "activity": "", "failed": "", "turn": False, "approvals": [], "tool": ""})
+            self.assertEqual(window._latest(), {"messages": [], "activity": "", "failed": "", "turn": False, "approvals": [],
+                                              "tool": "", "live": False})
 
 
 class LoopClosed(unittest.TestCase):

@@ -17,6 +17,7 @@ from pathlib import Path
 from harness.acp_client import AcpClient
 from harness.agent import context
 from harness.agent.store import SessionStore
+from tests.answers import on_screen
 from tests.fake_model import FakeModel
 
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
@@ -305,9 +306,9 @@ class Turns(unittest.IsolatedAsyncioTestCase):
             await client.start()
             turn = await client.prompt("read config.yaml and tell me the port")
         self.assertEqual(turn.stop_reason, "end_turn")
-        shown = "".join(update.text for update in turn.updates if update.kind == "text")
+        shown = on_screen(turn.updates)
         self.assertIn("8081", shown, "the answer quotes the port")
-        self.assertNotIn("I read the configuration file.", shown, "the unquoted answer never reaches the user")
+        self.assertNotIn("I read the configuration file.", shown, "the unquoted answer does not stay on screen")
         self.assertEqual(len(self.model.requests), 3, "one nudge, then the quoted answer ends the turn")
 
     async def test_a_turn_cut_off_by_a_restart_is_offered_again_and_answered_without_a_second_user_line(self):

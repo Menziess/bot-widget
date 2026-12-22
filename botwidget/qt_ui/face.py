@@ -374,6 +374,7 @@ class FaceWindow(QWidget):
         self._asked = False  # a message went out: the next answer is its reply
         self._asked_at = 0.0  # when, as a time since the epoch
         self._tool = ""  # the tool that runs now, named under the face
+        self._live_shown = False  # the answer being written has been on screen
         self._think_quiet = False  # the cloud closed itself: a new thought does not open it again
         # You just sent something: the cloud stays empty, also with the pointer on it, until the pointer has
         # left and comes back, or you click the face. Only then do the thought and the field open.
@@ -1704,7 +1705,14 @@ class FaceWindow(QWidget):
             self._depth = 1
         # A bubble you are reading or scrolling is not swapped for the cloud by a new thought.
         reading = not force and self._reading()
-        pending = self._show_think() and not self._answer_view and not reading
+        # An answer being written shows as the chat, word by word, unless you put the bubble away meanwhile.
+        live = bool(chat.get("live")) and not reading
+        if not chat.get("live"):
+            self._live_shown = False
+        elif self._live_shown and not self.bubble.isVisible() and getattr(self.bubble, "_closed_because", "") in (
+                "unpin", "focus_elsewhere", "click_away"):
+            live = False
+        pending = self._show_think() and not self._answer_view and not reading and not live
         # Clear _asked so the conversation can appear even when the bot's answer
         # has the same text as the last one (so _answer_pending never fires).
         if self._asked and self.link and self.link.stopped:
@@ -1713,7 +1721,7 @@ class FaceWindow(QWidget):
             if self.acp:
                 show_now = True  # the failure is the reply; the first look must not treat it as old news
         spoken = bool(stored) and stored[-1].get("role") == "bot" and bool((stored[-1].get("text") or "").strip())
-        if self.acp and self._asked and not self._sending and not self._outbox.items and not self._queue and (
+        if self.acp and self._asked and not chat.get("live") and not self._sending and not self._outbox.items and not self._queue and (
                 spoken or (not self.acp.active() and not self._working)):
             # Words are already in, or the turn ended before this look. The busy cloud must not hide them.
             show_now = True
@@ -1736,7 +1744,7 @@ class FaceWindow(QWidget):
                     self.bubble.close_bubble("sent")  # at once, also with the pointer on it: it is the user's own send
                 self._place_thinking()
                 return
-            blocks = [role_panel("bot")] + thought_blocks(chat.get("activity") or "")
+            blocks = [role_panel("bot")] + (thought_blocks(chat.get("activity") or "") or thought_blocks("Thinking..."))
             blocks += self._attention_blocks()
             blocks += self._confirm_blocks()
             blocks += self._relay_status_blocks()
@@ -1759,14 +1767,15 @@ class FaceWindow(QWidget):
         if self._asked and self.link and self.link.stopped:
             self._asked = False
         # Do not clear _asked here: keep the busy cloud showing until an answer arrives or _answer_pending clears it.
-        if (self._working or self._sending or self._outbox.items or self._asked) and not (self.pinned or self._answer_view or reading or show_now):
+        if (self._working or self._sending or self._outbox.items or self._asked) and not (self.pinned or self._answer_view or reading or show_now or live):
             # The cloud closed itself. The chat stays away until this turn is over.
             return
         blocks = self._chat_blocks(messages, greet=force or self.pinned)
         text = block_text(blocks)
         older, self._loading_older = self._loading_older, False
         first, self._seeded = not self._seeded, True
-        if first and not force and not self.pinned and not show_now:
+        self._live_shown = self._live_shown or live
+        if first and not force and not self.pinned and not show_now and not live:
             # The conversation as it was when the widget started is old news: only what comes after opens the bubble.
             self._shown_text = text
             self._prepare_bubble(blocks)

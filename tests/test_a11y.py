@@ -10,6 +10,7 @@ from botwidget.system import a11y
 from harness.agent.agent import LeanAgent
 from harness.agent.context import SYSTEM
 from harness.agent.tools import Tools, accessibility_text
+from tests.answers import on_screen
 from tests.test_harness_direct import Block, Conn, ScriptModel
 
 
@@ -271,7 +272,7 @@ class AccessibilityTool(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(agent.stores[session].tool_results()[-1]["name"], "about_me")
         self.assertEqual(model.required, ["", "about_me", ""], "after the nudge the model has to call it, then it is free")
 
-    async def test_a_line_written_before_the_accessibility_call_is_never_shown(self):
+    async def test_a_line_written_before_the_accessibility_call_is_taken_back(self):
         """The model guesses the result before it has it ("No applications matched"); only the tool's list counts."""
         guess = [("text", "No applications found."),
                  ("tool_calls", [{"id": "a1", "function": {"name": "accessibility", "arguments": json.dumps({})}}]),
@@ -286,8 +287,7 @@ class AccessibilityTool(unittest.IsolatedAsyncioTestCase):
         with mock.patch("botwidget.system.a11y.accessibility", return_value={"available": True, "reason": "AT-SPI", "platform": "linux"}), \
                 mock.patch("botwidget.system.a11y.application_names", return_value=["botwidget"]):
             await agent.prompt(session, [Block("Which applications are open on my desktop?")])
-        shown = "".join(u.content.text for _s, u in conn.updates
-                        if getattr(u, "session_update", "") == "agent_message_chunk")
+        shown = on_screen(u for _s, u in conn.updates)
         self.assertEqual(shown, "Open: botwidget.")
 
     async def test_a_correct_accessibility_call_is_one_answer_with_no_nudge(self):

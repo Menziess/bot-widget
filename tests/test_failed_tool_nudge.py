@@ -8,6 +8,7 @@ import unittest
 from unittest import mock
 
 from harness.agent.agent import LeanAgent
+from tests.answers import on_screen
 from tests.test_harness_direct import Block, Conn, ScriptModel
 
 
@@ -36,11 +37,10 @@ class FailedTool(unittest.IsolatedAsyncioTestCase):
         with mock.patch.dict(os.environ, {"HARNESS_WORKSPACE": folder}):
             session = (await agent.new_session(cwd=folder)).session_id
             await agent.prompt(session, [Block(ask)])
-        shown = "".join(update.content.text for _s, update in conn.updates
-                        if getattr(update, "session_update", "") == "agent_message_chunk")
+        shown = on_screen(update for _s, update in conn.updates)
         return model, shown
 
-    async def test_an_answer_from_memory_after_a_failed_read_is_nudged_and_never_shown(self):
+    async def test_an_answer_from_memory_after_a_failed_read_is_nudged_and_taken_back(self):
         model, shown = await self.run_turn([
             [call("read_file", path="nope.txt"), ("finish", "tool_calls")],
             [("text", "The file contains: hello."), ("finish", "stop")],

@@ -10,15 +10,12 @@ from unittest import mock
 from botwidget.acplink import _append_message
 from botwidget.markdown import plain_text
 from harness.agent.agent import LeanAgent
+from tests.answers import on_screen
 from tests.test_h7_diffs import ScriptModel, _Conn
 
 
 def shown(conn) -> str:
-    parts = []
-    for _session, update in conn.updates:
-        if getattr(update, "session_update", "") == "agent_message_chunk":
-            parts.append(update.content.text)
-    return "".join(parts)
+    return on_screen(update for _session, update in conn.updates)
 
 
 class FoldedBubble(unittest.TestCase):

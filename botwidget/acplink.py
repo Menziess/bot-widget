@@ -254,6 +254,7 @@ class AcpLink:
         self._job_line = ""  # the command still running; a bare count is not shown
         self._tool = False  # a tool is running: the last thing the agent said was a tool, not a thought
         self._tool_name = ""  # which one, for the line under the face
+        self._live = False  # the last thing that came was a word of the answer: the chat shows while it is written
         self.jobs_finished = 0  # counts up when a background job ends, so the face can react to the change
         self._said = False  # did this turn put any text in the bubble
         self._loading = False  # replaying a stored session: that text goes in front of the new message
@@ -295,6 +296,7 @@ class AcpLink:
             resume = self._interrupted and not self._sending
             if resume:
                 self._sending = True
+                self._live = False
                 self._said = False
                 self._activity = "Picking up where it stopped…"
         if resume:
@@ -318,6 +320,7 @@ class AcpLink:
             if self._sending:
                 return False, "still answering the last message"
             self._sending = True
+            self._live = False
             self._note = ""
             self.failed = ""
             self.messages.append({"role": "user", "text": text})
@@ -336,6 +339,7 @@ class AcpLink:
             messages = [dict(message) for message in self.messages]
             return {"messages": messages, "activity": SELF_EDIT_NOTE if self.self_editing else self._activity, "failed": self.failed,
                     "turn": self._sending or self._followup, "approvals": self._approval_rows(),
+                    "live": self._live and (self._sending or self._followup),
                     "tool": self._tool_name if self._tool and (self._sending or self._followup) else ""}
 
     def available_commands(self) -> tuple:
@@ -722,14 +726,14 @@ class AcpLink:
             if update.kind == "thought" and not running:
                 pass
             elif update.kind == "thought" and (update.text.strip() or (self._thought and update.text)):
-                self._tool = False
+                self._tool = self._live = False
                 self._thought += update.text
                 self._activity = _bubble_line(self._thought)
             elif update.kind == "tool" and not running:
                 pass
             elif update.kind == "tool":
                 # The cloud holds thoughts only; what tool runs is told by its name under the face.
-                self._tool = True
+                self._tool, self._live = True, False
                 self._thought = ""
                 named = re.match(r"\w+", update.text or "")  # an update of a running call has no title
                 if named:
@@ -750,6 +754,7 @@ class AcpLink:
                             self._job_line = ""
                     if update.extra.get("followup") is not None:
                         self._followup = bool(update.extra.get("followup"))
+                        self._live = False
                         if not self._followup:
                             # A turn the agent started itself (a finished job) ends here; nothing else clears its thought.
                             self._activity = self._thought = ""
@@ -772,14 +777,26 @@ class AcpLink:
             elif update.kind == "user" and update.text and not is_background_notice(update.text):
                 self.messages.append({"role": "user", "text": update.text})
                 wake = True
+            elif update.kind == "text" and update.extra.get("replace"):
+                for index in range(len(self.messages) - 1, -1, -1):
+                    if self.messages[index].get("id") == update.message_id:
+                        if update.text:
+                            self.messages[index]["text"] = update.text
+                        else:
+                            del self.messages[index]
+                        break
+                else:
+                    if update.text:
+                        _append_message(self.messages, "bot", update.text, fold=True, message_id=update.message_id)
+                self._live = bool(update.text)
+                wake = True
             elif update.kind == "text" and update.text:
                 self._tool = False
                 self._thought = ""
                 self._said = True
                 note_raw({"source": "acp", "kind": "text", "text": update.text})
                 _append_message(self.messages, "bot", update.text, fold=True, message_id=update.message_id)
-                if self._followup:
-                    wake = True
+                self._live = wake = True
         if tool:
             from botwidget.dev import note_tool
             note_tool(True)

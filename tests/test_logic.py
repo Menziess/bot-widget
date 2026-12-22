@@ -19,6 +19,7 @@ import time
 import unittest
 import unittest.mock
 from pathlib import Path
+from unittest import mock
 
 sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 from botwidget import (
@@ -1312,6 +1313,38 @@ class WordByWord(unittest.TestCase):
             bubble_window._tick_reveal()
         self.assertEqual(unseen(), [])
         self.assertEqual(bubble_window._doc.document().size(), size)
+
+
+class LiveAnswerInTheBubble(unittest.TestCase):
+    """Should show an answer as the chat while it is written, and take back what was not the answer."""
+
+    @classmethod
+    def setUpClass(cls):
+        WordByWord.setUpClass.__func__(cls)
+
+    def test_a_replaced_message_is_set_or_removed_and_the_chat_is_live_only_while_it_has_words(self):
+        from botwidget.acplink import AcpLink
+        from harness.acp_client import Update
+
+        link = AcpLink("unused-agent", face="t")
+        link._sending = True
+        link._updated(Update("text", "Let me", "a"))
+        self.assertEqual((link.chat()["live"], link.chat()["messages"][-1]["text"]), (True, "Let me"))
+        link._updated(Update("text", "", "a", {"replace": True}))
+        self.assertEqual((link.chat()["live"], link.chat()["messages"]), (False, []))
+        link._updated(Update("text", "Done", "a"))
+        link._updated(Update("text", "Done.", "a", {"replace": True}))
+        self.assertEqual([m["text"] for m in link.chat()["messages"]], ["Done."])
+
+    def test_the_chat_opens_while_the_answer_is_still_being_written(self):
+        window = self.face.FaceWindow("t", "Test", spot=(300, 400))
+        self.addCleanup(window.close)
+        self.addCleanup(window.bubble.hide)
+        messages = [{"role": "user", "text": "hi"}, {"role": "bot", "text": "Half an"}]
+        with mock.patch("botwidget.qt_ui.face.openbot_installed", return_value=True):
+            window._sync_bubble({"messages": messages, "activity": "", "turn": True, "live": True})
+        self.assertEqual(window.bubble.kind, "say")
+        self.assertIn("Half an", window.bubble._doc.toPlainText())
 
 
 class BubbleScroll(unittest.TestCase):
