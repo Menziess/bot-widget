@@ -264,6 +264,8 @@ DESTRUCTIVE = ("bot-remove", "connection-remove", "memory-forget", "vault-delete
 
 UPDATE_HIDE_S = 30  # a restart that has not come by now failed
 UPDATE_WATCH_MS = 500
+UPDATE_REFUSED = "Local changes are in the way."
+UPDATE_REFUSED_S = 4
 
 
 class Faces(QObject):
@@ -453,28 +455,34 @@ class Faces(QObject):
         """The user chose to update: pull what is new, then restart the way the OS starts the widget at login. The
         restart is a program of its own, because it stops this one."""
         self._updating = True
+        # Who pressed the button, to answer there when it fails; nobody when it updates by itself.
+        asker = [face for face in self.faces.values() if face._menu_page is not None and face.bubble.isVisible()]
         # Gone at once, so the press is seen to work; _unhide brings the windows back if no restart follows.
         self._hidden = [window for window in QApplication.topLevelWidgets() if window.isVisible()]
         self._hidden_until = time.monotonic() + UPDATE_HIDE_S
         for window in self._hidden:
             window.hide()
         threading.Thread(target=self._update_code, daemon=True).start()
-        QTimer.singleShot(UPDATE_WATCH_MS, self._unhide)
+        QTimer.singleShot(UPDATE_WATCH_MS, lambda: self._unhide(asker))
 
-    def _unhide(self):
+    def _unhide(self, asker=()):
         """The pull failed, or the restart never came: show what was put away, with the error on the settings page."""
         if self._updating and time.monotonic() < self._hidden_until:
-            QTimer.singleShot(UPDATE_WATCH_MS, self._unhide)
+            QTimer.singleShot(UPDATE_WATCH_MS, lambda: self._unhide(asker))
             return
         self._updating = False
         hidden, self._hidden = self._hidden, []
         for window in hidden:
             window.show()
+        if asker and self.code_update_error:
+            for face in asker:
+                face.say_briefly(self.code_update_error, UPDATE_REFUSED_S)
+                face.react("reset")  # its head shake
 
     def _update_code(self):
         root = startup.PACKAGE_ROOT
         if checkout.behind(root) and not checkout.pull(root):
-            self.code_update_error = "Could not update: this checkout has changes of its own or is not on main."
+            self.code_update_error = UPDATE_REFUSED
             self._updating = False
             return
         self.code_update_error = ""

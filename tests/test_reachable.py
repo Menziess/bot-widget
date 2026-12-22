@@ -1518,6 +1518,12 @@ class MenuAndCatcher(unittest.TestCase):
                 mock.patch.object(faces, "faces", {"a": mock.Mock(idle=lambda: True)}):
             faces._update_tick()
             update_code.assert_called_once()  # nobody is: it updates by itself
+        asker = mock.Mock()
+        faces.code_update_error = "Local changes are in the way."
+        faces._unhide([asker])
+        asker.say_briefly.assert_called_once_with("Local changes are in the way.", mock.ANY)
+        asker.react.assert_called_once_with("reset")  # it shakes its head
+        faces.code_update_error = ""
         faces.code_update = False
         with mock.patch("botwidget.qt_ui.faces.updates.newer_release", return_value={"tag": "v9"}), \
                 mock.patch("botwidget.qt_ui.faces.startup.from_checkout", return_value=False), \

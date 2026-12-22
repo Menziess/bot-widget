@@ -553,12 +553,18 @@ class FaceWindow(QWidget):
         self.update()
 
     def _mask_arc(self):
-        """Only the painted bot takes clicks while it sits on the arc. The square around it does not."""
+        """Only the painted bot takes clicks while it sits on the arc. The square around it does not.
+        The mask also clips the paint, so the corners where the arrow and dots sit stay in it."""
         pixmap = getattr(self, "_pixmap", None)
         key = (self.width(), pixmap.cacheKey()) if pixmap is not None else None
         if key is not None and not pixmap.isNull() and key != getattr(self, "_arc_mask_key", None):
             self._arc_mask_key = key  # a new mask on every frame of a glide makes the window server redo the shape
-            self.setMask(hit_region(pixmap, self.width(), self.height()))
+            region = hit_region(pixmap, self.width(), self.height())
+            side = DOT_SIZE + 4
+            right, bottom = self.width() - side, self.height() - side
+            for x, y in ((0, 0), (right, 0), (right, bottom)):
+                region += QRect(x, y, side, side)
+            self.setMask(region)
 
     def paintEvent(self, _event):
         painter = QPainter(self)
@@ -1619,9 +1625,19 @@ class FaceWindow(QWidget):
         """A short explanation on first start: starting at login can be turned off in Settings."""
         text = (f"Hi, I'm {self.bot_name}. I'll start whenever you log in. "
                 "You can switch that off in Settings: right-click me.")
-        self._welcome_until = time.monotonic() + WELCOME_S
+        self.say_briefly(text, WELCOME_S)
+
+    def say_briefly(self, text: str, seconds: float):
+        """Words of the widget's own in place of whatever the bubble shows, gone again after this long."""
+        self.unpin()
+        self._welcome_until = time.monotonic() + seconds  # a poll must not lay the chat over it
         self._shown_text = text
         self.bubble.show_blocks(conversation_blocks([{"role": "bot", "text": text}], self.bot_name), "say")
+        QTimer.singleShot(int(seconds * 1000), lambda: self._unsay(text))
+
+    def _unsay(self, text: str):
+        if self._shown_text == text and self._menu_page is None and not self.pinned:
+            self.bubble.close_bubble("unpin")
 
     def _hint_blocks(self) -> list:
         text = ("Hey! I'm a face without a bot yet. Type **/bots** and choose **New bot** to add one of your own, "

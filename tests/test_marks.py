@@ -136,6 +136,9 @@ class UpdateDot(unittest.TestCase):
         window.faces = mock.Mock(code_update=True)
         self.assertTrue(window._on_update_dot(QPoint(5, 5)))
         self.assertFalse(window._on_update_dot(QPoint(50, 50)))
+        window._arc_mask_key = None
+        window._mask_arc()
+        self.assertTrue(window.mask().contains(QPoint(9, 1)), "the arc mask does not cut off the arrow")
 
         def press(x, y):
             return QMouseEvent(QMouseEvent.MouseButtonPress, QPointF(x, y), QPointF(x, y), Qt.LeftButton,
