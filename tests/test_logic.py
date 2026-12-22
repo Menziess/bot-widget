@@ -2380,18 +2380,18 @@ class BubbleHover(unittest.TestCase):
         self.window._animate()
         bubble = self.window.bubble
         self.assertIsNotNone(bubble._growth)
-        full = (bubble.width(), bubble.height())
+        full = (bubble.card().width(), bubble.card().height())
         self.assertLess(bubble.windowOpacity(), 1.0, "it fades in")
         bubble._growth_step(0.0)
-        near_face = (bubble.x(), bubble.y())
-        self.assertEqual((bubble.width(), bubble.height()), full, "the text does not wrap again while it opens")
+        near_face = (bubble.card().x(), bubble.card().y())
+        self.assertEqual((bubble.card().width(), bubble.card().height()), full, "the text does not wrap again while it opens")
         self.assertTrue(bubble._entry.isVisibleTo(bubble), "the field is there from the first frame")
         deadline = time.monotonic() + 3
         while bubble._growth is not None and time.monotonic() < deadline:
             self.app.processEvents()
         self.assertIsNone(bubble._growth)
-        self.assertEqual((bubble.width(), bubble.height()), full)
-        self.assertNotEqual((bubble.x(), bubble.y()), near_face, "it came from the face")
+        self.assertEqual((bubble.card().width(), bubble.card().height()), full)
+        self.assertNotEqual((bubble.card().x(), bubble.card().y()), near_face, "it came from the face")
         self.assertEqual(bubble.windowOpacity(), 1.0)
 
     def test_a_bubble_near_the_top_edge_picks_its_side_for_its_final_size(self):
@@ -3522,8 +3522,12 @@ class BubbleHover(unittest.TestCase):
                     bubble.close_bubble("refresh")
 
     def window_holds(self, bubble, when=""):
-        """While a shrink is pending the window still covers the old area (and the card); else it is the card."""
+        """While a shrink is pending the window still covers the old area (and the card), and a growing card
+        has room around it; else the window is the card."""
         held = bubble.holding_area()
+        if held is None and bubble._growth is not None:
+            self.assertTrue(bubble.frameGeometry().contains(bubble.card()), f"the card sticks out {when}")
+            return
         if held is None:
             if bubble.isVisible():
                 self.assertEqual(bubble.frameGeometry(), bubble.card(), f"a window bigger than its card {when}")

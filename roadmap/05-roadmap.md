@@ -306,6 +306,10 @@ Open, tests first, each through the normal KEEP/DROP gate:
 - **Versioned memory** (small). Memory files live under git, and each memory links the session it came from, so a failure from last week can be reproduced with the memory that was loaded then. Today each memory is one JSON line in the bot's data directory (`harness/agent/memory.py`), with an id, scope, topic, text and timestamp, and no session link. Why: the paper keeps memory as files and versions what the agent loads, because the same request can behave differently after memory changes. Tests: a written memory records its source session id; checking out an older memory file restores that text; a memory with no session id is refused.
 - **Idempotent side effects after restart or timeout** (medium). Each action has an id, and the supervisor checks whether that id is already done before it restarts or rolls back. Why: an always-on run can be restarted after a timeout, and a side effect that already happened must not run again. The teacher-loop supervisor already restarts `--dev` and resets the checkout to the last good commit when health fails (06-teacher-loop.md). Tests: a second restart with the same action id does not repeat the side effect; an id with no receipt still runs; a rollback does not re-run an id that finished.
 
+### Black edge on a growing bubble on Linux, 2026-12-22
+
+Owner finding: on Linux under XWayland a black edge shows where the bubble grows or moves. First step built: while the bubble grows, the window has room for the first and last size from the start (`_growth_room`), so it is not resized at every frame. On all platforms, so they behave the same. Not yet checked by eye. An open bubble that grows still resizes once. If the edge is still seen: give the window a fixed size and set only its input shape to the bubble, so it is never resized while visible. No benchmark: the harness and model path are unchanged.
+
 ## Where to start (historical)
 
 The spike in phase 0 costs the least and answers the largest unknown, which is how well existing agents behave through ACP. Everything after it depends on that answer.

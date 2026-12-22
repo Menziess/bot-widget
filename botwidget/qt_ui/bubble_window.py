@@ -506,6 +506,7 @@ class Growth:
     def __init__(self, width: int, height: int, added: int = 0, opening: bool = False):
         self.width, self.height, self.added, self.opening = width, height, added, opening
         self.progress = 0.0
+        self.room = None  # QRect the window covers for the whole growth, see _growth_room
 
 
 class OlderScroll(QScrollArea):
@@ -1146,6 +1147,7 @@ class BubbleWindow(QWidget):
     def _fit_window(self):
         card = self.card()
         area = card.united(self._held) if self._held is not None else card
+        area = area.united(self._growth_room())
         if self.geometry() != area:
             self.setGeometry(area)
         self._card.move(card.topLeft() - area.topLeft())
@@ -1155,10 +1157,33 @@ class BubbleWindow(QWidget):
             # go with it, or it stays behind as a second, smaller bubble.
             glass.update(self, card, area, self._glass_mask)
 
+    def _growth_room(self) -> QRect:
+        """A screen can show the new part of a resized window before it is painted (a black edge on X11). So
+        while the bubble grows, the window has room for its first and last size from the start, and only the card
+        moves inside it."""
+        growth = self._growth
+        if growth is None or not self.kind:
+            return QRect()
+        if growth.room is not None:
+            return growth.room
+        room = QRect(self.card())
+        sizes = ((room.width(), room.height()), self._final_size())
+        for progress, (width, height) in enumerate(sizes):
+            tx, ty, tip = self._goal((width, height))
+            if growth.opening:
+                toward_x, toward_y = OPEN_TOWARD.get(tip[1], (0, 0))
+                tx += toward_x * OPEN_SLIDE * (1 - progress)
+                ty += toward_y * OPEN_SLIDE * (1 - progress)
+            spot = QRect(int(tx), int(ty), width, height)
+            room = spot if progress == 0 and not self.isVisible() else room.united(spot)
+        if self.isVisible():
+            growth.room = room  # before that the card is not where it opens yet
+        return room
+
     def _shape(self, area: QRect, card: QRect):
         """A held area takes no clicks meant for a face: those spots are cut out of the window."""
         region = QRegion()
-        if self._held is not None:
+        if area != card:
             faces = getattr(getattr(self.face, "faces", None), "faces", None) or {}
             for face in {id(f): f for f in [self.face, *faces.values()]}.values():
                 if not face.isVisible():
