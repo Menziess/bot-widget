@@ -215,6 +215,22 @@ class ChatCompletions:
         except OSError:
             pass
 
+    def loading(self, timeout: float = 2.0) -> bool:
+        """Whether the next request first has to wait for the model to load: the server says it sleeps, is loading or
+        has not loaded it, or it stays quiet (a proxy holds the connection until the model is up). Asking wakes nothing."""
+        root = self.base_url[:-3] if self.base_url.endswith("/v1") else self.base_url
+        query = urllib.parse.urlencode({"model": self.model, "autoload": "false"})
+        try:
+            with open_url(urllib.request.Request(f"{root}/props?{query}", headers=self._headers()),
+                          timeout=timeout) as reply:
+                return json.loads(reply.read()).get("is_sleeping") is True
+        except urllib.error.HTTPError as error:
+            return error.code == 503 or "not loaded" in error.read().decode(errors="replace")
+        except (urllib.error.URLError, OSError) as error:
+            return isinstance(getattr(error, "reason", error), TimeoutError)
+        except (ValueError, AttributeError):
+            return False  # not a llama.cpp server
+
     def _missing(self, reason, error: BaseException | None = None) -> None:
         # strerror is "Connection refused". str(reason) is the long "[Errno 111] ..." line.
         detail = "Connection refused" if isinstance(reason, ConnectionRefusedError) else (

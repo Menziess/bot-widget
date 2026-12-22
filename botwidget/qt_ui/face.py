@@ -146,6 +146,7 @@ DRAG_RESTACK_S = 0.25
 # How long a warning line stays under the chat.
 REFRESH_NOTE_S = 8.0
 THINKING_TEXT = "Thinking"
+WAKING_TEXT = "Waking"  # the model is still loading
 WATCHING_TEXT = "Watching"  # while you select what to screenshot
 THINKING_FONT = 11  # quieter than the bubble's 15
 THINKING_PAD_X = 8
@@ -374,6 +375,7 @@ class FaceWindow(QWidget):
         self._asked = False  # a message went out: the next answer is its reply
         self._asked_at = 0.0  # when, as a time since the epoch
         self._tool = ""  # the tool that runs now, named under the face
+        self._waking = False  # the model is still loading
         self._live_shown = False  # the answer being written has been on screen
         self._think_quiet = False  # the cloud closed itself: a new thought does not open it again
         # You just sent something: the cloud stays empty, also with the pointer on it, until the pointer has
@@ -617,7 +619,8 @@ class FaceWindow(QWidget):
         show = self.isVisible() and (watching or (
             self._busy() and not self._has_attention() and not self._thinking_cloud_open()))
         if show:
-            row.set_text(WATCHING_TEXT if watching else self._tool.replace("_", " ").capitalize() or THINKING_TEXT)
+            row.set_text(WATCHING_TEXT if watching else self._tool.replace("_", " ").capitalize()
+                         or (WAKING_TEXT if self._waking else THINKING_TEXT))
             row.place()
             if not row.isVisible():
                 row.show()
@@ -1628,6 +1631,7 @@ class FaceWindow(QWidget):
         self._working = bool(chat.get("activity")) or self._has_attention() or bool(chat.get("turn"))
         self._waiting = bool(chat.get("waiting"))
         self._tool = chat.get("tool") or ""
+        self._waking = bool(chat.get("waking"))
         # OpenBot: the last turn failed (a spent provider, say). The face shows it like Grok Bot offline.
         self._failed_note = chat.get("failed") or ""
         if self._asked and self._failed_note and not self._working and self._failed_since_asked(chat.get("failed_at")):
@@ -1744,7 +1748,8 @@ class FaceWindow(QWidget):
                     self.bubble.close_bubble("sent")  # at once, also with the pointer on it: it is the user's own send
                 self._place_thinking()
                 return
-            blocks = [role_panel("bot")] + (thought_blocks(chat.get("activity") or "") or thought_blocks("Thinking..."))
+            blocks = [role_panel("bot")] + (thought_blocks(chat.get("activity") or "") or thought_blocks(
+                "Waking..." if chat.get("waking") else "Thinking..."))
             blocks += self._attention_blocks()
             blocks += self._confirm_blocks()
             blocks += self._relay_status_blocks()

@@ -77,7 +77,7 @@ class ThinkingRowUnderWorkingFace(unittest.TestCase):
             if widget is face or not widget.isVisible():
                 continue
             text = widget.text() if callable(getattr(widget, "text", None)) else ""
-            if text not in ("Thinking", "Watching"):
+            if text not in ("Thinking", "Waking", "Watching"):
                 continue
             if widget.parent() is face or getattr(widget, "face", None) is face:
                 found.append(widget)
@@ -106,6 +106,13 @@ class ThinkingRowUnderWorkingFace(unittest.TestCase):
     def test_should_hide_the_row_when_the_face_is_idle(self):
         self._work(self.window, False)
         self.assertEqual(self._rows(self.window), [])
+
+    def test_should_say_waking_while_the_model_loads(self):
+        face = self.window
+        face._sync_bubble({"messages": [], "activity": "reading", "waking": True})
+        self.assertEqual([row.text() for row in self._rows(face)], ["Waking"])
+        self._work(face, True)
+        self.assertEqual([row.text() for row in self._rows(face)], ["Thinking"])
 
     def test_should_say_watching_from_the_start_of_screenshot_mode_until_the_shot_is_taken(self):
         """Also when the bot is not working: the row is for the screenshot the user is making."""

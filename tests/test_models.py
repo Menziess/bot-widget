@@ -6,8 +6,11 @@ the adapter marks them: one mark on the last tool caches the whole tools array (
 
 import json
 import unittest
+import urllib.error
+from io import BytesIO
+from unittest import mock
 
-from harness.agent.models import AnthropicMessages
+from harness.agent.models import AnthropicMessages, ChatCompletions
 from tests.fake_anthropic import FakeAnthropic
 
 # Tool definitions like the agent sends: identical across turns, worth caching.
@@ -17,6 +20,21 @@ TOOLS = [{"type": "function",
           for name, description in (("read_file", "Read a file from the workspace."),
                                     ("write_file", "Write a file in the workspace, after asking."),
                                     ("search", "Search the workspace for a pattern."))]
+
+
+class ModelLoading(unittest.TestCase):
+    def test_should_tell_a_loading_model_from_a_loaded_one(self):
+        def refused(code, body):
+            return urllib.error.HTTPError("u", code, "no", {}, BytesIO(body))
+
+        model = ChatCompletions("http://127.0.0.1:1/v1", "local")
+        for answer, loading in ((BytesIO(b'{"is_sleeping": true}'), True), (BytesIO(b'{"is_sleeping": false}'), False),
+                                (BytesIO(b"<html>"), False), (TimeoutError(), True),
+                                (urllib.error.URLError(ConnectionRefusedError()), False),
+                                (refused(503, b"Loading model"), True), (refused(400, b"model is not loaded"), True),
+                                (refused(404, b"Not Found"), False)):
+            with self.subTest(answer=answer), mock.patch("harness.agent.models.open_url", side_effect=[answer]):
+                self.assertIs(model.loading(), loading)
 
 
 class ToolCacheMarks(unittest.TestCase):

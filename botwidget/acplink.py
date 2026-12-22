@@ -254,6 +254,7 @@ class AcpLink:
         self._job_line = ""  # the command still running; a bare count is not shown
         self._tool = False  # a tool is running: the last thing the agent said was a tool, not a thought
         self._tool_name = ""  # which one, for the line under the face
+        self._waking = False  # the model is still loading for this turn
         self._live = False  # the last thing that came was a word of the answer: the chat shows while it is written
         self.jobs_finished = 0  # counts up when a background job ends, so the face can react to the change
         self._said = False  # did this turn put any text in the bubble
@@ -340,6 +341,7 @@ class AcpLink:
             return {"messages": messages, "activity": SELF_EDIT_NOTE if self.self_editing else self._activity, "failed": self.failed,
                     "turn": self._sending or self._followup, "approvals": self._approval_rows(),
                     "live": self._live and (self._sending or self._followup),
+                    "waking": (self._sending or self._followup) and (self._waking or self._activity.startswith("Waking")),
                     "tool": self._tool_name if self._tool and (self._sending or self._followup) else ""}
 
     def available_commands(self) -> tuple:
@@ -743,6 +745,8 @@ class AcpLink:
                 tool = wake = True
             elif update.kind == "usage":
                 if update.extra.get("jobs_only"):
+                    if "waking" in update.extra:
+                        self._waking = bool(update.extra.get("waking"))
                     # A job count must not wipe the context meter.
                     if "job" in update.extra:
                         self._job_line = str(update.extra.get("job") or "")

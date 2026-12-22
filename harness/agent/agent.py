@@ -248,6 +248,7 @@ class LeanAgent:
         self._cancelled: set[str] = set()
         self._turns: set[str] = set()  # a session with a turn running: only then does a cancel mean anything
         self._checked = False  # the model server was reached once already
+        self._waking = False  # the bubble was told the model is loading
         self._stops: dict[str, threading.Event] = {}
         self._replies: dict[str, object] = {}
         self._queues: dict[str, asyncio.Queue] = {}
@@ -662,6 +663,8 @@ class LeanAgent:
         self._streaming = True
 
         try:
+            if hasattr(self.model, "loading") and await asyncio.to_thread(self.model.loading):
+                await self._set_waking(session_id, True)
             if not self._checked and hasattr(self.model, "ready"):
                 await asyncio.to_thread(self.model.ready)
                 self._checked = True
@@ -823,6 +826,7 @@ class LeanAgent:
         finally:
             self._streaming = False
             self._stream_idle.set()
+            await self._set_waking(session_id, False)
         cancelled = cancelled or session_id in self._cancelled
         self._cancelled.discard(session_id)
         said = answer.text
@@ -1047,6 +1051,15 @@ class LeanAgent:
         if loop is None or loop.is_closed():
             return
         asyncio.run_coroutine_threadsafe(self._jobs_ping(session, followup), loop)
+
+    async def _set_waking(self, session_id: str, waking: bool) -> None:
+        """Tell the bubble the model is still loading, so it does not say Thinking."""
+        if waking == self._waking or self.conn is None:
+            return
+        self._waking = waking
+        update = UsageUpdate(session_update="usage_update", used=0, size=0,
+                             field_meta={"jobs_only": True, "waking": waking})
+        await self.conn.session_update(session_id=session_id, update=update)
 
     async def _jobs_ping(self, session_id: str, followup: bool | None = None) -> None:
         """A small note for the bubble: how many jobs are running, and whether a result is being read."""
@@ -1895,6 +1908,7 @@ class LeanAgent:
         note_raw({"source": "model", "kind": "nudge" if nudged else "step"})
         try:
             async for kind, value in self._events(session_id, messages, tool):
+                await self._set_waking(session_id, False)  # the model answers, so it is loaded
                 if kind == "cancelled":
                     step.cancelled = True
                     break
