@@ -164,23 +164,19 @@ class CallsThatComeBackRound(unittest.TestCase):
         loop = LoopDetector(repeats)
         return [loop.check(step("", name), ["text"]) for name in names]
 
-    def test_two_calls_alternating_trip_on_the_sixth_step(self):
-        fired = self.fired(["read_file", "shell"] * 3)
-        self.assertEqual([bool(reasons) for reasons in fired], [False] * 5 + [True])
-        self.assertEqual((fired[-1][0].kind, fired[-1][0].subject), ("cycle", "2"))
-        self.assertIn("came back round 3 times", fired[-1][0].notice)
+    def test_a_round_of_any_length_trips_after_ten_steps_without_anything_new(self):
+        for length in (2, 10):
+            fired = self.fired([f"tool{n % length}" for n in range(length + 10)])
+            self.assertEqual([bool(reasons) for reasons in fired], [False] * (length + 9) + [True])
+            self.assertEqual(fired[-1][0].kind, "stale")
+        self.assertIn("10 steps in a row without anything new", fired[-1][0].notice)
 
-    def test_three_calls_in_turn_trip_on_the_ninth_step(self):
-        fired = self.fired(["read_file", "shell", "edit"] * 3)
-        self.assertEqual([bool(reasons) for reasons in fired], [False] * 8 + [True])
-
-    def test_a_shorter_alternation_or_a_different_call_in_between_does_not_trip(self):
-        self.assertEqual([bool(r) for r in self.fired(["read_file", "shell"] * 2)], [False] * 4)
-        names = ["read_file", "shell", "read_file", "shell", "read_file", "edit"]
-        self.assertEqual([bool(r) for r in self.fired(names)], [False] * 6)
+    def test_something_new_starts_the_count_again(self):
+        names = ["read_file", "shell"] * 5 + ["edit"] + ["read_file", "shell"] * 4
+        self.assertEqual([bool(r) for r in self.fired(names)], [False] * len(names))
 
     def test_zero_turns_it_off(self):
-        self.assertEqual([bool(r) for r in self.fired(["read_file", "shell"] * 4, repeats=0)], [False] * 8)
+        self.assertEqual([bool(r) for r in self.fired(["read_file", "shell"] * 8, repeats=0)], [False] * 16)
 
 
 class AFourthBudgetIsTrivial(unittest.TestCase):
@@ -207,9 +203,9 @@ class AFourthBudgetIsTrivial(unittest.TestCase):
 
 
 class DesktopInput(unittest.TestCase):
-    def test_pressing_the_same_button_three_times_is_input_and_twelve_times_is_a_loop(self):
+    def test_pressing_the_same_button_is_input_until_ten_presses_bring_nothing_new(self):
         press = Step(chunks=[""], calls=[{"id": "p", "function": {"name": "computer_press",
                                                                   "arguments": json.dumps({"name": "0"})}}])
         detector = LoopDetector(3)
-        fired = [bool(detector.check(press, ["ok. In front now: Calculator"])) for _ in range(12)]
-        self.assertEqual(fired, [False] * 11 + [True])
+        fired = [bool(detector.check(press, ["ok. In front now: Calculator"])) for _ in range(11)]
+        self.assertEqual(fired, [False] * 10 + [True])

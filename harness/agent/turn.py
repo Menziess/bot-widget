@@ -320,7 +320,7 @@ class Governor:
 class LoopReason(NamedTuple):
     """Why a step trips a budget: which one, what the loop is on, and the budget's size."""
 
-    kind: str  # "repeat", "cycle", "failed" or "search"
+    kind: str  # "repeat", "stale", "failed" or "search"
     subject: str  # the tool the repeat is on, the kind the failures are of, or "search"
     budget: int
 
@@ -329,9 +329,9 @@ class LoopReason(NamedTuple):
         if self.kind == "repeat":
             return (f"I stopped: I called {self.subject} with the same arguments {self.budget} times in a row "
                     "and that is not getting anywhere. Tell me what to try instead.")
-        if self.kind == "cycle":
-            return (f"I stopped: the same {self.subject} calls came back round {self.budget} times and that is not "
-                    "getting anywhere. Tell me what to try instead.")
+        if self.kind == "stale":
+            return (f"I stopped: {self.budget} steps in a row without anything new, so I am going in circles. "
+                    "Tell me what to try instead.")
         if self.kind == "failed":
             return (f"I stopped: {self.subject} failed {self.budget} times in a row, with different arguments "
                     "each time. Tell me what to try instead.")
@@ -339,17 +339,16 @@ class LoopReason(NamedTuple):
                 "try instead.")
 
 
-CYCLE_PERIOD = 3  # the longest run of calls that may come back round unchanged, as in read A, edit B, read A, edit B
-
-
-INPUT_REPEATS = 4  # repeats allowed for desktop input (computer_*) are this many times the budget
+# This many steps in a row that only repeat earlier calls with earlier results, in any order, is going in circles.
+STALE_STEPS = 10
 
 
 class LoopDetector:
     """One call per tool step: `check(step, results)` returns every budget that is over, in priority order.
 
     Each budget has its own size, one env var each: the same call with the same arguments and the same result this many times in a row
-    (HARNESS_LOOP_REPEATS; also the same two or three calls coming back round that many times), one kind of call failing this many times in a row (HARNESS_FAIL_STEPS), and too many
+    (HARNESS_LOOP_REPEATS, not for desktop input), STALE_STEPS steps without a new call or result (off with the repeat
+    budget), one kind of call failing this many times in a row (HARNESS_FAIL_STEPS), and too many
     search steps in a row (HARNESS_SEARCH_STEPS). Below 2, or 0 for the search budget, turns that budget off.
 
     One entry per step: the same call three times inside one answer is one step, not three in a row. A step in which
@@ -361,6 +360,8 @@ class LoopDetector:
         self.search_steps = search_steps
         self.fail_steps = fail_steps
         self.recent: list[str] = []
+        self.known: set[str] = set()
+        self.stale = 0
         self.kinds: list[str] = []
         self.searching = 0
         # Budget kinds already nudged this turn: each kind gets one nudge; the second trip of the same kind stops.
@@ -373,19 +374,17 @@ class LoopDetector:
         # pointer position after each move, a window list after each click), not a loop.
         self.recent.append("|".join(sorted({call_key(call) for call in step.calls})) + "=" + str(hash(tuple(map(str, results)))))
         name = (step.calls[-1].get("function") or {}).get("name") or "a tool" if step.calls else "a tool"
+        self.stale = self.stale + 1 if self.recent[-1] in self.known else 0
+        self.known.add(self.recent[-1])
         # Pressing the same button again is input, not a loop (1000 is three presses of 0 with the same answer each
-        # time): a step of desktop input gets a budget several times as long.
+        # time): desktop input only has the stale budget.
         acting = bool(step.calls) and all(((call.get("function") or {}).get("name") or "").startswith("computer_")
                                           for call in step.calls)
-        repeats = self.repeats * INPUT_REPEATS if acting and self.repeats > 1 else self.repeats
-        if repeats > 1 and len(self.recent) >= repeats and len(set(self.recent[-repeats:])) == 1:
+        repeats = self.repeats
+        if repeats > 1 and not acting and len(self.recent) >= repeats and len(set(self.recent[-repeats:])) == 1:
             reasons.append(LoopReason("repeat", name, repeats))
-        elif repeats > 1:
-            for period in range(2, CYCLE_PERIOD + 1):
-                tail = self.recent[-period * repeats:]
-                if len(tail) == period * repeats and tail == tail[:period] * repeats:
-                    reasons.append(LoopReason("cycle", str(period), repeats))
-                    break
+        elif repeats > 1 and self.stale >= STALE_STEPS:
+            reasons.append(LoopReason("stale", name, STALE_STEPS))
         if not step.calls or not all(str(result).startswith("The tool failed") for result in results):
             self.kinds.clear()
         else:
