@@ -1,7 +1,7 @@
 {
   "backlog": "roadmap/08-backlog.md",
-  "test": "python -m unittest discover -s tests -t .",
-  "lint": "uvx ruff check .",
+  "test": "QT_QPA_PLATFORM=offscreen .venv/bin/python -m unittest discover -s tests -t .",
+  "lint": "$HOME/.local/bin/uvx ruff check .",
   "model": "llamacpp/local",
   "host": "linux"
 }
