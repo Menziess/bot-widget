@@ -75,6 +75,24 @@ class DirectCdp(unittest.TestCase):
         states = [call[1]["expression"] for call in socket.calls if call[0] == "Runtime.evaluate"]
         self.assertEqual(states, ["document.readyState", "document.readyState"])
 
+    def test_console_errors_reload_with_a_hook_and_report_what_it_catches(self):
+        import json
+        socket = Scripted([
+            {},  # Page.addScriptToEvaluateOnNewDocument
+            {},  # Page.reload
+            {"result": {"value": "complete"}},  # wait_for_load
+            {"result": {"value": json.dumps([
+                {"kind": "error", "message": "SyntaxError: Invalid regular expression", "line": 348, "column": 9},
+                {"kind": "console", "message": "boom"},
+            ])}},
+        ])
+        errors = Cdp(socket).console_errors()
+        methods = [call[0] for call in socket.calls]
+        self.assertEqual(methods[:2], ["Page.addScriptToEvaluateOnNewDocument", "Page.reload"])
+        self.assertIn("window.onerror", socket.calls[0][1]["source"])
+        self.assertIn("error: SyntaxError: Invalid regular expression (line 348, column 9)", errors)
+        self.assertIn("console: boom", errors)
+
     def test_read_text_uses_inner_text(self):
         socket = Scripted([{"result": {"value": "Hello page"}}])
         self.assertEqual(Cdp(socket).read_text(), "Hello page")

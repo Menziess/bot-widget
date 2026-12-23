@@ -28,6 +28,7 @@ _TRIMMED = {
     "browser_tabs": "browser",
     "browser_read": "browser",
     "browser_act": "browser",
+    "browser_errors": "browser",
     "accessibility": "accessibility",
     **{f"computer_{action}": "computer"
        for action in ("click", "scroll", "type", "key", "drag", "window", "press", "open", "menu")},
@@ -166,9 +167,17 @@ def _in_tab(title: str, work):
 
 
 def browser_read(title: str = "") -> str:
-    """Visible text of one open tab. Starts the normal Chrome when none is running. Does not open a new tab."""
+    """Visible text of one open tab. Starts the normal Chrome when none is running. Does not open a new tab.
+    Empty text can mean the page's script crashed, not an empty page: then use browser_errors."""
     from harness.browser_local import redact
     return redact((_in_tab(title, lambda tab: tab.read_text()) or "")[:12000])
+
+
+def browser_errors(title: str = "") -> str:
+    """Console errors of one reload of an open tab. Reloads the tab, so use it when browser_read came back
+    empty and the page may not have rendered."""
+    from harness.browser_local import redact
+    return redact((_in_tab(title, lambda tab: tab.console_errors()) or "")[:4000])
 
 
 def browser_act(arguments: dict) -> str:
@@ -447,10 +456,17 @@ def builtins() -> list[Tool]:
              short_description="List Chrome tabs, starting the normal Chrome when none is running. Read-only."),
         Tool("browser_read",
              "Read the visible text of one open Chrome tab. Starts the normal Chrome when none is running. "
-             "Read-only. Pass part of the tab title, or omit it for the first tab.",
+             "Read-only. Pass part of the tab title, or omit it for the first tab. Empty text can mean the "
+             "page's script crashed: then use browser_errors.",
              {"type": "object", "properties": {"title": {"type": "string"}}},
              lambda arguments: browser_read(str(arguments.get("title") or "")),
              short_description="Read one Chrome tab, starting the normal Chrome when none is running. Read-only."),
+        Tool("browser_errors",
+             "Reload an open Chrome tab and report its console errors. Use when browser_read came back empty "
+             "and the page may not have rendered: an HTTP 200 alone does not prove the page works.",
+             {"type": "object", "properties": {"title": {"type": "string"}}},
+             lambda arguments: browser_errors(str(arguments.get("title") or "")),
+             short_description="Reload a Chrome tab and report its console errors."),
         Tool("browser_act",
              "Do one thing in an open Chrome tab, as the user would: action click (text = the visible text of a link "
              "or button), fill (text = the label or placeholder of the field, value = what to put in it; never a "

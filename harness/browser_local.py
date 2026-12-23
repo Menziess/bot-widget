@@ -102,6 +102,32 @@ class Cdp:
     def read_text(self) -> str:
         return self._value("document.body ? document.body.innerText : ''") or ""
 
+    def console_errors(self) -> str:
+        """Console errors of one load of the tab: the hook runs before the reload, so a
+        script that dies at load is caught. Empty text from read_text() can mean a
+        crashed script, not an empty page."""
+        hook = (
+            "window.__bw_errors=[];"
+            "window.onerror=function(m,s,l,c){window.__bw_errors.push({kind:'error',message:String(m),line:l,column:c});};"
+            "var _ce=console.error.bind(console);"
+            "console.error=function(){window.__bw_errors.push({kind:'console',message:[].join.call(arguments,' ')});_ce.apply(console,arguments);};"
+        )
+        self.call("Page.addScriptToEvaluateOnNewDocument", {"source": hook})
+        self.call("Page.reload")
+        self.wait_for_load()
+        raw = self._value("JSON.stringify(window.__bw_errors || [])")
+        try:
+            entries = json.loads(raw) if raw else []
+        except ValueError:
+            return ""
+        lines = []
+        for entry in entries:
+            line = f"{entry.get('kind') or 'error'}: {entry.get('message') or ''}"
+            if entry.get('line'):
+                line += f" (line {entry.get('line')}, column {entry.get('column') or ''})"
+            lines.append(redact(line))
+        return "\n".join(lines)
+
     def screenshot(self) -> str:
         """PNG of this tab. Does not activate it, so a background tab stays in the background."""
         shot = self.call("Page.captureScreenshot", {"format": "png"})
