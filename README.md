@@ -405,16 +405,18 @@ scripts/test-linux
 
 ## Releasing
 
-The git tag is the version. Push a tag and the release workflow builds and publishes everything.
+The git tag is the version. Start the release workflow with a version and it builds and publishes everything.
 
 ```sh
-git tag v0.1.1
-git push origin v0.1.1
+gh workflow run release.yml --ref main -f version=v0.1.1
 ```
 
+- The tag is created when the release is published, so a failed build leaves no tag behind
+- Without a version the workflow only builds
+- The tests are skipped when the ci run of that commit has already passed
 - The version is read from the tag at build time, so there is no number to edit in the code
-- A build from a tag reports exactly that number, a build between tags reports a dev number such as 0.1.2.dev3
-- The workflow stops if the number baked into the app is not the tag
+- A build of a release reports exactly that number, a build between releases reports a dev number such as 0.1.2.dev3
+- The workflow stops if the number baked into the app is not the version
 - `botwidget --version` prints it
 
 ## Signing the downloads
@@ -460,11 +462,11 @@ variables > Actions > Variables) from Partner Center > Product identity:
 - `MSIX_PUBLISHER` – e.g. `CN=xxxxxxxx-...`
 - `MSIX_PUBLISHER_DISPLAY_NAME` – e.g. `MyCorp`
 
-The release workflow builds the MSIX on tag pushes and publishes
+The release workflow builds the MSIX and publishes
 `dist/BotWidget-Windows.msix` as the `BotWidget-Windows.msix` artifact.
 Upload it in Partner Center as a new submission.
 
-A tag release that succeeds is sent to the Store by `.github/workflows/store.yml`, which downloads that release's MSIX and publishes it for certification. It can also be started by hand with a tag. It does nothing until the repository variable `MSIX_STORE_PRODUCT_ID` is set (here `9NHG0TJNJ6HG`).
+A published release is sent to the Store by `.github/workflows/store.yml`, which the release workflow calls and which downloads that release's MSIX and publishes it for certification. It can also be started by hand with a tag. It does nothing until the repository variable `MSIX_STORE_PRODUCT_ID` is set (here `9NHG0TJNJ6HG`).
 
 The first submission is made in Partner Center, not by this workflow: the Store CLI only updates an app whose first submission was published. After that, add these repository secrets, from the Azure AD application that has the Manager role in Partner Center (Account settings, Manage users):
 
@@ -483,7 +485,7 @@ Unsigned Windows builds show SmartScreen. There is no code bypass; a signed inst
 1. Buy a **standard** Authenticode code-signing certificate from a public CA (Sectigo, DigiCert, SSL.com, and similar). An **EV** certificate is optional: it can skip SmartScreen sooner, but a standard cert is enough once reputation builds.
 2. Export a password-protected `.pfx`. Do not commit it.
 3. Base64-encode the file and set GitHub Actions secrets on `Menziess/bot-widget`: `WINDOWS_CERTIFICATE` (the base64) and `WINDOWS_CERT_PASSWORD`.
-4. Push a new tag so the release workflow signs both `Bot Widget.exe` and `BotWidget-Windows-Setup.exe`.
+4. Release a new version so the release workflow signs both `Bot Widget.exe` and `BotWidget-Windows-Setup.exe`.
 
 Do not invent a certificate or spend money from this repo. Until those secrets exist, Windows downloads stay unsigned: in SmartScreen choose **More info**, then **Run anyway**.
 

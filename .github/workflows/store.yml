@@ -1,13 +1,15 @@
 name: store
 
-# After a tag release succeeds, the MSIX from that release goes to the Microsoft Store and is sent for certification.
+# After a release succeeds, the MSIX from that release goes to the Microsoft Store and is sent for certification.
 # By hand: run it with a tag to send that release again.
 # It does nothing until the repository variable MSIX_STORE_PRODUCT_ID is set, which can only be after the first
 # submission was published from Partner Center.
 on:
-  workflow_run:
-    workflows: [release]
-    types: [completed]
+  workflow_call:
+    inputs:
+      tag:
+        type: string
+        required: true
   workflow_dispatch:
     inputs:
       tag:
@@ -16,14 +18,11 @@ on:
 
 jobs:
   submit:
-    if: >-
-      vars.MSIX_STORE_PRODUCT_ID != '' &&
-      (github.event_name == 'workflow_dispatch' ||
-       (github.event.workflow_run.conclusion == 'success' && github.event.workflow_run.event == 'push'))
+    if: vars.MSIX_STORE_PRODUCT_ID != ''
     runs-on: windows-latest
     env:
       GH_TOKEN: ${{ github.token }}
-      TAG: ${{ inputs.tag || github.event.workflow_run.head_branch }}
+      TAG: ${{ inputs.tag }}
     steps:
       - name: Download the MSIX of the release
         run: gh release download $env:TAG --repo $env:GITHUB_REPOSITORY --pattern BotWidget-Windows.msix --dir release

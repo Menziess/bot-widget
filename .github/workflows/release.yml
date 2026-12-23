@@ -1,23 +1,50 @@
 name: release
 
-# A tag like v0.1.0 runs the tests, then builds the apps and puts them on GitHub Releases.
-# Starting it by hand only builds, and only after those same tests pass.
+# Started by hand. With a version like v0.1.0 it builds the apps and, only when all of them build,
+# publishes them on GitHub Releases, which creates the tag. Without one it only builds.
+# The tests run here only when ci has not already passed for this commit.
 # The website links to releases/latest/download/<fixed name>, so the names must not change.
 on:
-  push:
-    tags: ["v*"]
   workflow_dispatch:
+    inputs:
+      version:
+        description: Version to publish, for example v0.2.19. Empty only builds.
 
 permissions:
   contents: write
   actions: read  # SignPath reads the unsigned files from this run's artifacts
 
 jobs:
+  check:
+    runs-on: ubuntu-latest
+    outputs:
+      tested: ${{ steps.ci.outputs.tested }}
+    steps:
+      - name: The version is new and from main
+        if: inputs.version != ''
+        env:
+          GH_TOKEN: ${{ github.token }}
+          VERSION: ${{ inputs.version }}
+        run: |
+          [[ "$VERSION" =~ ^v[0-9]+\.[0-9]+\.[0-9]+$ ]] || { echo "$VERSION is not vX.Y.Z"; exit 1; }
+          [ "$GITHUB_REF" = refs/heads/main ] || { echo "release from main, not $GITHUB_REF"; exit 1; }
+          refs="$(gh api "repos/$GITHUB_REPOSITORY/git/matching-refs/tags/$VERSION" --jq '.[].ref')"
+          ! grep -qx "refs/tags/$VERSION" <<<"$refs" || { echo "tag $VERSION exists"; exit 1; }
+      - id: ci
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          passed="$(gh run list --repo "$GITHUB_REPOSITORY" --workflow ci.yml --commit "$GITHUB_SHA" --event push --status success --json databaseId --jq length)"
+          if [ "$passed" -gt 0 ]; then echo "tested=true" >> "$GITHUB_OUTPUT"; fi
+
   test:
+    needs: check
+    if: needs.check.outputs.tested != 'true'
     uses: ./.github/workflows/ci.yml
 
   build:
-    needs: test
+    needs: [check, test]
+    if: ${{ !cancelled() && needs.check.result == 'success' && contains(fromJSON('["success", "skipped"]'), needs.test.result) }}
     strategy:
       fail-fast: false
       matrix:
@@ -45,6 +72,14 @@ jobs:
       - uses: actions/checkout@v4
         with:
           fetch-depth: 0  # hatch-vcs reads the version from the tags
+
+      # Local to this runner: the real tag is made by publishing, after every build succeeded.
+      - name: Tag this checkout with the version
+        if: inputs.version != ''
+        shell: bash
+        env:
+          VERSION: ${{ inputs.version }}
+        run: git tag "$VERSION"
 
       - uses: actions/setup-python@v5
         with:
@@ -89,22 +124,24 @@ jobs:
       # A tag v0.1.1 must produce an app that calls itself 0.1.1; otherwise it keeps offering
       # itself an update forever.
       - name: The baked-in version is the tag
-        if: startsWith(github.ref, 'refs/tags/v')
+        if: inputs.version != ''
         shell: python
+        env:
+          VERSION: ${{ inputs.version }}
         run: |
           import os
           import botwidget
-          tag = os.environ["GITHUB_REF_NAME"].lstrip("v")
+          tag = os.environ["VERSION"].lstrip("v")
           assert botwidget.__version__ == tag, f"tag {tag} but the build says {botwidget.__version__}"
 
       # SignPath signs the Windows build once the secret SIGNPATH_API_TOKEN and the variables
       # SIGNPATH_ORGANIZATION_ID, SIGNPATH_PROJECT_SLUG, SIGNPATH_SIGNING_POLICY_SLUG,
       # SIGNPATH_FILES_CONFIG_SLUG and SIGNPATH_SETUP_CONFIG_SLUG exist; until then it is the plain build.
-      # Only a version tag (refs/tags/v*) is signed; a workflow_dispatch from a branch is not.
+      # Only a run with a version is signed; a build-only run is not.
       # The two artifact configurations are in packaging/signpath/.
       - name: Is SignPath set up
         id: signpath
-        if: runner.os == 'Windows' && startsWith(github.ref, 'refs/tags/v')
+        if: runner.os == 'Windows' && inputs.version != ''
         shell: bash
         env:
           TOKEN: ${{ secrets.SIGNPATH_API_TOKEN }}
@@ -249,8 +286,11 @@ jobs:
 
   publish:
     needs: build
-    if: startsWith(github.ref, 'refs/tags/v')
+    # !cancelled(): without it a skipped test job would skip this one too.
+    if: ${{ !cancelled() && needs.build.result == 'success' && inputs.version != '' }}
     runs-on: ubuntu-latest
+    env:
+      TAG: ${{ inputs.version }}
     steps:
       - uses: actions/download-artifact@v4
         with:
@@ -262,7 +302,7 @@ jobs:
         shell: python
         run: |
           import os, plistlib, re, sys, zipfile, xml.etree.ElementTree as ET
-          tag = os.environ["GITHUB_REF_NAME"]
+          tag = os.environ["TAG"]
           if not re.fullmatch(r"v\d+\.\d+\.\d+", tag):
               sys.exit(f"tag {tag} is not vX.Y.Z")
           names = ["BotWidget-macOS.zip", "BotWidget-Windows-Setup.exe", "BotWidget-Linux.tar.gz"]
@@ -307,6 +347,8 @@ jobs:
         uses: softprops/action-gh-release@v2
         with:
           draft: true
+          tag_name: ${{ inputs.version }}
+          target_commitish: ${{ github.sha }}
           body: "[Code signing policy](https://github.com/Menziess/bot-widget#code-signing-policy)"
           files: artifacts/*
           generate_release_notes: true
@@ -323,3 +365,11 @@ jobs:
             exit 1
           fi
           gh api -X PATCH "repos/$GITHUB_REPOSITORY/releases/$RELEASE_ID" -F draft=false --jq '.html_url'
+
+  store:
+    needs: publish
+    if: ${{ !cancelled() && needs.publish.result == 'success' }}
+    uses: ./.github/workflows/store.yml
+    with:
+      tag: ${{ inputs.version }}
+    secrets: inherit

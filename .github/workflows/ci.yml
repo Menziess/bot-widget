@@ -6,10 +6,10 @@ on:
   pull_request:
   workflow_call:
 
-# A newer push replaces the run that is still going, except for a release tag, which always finishes.
+# A newer push replaces the run that is still going; the tests of a release always finish.
 concurrency:
   group: ci-${{ github.workflow }}-${{ github.ref }}
-  cancel-in-progress: ${{ !startsWith(github.ref, 'refs/tags/') }}
+  cancel-in-progress: ${{ github.workflow != 'release' }}
 
 jobs:
   lint:
