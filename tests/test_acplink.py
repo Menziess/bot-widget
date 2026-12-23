@@ -389,6 +389,32 @@ class AcpTurns(unittest.TestCase):
         self.assertTrue(wait_for(lambda: not link.active()))
         self.assertEqual(link.note(), "")
 
+    def test_a_failed_turns_line_does_not_linger_under_a_later_answer(self):
+        from harness.acp_client import Turn
+        link = self.link()
+        turns = iter([Turn(stop_reason="refusal", error="boom"),
+                      Turn(stop_reason="complete")])
+
+        class Stub:
+            async def prompt(self, text):
+                return next(turns)
+
+        async def fake_ensure():
+            try:
+                return Stub()
+            finally:
+                with link._lock:
+                    link._booting = False
+
+        link._ensure = fake_ensure
+        with mock.patch.object(acplink, "login_path", return_value=("/usr/bin", "")):
+            link.send("first")
+            self.assertTrue(wait_for(lambda: not link.active()))
+            self.assertEqual(link.chat()["failed"], "boom")
+            link.send("second")
+            self.assertTrue(wait_for(lambda: not link.active()))
+        self.assertEqual(link.chat()["failed"], "", "a later successful turn clears the stale failure line")
+
     def test_a_failed_turn_says_so_under_the_conversation(self):
         link = self.link()
         link.send("this will fail")

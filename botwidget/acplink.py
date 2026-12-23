@@ -561,6 +561,9 @@ class AcpLink:
             self._thought = ""
             self._sending = False
             self._tool = False
+            # A failed turn's line must not linger under a later successful answer.
+            self.failed = ""
+            self._note = ""
             if self.messages and self.messages[-1]["role"] == "bot":
                 self.messages[-1]["text"] = collapse_repeats(self.messages[-1]["text"])
             if turn.error:
