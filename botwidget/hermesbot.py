@@ -256,5 +256,7 @@ class HermesLink(PolledLink):
                 with self._lock:
                     self.messages.append({"role": "bot", "text": text})
                     del self.messages[:-self.KEEP]
+                    # The answer came back with the send itself, so the wait is over.
+                    self.waiting_since = None
             return True, ""
         return False, f"Hermes Bot: {result.note or f'exit {result.rc}'}"
