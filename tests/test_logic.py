@@ -446,11 +446,17 @@ class GrokAvatarFallback(unittest.TestCase):
         from botwidget.qt_ui.faces import Faces
         faces = Faces.__new__(Faces)
         faces._naps = {}
+        faces._semicircle_phase = "idle"
         faces._hotspot = lambda: (800.0, 0.0)
-        self.assertTrue(faces._pointer_over_arc(800, 60))
-        self.assertFalse(faces._pointer_over_arc(800, 80))
+        self.assertTrue(faces._pointer_over_arc(800, 12))
+        self.assertFalse(faces._pointer_over_arc(800, 13))
+        self.assertFalse(faces._pointer_over_arc(800, 60))
         self.assertFalse(faces._pointer_over_arc(800, 150))
         self.assertFalse(faces._pointer_over_arc(800, 400))
+        faces._semicircle_phase = "showing"
+        self.assertTrue(faces._pointer_over_arc(800, 60))
+        self.assertTrue(faces._pointer_over_arc(800, 70))
+        self.assertFalse(faces._pointer_over_arc(800, 71))
         self.assertFalse(faces._in_hotspot(800, 150))
 
     def test_the_top_catch_is_a_quarter_of_the_old_area(self):
@@ -460,20 +466,28 @@ class GrokAvatarFallback(unittest.TestCase):
             from PySide6.QtWidgets import QApplication, QWidget
         except ImportError as error:
             raise unittest.SkipTest(f"no Qt: {error}") from error
-        from botwidget.qt_ui.faces import ARC_CATCH_X, ARC_CATCH_Y, Faces
+        from botwidget.qt_ui.faces import ARC_CATCH_X, ARC_CATCH_Y, ARC_IDLE_Y, Faces
         self.assertEqual((ARC_CATCH_X, ARC_CATCH_Y), (100, 70), "plain constants, not derived from the radius")
+        self.assertEqual(ARC_IDLE_Y, 12, "idle hot zone is the thin top strip")
         app = QApplication.instance() or QApplication([])
         faces = Faces.__new__(Faces)
         faces._naps = {}
+        faces._semicircle_phase = "idle"
         faces._hotspot = lambda: (800.0, 0.0)
         faces._catcher = QWidget()
         faces._place_catcher()
         geo = faces._catcher.geometry()
-        self.assertEqual((geo.width(), geo.height()), (200, 70))
+        self.assertEqual((geo.width(), geo.height()), (200, 12))
         self.assertEqual((geo.x(), geo.y()), (700, 0))
         self.assertIsNotNone(app)
-        self.assertTrue(faces._pointer_over_arc(800 + 99, 69), "the near corner still catches")
+        self.assertTrue(faces._pointer_over_arc(800 + 99, 12), "the thin idle corner still catches")
+        self.assertFalse(faces._pointer_over_arc(800 + 99, 13), "below the idle strip falls through")
         self.assertFalse(faces._pointer_over_arc(800 + 101, 50), "2px wider than the catch")
+        faces._semicircle_phase = "showing"
+        faces._place_catcher()
+        geo = faces._catcher.geometry()
+        self.assertEqual((geo.width(), geo.height()), (200, 70))
+        self.assertTrue(faces._pointer_over_arc(800 + 99, 69), "the full band catches while the arc is up")
         self.assertFalse(faces._pointer_over_arc(800, 71), "2px deeper than the catch")
         self.assertFalse(faces._pointer_over_arc(800 + 200, 150))
 

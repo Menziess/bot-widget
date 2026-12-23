@@ -76,7 +76,8 @@ CHECKOUT_RECHECK_S = 15 * 60  # code in a checkout changes more often than relea
 SEMICIRCLE_RADIUS = 120   # pixels from top-centre
 SEMICIRCLE_SLOT_SIZE = 48  # bot diameter in the semicircle
 ARC_CATCH_X = 100  # half-width of the 200px top-edge catch rectangle
-ARC_CATCH_Y = 70   # depth of the 70px top-edge catch rectangle below the top edge
+ARC_CATCH_Y = 70   # depth of the 70px top-edge catch rectangle below the top edge while the arc is up
+ARC_IDLE_Y = 12    # while idle, only the topmost 12px catch: the rest of the band falls through to what is behind
 ARC_TICK_MS = 400  # while the arc is up on XWayland: how often the X server is asked where the pointer is
 NAP_S = 5 * 60             # a bot that left the desktop keeps its agent this long, so dragging it back is instant
 SEMICIRCLE_GAP = 16        # gap between bot slots
@@ -1156,9 +1157,11 @@ class Faces(QObject):
         return (px - cx) ** 2 + (py - cy) ** 2 <= SEMICIRCLE_RADIUS ** 2
 
     def _pointer_over_arc(self, px, py) -> bool:
-        """The pointer opens the arc from the whole top-middle, not only the 120px dome."""
+        """The pointer opens the arc from the top-middle. While idle only the topmost pixels catch,
+        so the band below falls through to what is behind; once the arc is up the full band catches."""
         cx, cy = self._hotspot()
-        return abs(px - cx) < ARC_CATCH_X and cy <= py <= cy + ARC_CATCH_Y
+        depth = ARC_CATCH_Y if getattr(self, "_semicircle_phase", "idle") != "idle" else ARC_IDLE_Y
+        return abs(px - cx) < ARC_CATCH_X and cy <= py <= cy + depth
 
     def _edge_tick(self):
         pos = QCursor.pos()
@@ -1173,7 +1176,8 @@ class Faces(QObject):
 
     def _place_catcher(self, *_args):
         cx, cy = self._hotspot()
-        self._catcher.setGeometry(int(cx - ARC_CATCH_X), int(cy), ARC_CATCH_X * 2, ARC_CATCH_Y)
+        depth = ARC_CATCH_Y if getattr(self, "_semicircle_phase", "idle") != "idle" else ARC_IDLE_Y
+        self._catcher.setGeometry(int(cx - ARC_CATCH_X), int(cy), ARC_CATCH_X * 2, depth)
 
     def _semicircle_tick(self):
         """Move one bot at a time between the centre and its slot."""
@@ -1243,12 +1247,17 @@ class Faces(QObject):
         self._fit_catcher_mask()
 
     def _fit_catcher_mask(self):
-        """While the arc is up, only the edge and the bots take clicks. Gaps fall through."""
+        """While the arc is up, only the edge and the bots take clicks. Gaps fall through.
+        While idle the catcher is thin (ARC_IDLE_Y), so clicks below it reach what is behind."""
         catcher = self._catcher
-        if self._semicircle_phase == "idle":
+        if getattr(self, "_semicircle_phase", "idle") == "idle":
+            if catcher.geometry().height() != ARC_IDLE_Y:
+                self._place_catcher()
             if not catcher.mask().isEmpty():
                 catcher.clearMask()
             return
+        if catcher.geometry().height() != ARC_CATCH_Y:
+            self._place_catcher()
         shapes = []
         ox, oy = catcher.x(), catcher.y()
         for face in list(self.faces.values()) + list(self._arc_guests.values()):
@@ -1315,11 +1324,13 @@ class Faces(QObject):
             self._arc_mode = "out"
             self._arc_t0 = time.monotonic()
             self._semicircle_phase = "showing"
+            self._place_catcher()
             self._semicircle_timer.start()
             self._restack_open_bubbles()
             return
         if self._semicircle_phase != "idle":
             return
+        self._place_catcher()
         bots = {bot["id"]: bot for bot in _all_bots()}
         hidden = [bot for bot in bots.values() if bot["id"] not in self.faces]
         for bot in hidden:
@@ -1371,6 +1382,7 @@ class Faces(QObject):
         self._semicircle_phase = "idle"
         self._semicircle_timer.stop()
         self._unwatch_arc_pointer()
+        self._place_catcher()
         self._emit_semicircle()
         for face in guests:
             face.close_face()

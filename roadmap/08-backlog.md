@@ -114,11 +114,11 @@ Source: Stefan, 2026-12-10. Two symptoms on his Linux (XWayland) desktop; macOS 
 
 Status: fixed and verified by eye on Stefan's Linux desktop (2026-12-10); committed on `main` (`110402b`) and the widget restarted. Click-through below is still open.
 
-**Click-through (still open, trade-off unapproved).** With Chrome open, the tab's × behind the top-middle semicircle spot cannot be clicked, even when clicking past the bots. The 200×70 top-middle strip is the hover hot zone: while idle the catcher window sits over the whole strip with the mask cleared (`faces.py` `_fit_catcher_mask`), so every click there lands on the widget and the tab behind never sees it — by design. While the arc is open the mask keeps the gaps clickable (`arc_catcher_region`). Click-through and hover-hold conflict on this platform; today the code chooses the hold. Proposal (unapproved): shrink the idle hot zone to a thin top strip (~12 px) so the Chrome tab strip stays clickable, hover from the very top still opens the arc, and the strip grows back to the full 70 px band while the arc is open. Trade-off: opening the arc then needs the pointer at the topmost pixels rather than anywhere in the 70 px band.
+**Click-through (done, trade-off approved by Stefan).** With Chrome open, the tab's × behind the top-middle semicircle spot cannot be clicked, even when clicking past the bots. The 200×70 top-middle strip was the hover hot zone: while idle the catcher window sat over the whole strip with the mask cleared (`faces.py` `_fit_catcher_mask`), so every click there landed on the widget and the tab behind never saw it. Fix: while idle the catcher is only the topmost 12 px (`ARC_IDLE_Y`); the band below falls through to what is behind. Once the arc is up the catcher grows back to the full 200×70 band (`ARC_CATCH_Y`) and the mask keeps the gaps clickable (`arc_catcher_region`). Trade-off, approved: opening the arc then needs the pointer at the topmost pixels rather than anywhere in the 70 px band. Tests: `test_the_pointer_opens_the_arc_from_the_top_middle` and `test_the_top_catch_is_a_quarter_of_the_old_area` cover idle vs. open depths.
 
-Status: open — diagnosis recorded, fix not started (needs owner sign-off on the trade-off).
+Status: done — recorded in `roadmap/DECISIONS.md` (top-middle click-through).
 
-- [?] **Top-middle click-through: thin idle hot zone** (feature) See this section. Needs Stefan: approve the trade-off (the arc then opens only from the topmost pixels).
+- [x] **Top-middle click-through: thin idle hot zone** (feature) See this section. Done: idle hot zone is 12 px, full 70 px band while the arc is up.
 
 ## Other open items
 

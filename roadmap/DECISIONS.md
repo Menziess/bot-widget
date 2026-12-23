@@ -88,3 +88,12 @@ the choice closest to the roadmap stands until then.
 - **The comparison is provisional on one thing**: no hosted provider was run on either side (no
   paid credit), so cost per finished task is still unmeasured. The next run that settles it needs
   the same hosted model behind both backends and twenty accepted tasks each.
+
+## Top-middle click-through
+
+- **Thin idle hot zone: 12 px, full 70 px band while the arc is up.** Stefan approved the
+  trade-off: the arc then opens only from the topmost pixels instead of anywhere in the 70 px
+  band. While idle the catcher is 200×12 (`ARC_IDLE_Y` in `botwidget/qt_ui/faces.py`), so
+  clicks below it reach the tab behind; once the arc is up it grows back to 200×70
+  (`ARC_CATCH_Y`). The alternative — keep the full band idle — was the old behaviour and
+  blocked the Chrome tab strip behind the top-middle spot.
