@@ -417,27 +417,8 @@ def _listening_urls() -> list:
             for line in out.splitlines() if line.startswith("n127.0.0.1:")]
 
 
-# One attach for the life of the process: a new DevTools websocket asks Chrome for Allow again, so
-# every tool call re-attaching would pop the consent dialog again. _shared_call reconnects a dead socket.
-_attached: Cdp | None = None
-_attached_lock = threading.Lock()
-
-
 def attach(port: int = 9222, port_file: str | None = None) -> Cdp:
     """The user's Chrome. Starts the normal one when no Chrome process is running."""
-    global _attached
-    with _attached_lock:
-        if _attached is not None:
-            try:
-                _attached.call("Target.getTargets")  # probe: a dead socket is re-attached once
-                return _attached
-            except (OSError, RuntimeError, TimeoutError):
-                _attached = None
-        _attached = _attach_fresh(port, port_file)
-        return _attached
-
-
-def _attach_fresh(port: int = 9222, port_file: str | None = None) -> Cdp:
     if (shared := _daemon_call()) is not None:
         return Cdp(shared)
     try:
