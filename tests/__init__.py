@@ -63,6 +63,11 @@ _approvals.PATH = os.path.join(_folder, "approvals.jsonl")
 # ...and what a bot remembered must not leak into a test: a stored memory adds a message to every built context.
 os.environ["HARNESS_MEMORY_DIR"] = os.path.join(_folder, "memory")
 
+# The host shell may export HARNESS_CONTEXT_PATHS, HARNESS_WORKSPACE and HARNESS_MODEL_BASE_URL:
+# each changes what a built context or a default model says, so a test on either must not inherit them.
+for _name in ("HARNESS_CONTEXT_PATHS", "HARNESS_WORKSPACE", "HARNESS_MODEL_BASE_URL"):
+    os.environ.pop(_name, None)
+
 # ...and each test starts with no widget.json at all: a draft or setting of one test must not reach the next.
 import unittest  # noqa: E402
 
