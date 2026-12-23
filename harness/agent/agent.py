@@ -1918,11 +1918,14 @@ class LeanAgent:
         try:
             return await self._step(session_id, store, messages, usage, answer, nudged, tool)
         except ModelError as error:
-            task = self._summary_task
-            if not str(error).startswith("The model sent no data"):
-                if task is None or task.done():
-                    raise
-                await asyncio.wait({task})
+            # No wait for the summary task: summarise waits on _stream_idle, which this answer only
+            # sets in its finally, so a pending summary can never finish while this answer runs.
+            # Waiting here deadlocked the turn (2026-12-23); retry at once and let the summary
+            # finish once the answer ends.
+            if str(error).startswith("The model sent no data"):
+                pass
+            elif self._summary_task is None or self._summary_task.done():
+                raise
         return await self._step(session_id, store, messages, usage, answer, nudged, tool)
 
     async def _step(self, session_id: str, store: SessionStore, messages: list, usage: dict,

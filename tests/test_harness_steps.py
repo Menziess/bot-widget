@@ -99,7 +99,9 @@ class Steps(unittest.IsolatedAsyncioTestCase):
         with mock.patch("harness.agent.context.SUMMARY_WAIT_S", 0.05):
             await agent.prompt(opened.session_id, [TextContentBlock(type="text", text="go")])
         text = on_screen(u for _s, u in conn.updates)
-        self.assertEqual(order, ["request", "summary done", "request"])
+        # The retry must not wait for the summary (a real summary waits on _stream_idle, set only
+        # in the answer's finally): it goes at once, and the summary finishes afterwards.
+        self.assertEqual(order[:2], ["request", "request"])
         self.assertIn("fine", text)
 
     async def test_the_same_call_three_times_inside_one_answer_still_runs_once(self):
