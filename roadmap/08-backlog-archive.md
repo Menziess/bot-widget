@@ -1,0 +1,145 @@
+# Archived backlog items, 2026-12-23
+
+Title-only archive of the dropped `[-]` and done `[x]` items removed from [08-backlog.md](08-backlog.md) on 2026-12-23, so a re-added idea can be found by title before it is queued again. The full text, commits and reasons live in git history; the short note kept here is only the stale reason or Done date already on the line.
+
+## Dropped [-]
+
+- [-] **Kun je X zien/lezen means use the tool** (feature) — stale: done in 2574d08
+- [-] **Thinking cloud with only dots opens on click** (feature) — stale: dots-only thinking cloud removed in 23bcc95 and 11a9634 (the face now says Thinking in an empty cloud)
+- [-] **Bash-only toolset for the local Qwen4 model** (efficiency) — stale: superseded by Glimmer 1.5 (dotfiles/bin/llm glimmer profile, Dec 22 bench); the Qwen4-35B toolset premise is no longer current
+- [-] **Anthropic cache-control on the last message** (feature)
+- [-] **OpenAI-compatible cache marks** (efficiency) — stale: done in 42323bc
+- [-] **Anthropic cache_control per-block marks** (feature)
+- [-] **single-turn tool spec builder in tools.py** (refactor)
+- [-] **Collapse consecutive system messages per turn** (efficiency) — stale: done in cfda872
+- [-] **tool result stub size tuned to content type** (efficiency) — stale: duplicate of Per-tool result stubs / done in cbe962f
+- [-] **turn-level tool spec caching** (refactor)
+- [-] **Prompt caching metadata in usage log** (feature) — stale: done in bc45a47
+- [-] **Context-aware tool visibility per step** (feature)
+- [-] **Collapse system message fragmentation in models.py** (refactor) — stale: done in cfda872
+- [-] **Move tool specs out of every prompt into a lazy-reference registry** (refactor)
+- [-] **KV cache reuse via llama.cpp `--cache-reuse`** (efficiency) — stale: already live in dotfiles/bin/llm (--cache-reuse 256; glimmer passes --cache-reuse from the serve command)
+- [-] **Structured guard obligation keys** (refactor) — stale: duplicate of Structured obligation discharge in turn.py
+- [-] **tail-anchored per-turn reminders** (feature) — stale: duplicate of Tail-anchored volatile facts
+- [-] **tool-spec cache key** (feature) — stale: done in 996c7dd
+- [-] **Stub tool results by structure, not by character count** (feature) — stale: duplicate of Per-tool result stubs / done in cbe962f
+- [-] **Deferred MCP tool loading (stub-only)** (efficiency)
+- [-] **Tool-result stubbing before the turn** (efficiency) — stale: duplicate of Per-tool result stubs / done in cbe962f
+- [-] **Coalesce repeated system messages once, not every turn** (refactor) — stale: done in cfda872
+- [-] **Drop volatile text from the stable prefix: move date/time into per-turn tail** (efficiency) — stale: duplicate of Tail-anchored volatile facts
+- [-] **Verify before done: check changed files or actions before saying task complete** (feature) — stale: done in 30fb053
+- [-] **Obligation registry replaces regex guards** (feature) — stale: duplicate of Structured obligation discharge in turn.py
+- [-] **Per-turn tool stubbing (defer-loading)** (feature)
+- [-] **Anthropic cache mark on the last non-system message** (efficiency) — stale: done in 43957fa
+- [-] **Structured tool-result stubs instead of plain-text truncation** (efficiency) — stale: duplicate of Per-tool result stubs / done in cbe962f
+- [-] **Cache-resilient tool list ordering** (efficiency) — stale: duplicate of Deterministic tool-spec sort
+- [-] **Lazy tool schemas via a tool-search meta-tool** (efficiency)
+- [-] **Structured obligations replace regex pattern matching** (feature) — stale: duplicate of Structured obligation discharge in turn.py
+- [-] **Tool spec pre-rendering on Tools init, not per turn** (efficiency) — stale: done in 996c7dd
+- [-] **Compact tool JSON and sorted tool order** (efficiency) — stale: duplicate of Deterministic tool-spec sort
+- [-] **One guard-nudge table instead of per-guard regex constants** (refactor) — stale: duplicate of One guard registry
+- [-] **One precompiled tool list shared by every request** (refactor) — stale: done in 996c7dd
+- [-] **Sort tool specs by name, fix tool order for cache** (refactor) — stale: duplicate of Deterministic tool-spec sort
+- [-] **Move runtime_facts and date-like volatile text out of the system prefix into the** (efficiency) — stale: duplicate of Tail-anchored volatile facts
+- [-] **Per-turn tool filtering by task type** (feature)
+- [-] **Reuse the main conversation's cache for the summary request** (efficiency) — stale: duplicate of Compaction request reuses the live prefix
+- [-] **Append-only reminder and memory blocks in build()** (efficiency) — stale: duplicate of Tail-anchored volatile facts
+- [-] **Anthropic automatic prompt caching, single top-level breakpoint** (efficiency) — stale: done in 43957fa
+- [-] **Cache-warm compaction summary** (efficiency) — stale: duplicate of Compaction request reuses the live prefix
+- [-] **Cache-ordered blocks in the Anthropic adapter** (feature) — stale: done in 43957fa
+- [-] **Batch-stub tool results when the window crosses a threshold, not one per turn** (efficiency) — stale: duplicate of Threshold-triggered batch stubbing
+- [-] **Deferred tool loading via tool_search** (efficiency)
+- [-] **Instruction-change as appended tail message, not prefix edit** (feature) — stale: duplicate of Tail-anchored volatile facts
+- [-] **Cheap-first pruning of kept tool results before summarise** (efficiency) — stale: duplicate of Threshold-triggered batch stubbing
+- [-] **One-shot structured retry on malformed tool arguments** (feature) — stale: duplicate of Tool-call JSON failure names the fault
+- [-] **Batched tool-result eviction to stabilize cache prefix** (efficiency) — stale: duplicate of Threshold-triggered batch stubbing
+- [-] **Tool-search with two-pass schema loading (lazy loading)** (feature)
+- [-] **Cache-safe summarisation and condense calls** (refactor) — stale: duplicate of Compaction request reuses the live prefix
+- [-] **tool_search meta-tool with fixed one-line stubs** (feature)
+- [-] **Stable tool-definition prefix for llama.cpp cache** (efficiency) — stale: duplicate of Deterministic tool-spec sort
+- [-] **Adaptive tool schema loading with a small core set** (feature)
+- [-] **Cache-aware compaction: batched tool-result stubbing that never moves the prefix** (efficiency) — stale: duplicate of Threshold-triggered batch stubbing
+- [-] **Reuse unchanged tool output within a turn** (efficiency) — stale: duplicate of Turn-level result cache
+- [-] **Unchanged-read stub with cache key tracking** (efficiency) — stale: duplicate of Turn-level result cache
+- [-] **Pre-compile tool specs once and inject by reference** (refactor) — stale: done in 996c7dd
+- [-] **Stable tool spec list with explicit cache breakpoints** (refactor) — stale: duplicate of Deterministic tool-spec sort
+- [-] **Stable tool list across turns** (refactor) — stale: duplicate of Deterministic tool-spec sort
+- [-] **Batch eviction of old tool results in one pass** (efficiency) — stale: duplicate of Threshold-triggered batch stubbing
+- [-] **Sort tool definitions by name in agent.py** (refactor) — stale: duplicate of Deterministic tool-spec sort
+- [-] **Tool search for rarely-used tools** (efficiency)
+- [-] **Store multiple read keys so non-sequential re-reads are stubbed** (efficiency) — stale: duplicate of Turn-level result cache
+- [-] **Per-turn volatile blocks sit in the middle of the prefix, so each one invalidate** (refactor) — stale: duplicate of Tail-anchored volatile facts
+- [-] **Static/dynamic system message split for cross-session caching** (efficiency) — stale: duplicate of Tail-anchored volatile facts
+- [-] **Separate static system prompt from dynamic context in agent.py (OpenHands PR #18** (refactor) — stale: duplicate of Tail-anchored volatile facts
+- [-] **Per-turn tail off the cache prefix** (efficiency) — stale: duplicate of Tail-anchored volatile facts
+- [-] **Keep volatile tail blocks out of the system prompt** (efficiency) — stale: duplicate of Tail-anchored volatile facts
+- [-] **Merge all fired guard nudges into one message** (efficiency) — stale: duplicate of Combine every guard's nudge
+- [-] **Nested AGENTS.md below the workspace root** (feature) — stale: duplicate of Nested project rules
+- [-] **Per-turn blocks to the request tail** (efficiency) — stale: duplicate of Tail-anchored volatile facts
+- [-] **Corrective nudge before the doom-loop stop** (feature) — stale: done in df5310b (first trip of a loop budget nudges, second trip stops)
+- [-] **Continue truncated answers on finish_reason "length"** (feature) — stale: duplicate of finish_reason "length" continues
+- [-] **Fixed-section rolling summary** (refactor) — stale: duplicate of Structured handover block at condensation
+- [-] **Cut-off tool call gets a specific retry hint** (feature) — stale: duplicate of Tool-call JSON failure names the fault
+- [-] **Cache-safe summarise fork** (efficiency) — stale: duplicate of Compaction request reuses the live prefix
+- [-] **Unchanged-read stub covers interleaved reads** (efficiency) — stale: duplicate of Turn-level result cache
+- [-] **Compaction thrashing notice** (feature) — stale: duplicate of Summarise give-up cap
+- [-] **One retry on transient connection errors** (feature) — stale: duplicate of Retry once on transient 5xx/429
+- [-] **Self-calibrating chars-per-token estimate** (efficiency) — stale: duplicate of Calibrate chars-per-token
+- [-] **Truncation-aware tool-argument error** (efficiency) — stale: duplicate of Tool-call JSON failure names the fault
+- [-] **Align summary cutoff with the adaptive keep window** (refactor) — stale: duplicate of Adaptive summary boundary
+- [-] **Move per-turn dynamic blocks out of the system message so the cache prefix actua** (efficiency) — stale: duplicate of Tail-anchored volatile facts
+- [-] **Score floor on memory injection** (efficiency) — stale: duplicate of Skip memory injection below relevance floor
+- [-] **Condenser-style preservation in the rolling summary** (efficiency) — stale: duplicate of Structured handover block at condensation
+- [-] **Delete the orphaned tool-spec trim** (refactor)
+- [-] **Lint on write** (feature) — stale: duplicate of Syntax check inside write/edit results
+- [-] **Post-edit check folded into the edit result** (efficiency) — stale: duplicate of Syntax check inside write/edit results
+- [-] **Cap Anthropic cache breakpoints at four** (feature) — stale: already <=3 breakpoints in models.py
+- [-] **Cache-friendly compaction** (efficiency) — stale: duplicate of Compaction request reuses the live prefix
+- [-] **Stable wire tail** (efficiency) — stale: duplicate of Tail-anchored volatile facts
+- [-] **syntax-check feedback after writing or editing a Python file** (feature) — stale: duplicate of Syntax check inside write/edit results
+- [-] **Remove the unwired Tools.trim** (refactor)
+- [-] **Recover from finish_reason length** (feature) — stale: duplicate of finish_reason "length" continues
+- [-] **Calibrate the token estimate from reported usage** (efficiency) — stale: duplicate of Calibrate chars-per-token
+- [-] **One fold boundary for summary and kept turns** (refactor) — stale: duplicate of Adaptive summary boundary
+- [-] **Remove dead Tools.trim** (refactor)
+- [-] **Name a truncated tool call as truncated** (efficiency) — stale: duplicate of Tool-call JSON failure names the fault
+- [-] **Minimal CodeAct run_python (smolagents/OpenHands-style)** (feature) — stale: duplicate of Programmatic tool calling
+- [-] **Align summarise boundary with the adaptive keep window** (refactor) — stale: duplicate of Adaptive summary boundary
+- [-] **Thrashing guard on a repeatedly failing summarise** (efficiency) — stale: duplicate of Summarise give-up cap
+- [-] **Calibrate token estimates against the server's real counts** (efficiency) — stale: duplicate of Calibrate chars-per-token
+- [-] **Structured compaction summary** (feature) — stale: duplicate of Structured handover block at condensation
+- [-] **Post-edit syntax check (Aider-style reflection)** (efficiency) — stale: duplicate of Syntax check inside write/edit results
+- [-] **Tail-anchored per-turn blocks so the system prefix stays stable** (efficiency) — stale: duplicate of Tail-anchored volatile facts
+- [-] **read-only code tool, smolagents CodeAct** (efficiency) — stale: duplicate of Programmatic tool calling
+- [-] **subtask in a fresh session, Claude Code Task** (feature) — stale: duplicate of Task subagent tool
+- [-] **Keep per-turn tail blocks in the wire prefix, not hoisted into the leading syste** (efficiency) — stale: duplicate of Tail-anchored volatile facts
+- [-] **One backoff retry before lossy condensation** (feature) — stale: duplicate of Retry once on transient 5xx/429
+- [-] **Syntax-check written Python in the tool result** (feature) — stale: duplicate of Syntax check inside write/edit results
+- [-] **Route invalid-JSON tool arguments through the failure path** (refactor) — stale: duplicate of Tool-call JSON failure names the fault
+- [-] **Keep per-turn drift out of the joined system prefix** (efficiency) — stale: duplicate of Tail-anchored volatile facts
+- [-] **Compaction backs off after an empty or failed summary** (feature) — stale: duplicate of Summarise give-up cap
+- [-] **Cache-safe compaction fork** (efficiency) — stale: duplicate of Compaction request reuses the live prefix
+- [-] **Compaction failure circuit breaker** (efficiency) — stale: duplicate of Summarise give-up cap
+- [-] **Tail-anchor volatile prefix blocks in build()** (efficiency) — stale: duplicate of Tail-anchored volatile facts
+- [-] **Fold boundary matches the kept window** (efficiency) — stale: duplicate of Adaptive summary boundary
+- [-] **One send-back per step, not per guard** (efficiency) — stale: duplicate of Combine every guard's nudge
+- [-] **Post-edit check runs in code, not as a nudge** (feature) — stale: duplicate of Syntax check inside write/edit results
+- [-] **Delegate tool with fresh-session summary** (feature) — stale: duplicate of Task subagent tool
+- [-] **Keep the per-turn tail out of the wire's leading system message** (efficiency) — stale: duplicate of Tail-anchored volatile facts
+- [-] **Prefix-sharing summary request** (efficiency) — stale: duplicate of Compaction request reuses the live prefix
+- [-] **Calibrate context estimate against measured usage** (efficiency) — stale: duplicate of Calibrate chars-per-token
+- [-] **Code-as-action tool chaining (smolagents)** (feature) — stale: duplicate of Programmatic tool calling
+- [-] **Drop a finished turn's tool results at turn end, not at the fill threshold** (efficiency) — stale: duplicate of Drop stale tool_results rows
+
+## Done [x]
+
+- [x] **On-screen note and circle overlay** (feature) — Done 2026-12-19
+- [x] **Browser actions as built-in tools, then drop browser-use** (feature) — Done 2026-12-18
+- [x] **macOS: the control tree and press by name** (feature) — Done 2026-12-18
+- [x] **macOS: raise a window, open an app, pick a menu item** (feature) — Done 2026-12-18
+- [x] **Computer use: an owner list of apps** (feature) — Done 2026-12-18
+- [x] **Bug: stop button must stop the current run, not release the queue** (feature) — Done 2026-12-19
+- [x] **shell vs run_skill** ()
+- [x] **interrupt stops /demo** ()
+- [x] **unknown remote subcommand** ()
+- [x] **repo rules in context** ()
