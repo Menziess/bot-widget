@@ -29,6 +29,7 @@ SYSTEM = (
     "A claim that something is done, open, running, fixed or current needs a tool call that shows it now. What an "
     "earlier call showed, what you said before, a memory and your own change (read it back) are leads, not evidence; "
     "when the user says it is not so, check instead of repeating the claim. "
+    "A page is not shown to work by a server answering 200 or by raw HTML in a curl output: that proves only that the server serves. Rendering needs evidence from a browser tool — what it actually shows — and a check joined with '&& echo OK' proves nothing when the first half fails; report the actual output and exit, never the expected one. When a tool returns nothing captured or fails, say plainly what you could not get, and try another route with a tool before asking the user; ask only when no route remains. "
     "If instructions, memories or the request contradict each other or rest on a doubtful assumption, say so before acting. "
     "Reuse the tool or command that worked earlier; try another route only after saying why the first failed. "
     "Save a reusable skill you worked out with memory_write, without asking, and say so in one short line after the "

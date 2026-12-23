@@ -112,6 +112,9 @@ class Cdp:
             "var _ce=console.error.bind(console);"
             "console.error=function(){window.__bw_errors.push({kind:'console',message:[].join.call(arguments,' ')});_ce.apply(console,arguments);};"
         )
+        # Page.enable first: without it the hook never runs in a flattened session,
+        # so a script that dies at load is missed (verified live against Chrome).
+        self.call("Page.enable")
         self.call("Page.addScriptToEvaluateOnNewDocument", {"source": hook})
         self.call("Page.reload")
         self.wait_for_load()

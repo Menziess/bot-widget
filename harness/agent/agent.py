@@ -62,7 +62,7 @@ from harness.agent.workspace import (
 )
 from harness.stream_text import fold_chunk, note_raw, silent_nudge
 
-MAX_STEPS = 100  # default for HARNESS_MAX_STEPS: a tool loop that never settles must still end the turn
+MAX_STEPS = 200  # default for HARNESS_MAX_STEPS: a tool loop that never settles must still end the turn
 TOOL_WRITE_STUB = 120  # characters of a spilled tool result the session keeps at write time; the whole output stays in the spill file
 SEARCH_STEPS = 10  # default for HARNESS_SEARCH_STEPS: this many steps of only searches in a row end the turn; 0 is off
 OWN_ROOT = os.path.dirname(os.path.dirname(os.path.dirname(os.path.abspath(__file__))))  # the checkout this runs from

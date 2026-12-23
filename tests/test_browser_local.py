@@ -78,6 +78,7 @@ class DirectCdp(unittest.TestCase):
     def test_console_errors_reload_with_a_hook_and_report_what_it_catches(self):
         import json
         socket = Scripted([
+            {},  # Page.enable (required, or the hook never runs in a flattened session)
             {},  # Page.addScriptToEvaluateOnNewDocument
             {},  # Page.reload
             {"result": {"value": "complete"}},  # wait_for_load
@@ -88,8 +89,8 @@ class DirectCdp(unittest.TestCase):
         ])
         errors = Cdp(socket).console_errors()
         methods = [call[0] for call in socket.calls]
-        self.assertEqual(methods[:2], ["Page.addScriptToEvaluateOnNewDocument", "Page.reload"])
-        self.assertIn("window.onerror", socket.calls[0][1]["source"])
+        self.assertEqual(methods[:3], ["Page.enable", "Page.addScriptToEvaluateOnNewDocument", "Page.reload"])
+        self.assertIn("window.onerror", socket.calls[1][1]["source"])
         self.assertIn("error: SyntaxError: Invalid regular expression (line 348, column 9)", errors)
         self.assertIn("console: boom", errors)
 

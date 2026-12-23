@@ -170,14 +170,21 @@ def browser_read(title: str = "") -> str:
     """Visible text of one open tab. Starts the normal Chrome when none is running. Does not open a new tab.
     Empty text can mean the page's script crashed, not an empty page: then use browser_errors."""
     from harness.browser_local import redact
-    return redact((_in_tab(title, lambda tab: tab.read_text()) or "")[:12000])
+    text = redact((_in_tab(title, lambda tab: tab.read_text()) or "")[:12000])
+    # An empty string is ambiguous: it would read as "the page is empty" or as
+    # "the tool saw nothing". Say plainly that nothing was captured, so a claim
+    # about the page never rests on an empty result.
+    return text or "(no visible text captured — the page may be empty, or its script crashed; use browser_errors)"
 
 
 def browser_errors(title: str = "") -> str:
     """Console errors of one reload of an open tab. Reloads the tab, so use it when browser_read came back
     empty and the page may not have rendered."""
     from harness.browser_local import redact
-    return redact((_in_tab(title, lambda tab: tab.console_errors()) or "")[:4000])
+    errors = redact((_in_tab(title, lambda tab: tab.console_errors()) or "")[:4000])
+    # Empty here is ambiguous too: no errors, or the reload captured nothing.
+    # Say which, so "no errors" is never read as proof the page works.
+    return errors or "(no console errors captured on one reload — this does not prove the page renders)"
 
 
 def browser_act(arguments: dict) -> str:

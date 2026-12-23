@@ -360,7 +360,16 @@ class Jobs(unittest.TestCase):
         self.runner.max_jobs = 1
         self.runner.start("s1", py("import time; time.sleep(30)"))
         with self.assertRaises(ToolError):
-            self.runner.start("s1", py("import time; time.sleep(30)"))
+            self.runner.start("s1", py("import time; time.sleep(31)"))
+        self.assertEqual(self.runner.running_count(), 1)
+
+    def test_starting_the_same_command_again_reuses_the_running_job(self):
+        """Should not start a second identical suite in parallel."""
+        command = py("import time; time.sleep(30)")
+        self.runner.start("s1", command)
+        again = self.runner.start("s1", command)
+        self.assertIn("Already running", again)
+        self.assertIn("j1", again)
         self.assertEqual(self.runner.running_count(), 1)
 
     def test_output_is_a_tail_and_secrets_are_redacted(self):

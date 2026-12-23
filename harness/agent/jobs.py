@@ -255,6 +255,11 @@ class JobRunner:
         with self._lock:
             if self._closed:
                 raise ToolError("the agent is shutting down")
+            # The same command already running for this session is reused, not
+            # started again: two identical suites in parallel waste the machine.
+            for job in self.jobs.values():
+                if job.session_id == session_id and job.status == "running" and job.command == command:
+                    return f"Already running as background job {job.id} (same command): {command}"
             running = sum(1 for job in self.jobs.values() if job.status == "running")
             if running >= self.max_jobs:
                 raise ToolError(f"too many background jobs ({self.max_jobs})")
