@@ -55,6 +55,14 @@ class Guards(unittest.TestCase):
         self.assertIsNone(Governor().review(turn("Read ~/notes/todo.txt"), step("Three lines.")))
         self.assertIsNone(Governor().review(turn(r"Open C:\Users\stefan\a.txt"), step("It is empty.")))
 
+    def test_a_visual_claim_after_an_edit_needs_a_browser_measurement(self):
+        nudge = Governor().review(turn(called={"edit"}, unchecked=False), step("Fixed — it is centred now."))
+        self.assertEqual(nudge.code, "effect")
+        self.assertIsNone(Governor().review(turn(called={"edit", "browser_measure"}, unchecked=False),
+                                            step("Fixed — it is centred now.")))
+        self.assertIsNone(Governor().review(turn(called={"edit"}, unchecked=False),
+                                            step("Fixed the parser.")))
+
     def test_a_request_for_a_change_needs_a_tool_that_can_change_something(self):
         asked = "Change only that file so the test passes."
         self.assertIsNone(Governor().review(turn(asked, called={"read_file"}), step("Done.")))

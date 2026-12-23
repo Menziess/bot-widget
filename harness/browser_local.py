@@ -162,6 +162,22 @@ class Cdp:
         )
         return str(self._value(expression) or "none")
 
+    def measure(self, selector: str) -> str:
+        """The rendered rect and computed style of one element: position evidence, not text."""
+        quoted = json.dumps(selector)
+        expression = (
+            "(() => { const el = document.querySelector(" + quoted + "); "
+            "if (!el) return {missing: true}; const r = el.getBoundingClientRect(); const cs = getComputedStyle(el); "
+            "return {left: r.left, top: r.top, right: r.right, bottom: r.bottom, width: r.width, height: r.height, "
+            "offsetWidth: el.offsetWidth, offsetHeight: el.offsetHeight, hidden: el.hidden, "
+            "computedLeft: cs.left, computedTop: cs.top, transform: cs.transform, display: cs.display, "
+            "viewport: [innerWidth, innerHeight], centre: [r.left + r.width / 2, r.top + r.height / 2]}; })()"
+        )
+        value = self._value(expression)
+        if isinstance(value, dict) and value.get("missing"):
+            return f"no element matches {selector!r}"
+        return redact(json.dumps(value) if isinstance(value, dict) else str(value or ""))
+
     def title(self) -> str:
         return str(self._value("document.title") or "")
 
@@ -401,8 +417,27 @@ def _listening_urls() -> list:
             for line in out.splitlines() if line.startswith("n127.0.0.1:")]
 
 
+# One attach for the life of the process: a new DevTools websocket asks Chrome for Allow again, so
+# every tool call re-attaching would pop the consent dialog again. _shared_call reconnects a dead socket.
+_attached: Cdp | None = None
+_attached_lock = threading.Lock()
+
+
 def attach(port: int = 9222, port_file: str | None = None) -> Cdp:
     """The user's Chrome. Starts the normal one when no Chrome process is running."""
+    global _attached
+    with _attached_lock:
+        if _attached is not None:
+            try:
+                _attached.call("Target.getTargets")  # probe: a dead socket is re-attached once
+                return _attached
+            except (OSError, RuntimeError, TimeoutError):
+                _attached = None
+        _attached = _attach_fresh(port, port_file)
+        return _attached
+
+
+def _attach_fresh(port: int = 9222, port_file: str | None = None) -> Cdp:
     if (shared := _daemon_call()) is not None:
         return Cdp(shared)
     try:

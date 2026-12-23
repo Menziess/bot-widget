@@ -29,6 +29,7 @@ _TRIMMED = {
     "browser_read": "browser",
     "browser_act": "browser",
     "browser_errors": "browser",
+    "browser_measure": "browser",
     "accessibility": "accessibility",
     **{f"computer_{action}": "computer"
        for action in ("click", "scroll", "type", "key", "drag", "window", "press", "open", "menu")},
@@ -185,6 +186,14 @@ def browser_errors(title: str = "") -> str:
     # Empty here is ambiguous too: no errors, or the reload captured nothing.
     # Say which, so "no errors" is never read as proof the page works.
     return errors or "(no console errors captured on one reload — this does not prove the page renders)"
+
+
+def browser_measure(selector: str, title: str = "") -> str:
+    """Rendered rect and computed style of one element in one open tab. Position evidence for a visual fix:
+    syntax checks, tests and restarts do not show where an element actually landed."""
+    from harness.browser_local import redact
+    measured = redact((_in_tab(title, lambda tab: tab.measure(selector)) or "").strip())
+    return measured or "(nothing measured — the element may not exist, or the tab did not answer)"
 
 
 def browser_act(arguments: dict) -> str:
@@ -474,6 +483,13 @@ def builtins() -> list[Tool]:
              {"type": "object", "properties": {"title": {"type": "string"}}},
              lambda arguments: browser_errors(str(arguments.get("title") or "")),
              short_description="Reload a Chrome tab and report its console errors."),
+        Tool("browser_measure",
+             "Measure the rendered rect and computed style of one element (CSS selector) in an open Chrome tab. "
+             "Use to verify a visual fix — position, visibility, layout — after the change: syntax checks, tests "
+             "and restarts do not show where an element actually landed. Read-only.",
+             {"type": "object", "properties": {"selector": {"type": "string"}, "title": {"type": "string"}}},
+             lambda arguments: browser_measure(str(arguments.get("selector") or ""), str(arguments.get("title") or "")),
+             short_description="Measure one element's rendered rect and computed style."),
         Tool("browser_act",
              "Do one thing in an open Chrome tab, as the user would: action click (text = the visible text of a link "
              "or button), fill (text = the label or placeholder of the field, value = what to put in it; never a "

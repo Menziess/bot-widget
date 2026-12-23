@@ -94,6 +94,19 @@ class DirectCdp(unittest.TestCase):
         self.assertIn("error: SyntaxError: Invalid regular expression (line 348, column 9)", errors)
         self.assertIn("console: boom", errors)
 
+    def test_measure_reports_rect_viewport_and_centre(self):
+        import json
+        socket = Scripted([{"result": {"value": {"left": 640, "top": 341, "width": 320, "height": 139,
+            "viewport": [1920, 961], "centre": [800, 411]}}}])
+        measured = Cdp(socket).measure("#tip")
+        self.assertIn("querySelector", socket.calls[0][1]["expression"])
+        self.assertIn('"centre": [800, 411]', measured)
+        self.assertIn('"viewport": [1920, 961]', measured)
+
+    def test_measure_reports_no_match(self):
+        socket = Scripted([{"result": {"value": {"missing": True}}}])
+        self.assertIn("no element matches", Cdp(socket).measure("#nope"))
+
     def test_read_text_uses_inner_text(self):
         socket = Scripted([{"result": {"value": "Hello page"}}])
         self.assertEqual(Cdp(socket).read_text(), "Hello page")
@@ -145,11 +158,13 @@ class DirectCdp(unittest.TestCase):
             with open(path, "w", encoding="utf-8") as fh:
                 fh.write("9333\n/devtools/browser/fixture\n")
             browser_local._shared.clear()
+            browser_local._attached = None
             with mock.patch.object(browser_local, "WebSocketCdp", Socket), \
                     mock.patch.object(browser_local, "devtools_version", return_value=None), \
                     mock.patch.object(browser_local.subprocess, "run", return_value=mock.Mock(stdout="")):
                 browser_local.attach(port_file=path).list_tabs()
             browser_local._shared.clear()
+            browser_local._attached = None
         self.assertEqual(Socket.urls, ["ws://127.0.0.1:9333/devtools/browser/fixture"])
 
     def test_the_port_file_is_the_browser_socket_when_json_version_is_closed(self):
@@ -174,6 +189,7 @@ class DirectCdp(unittest.TestCase):
                 return {"ok": method}
 
         browser_local._shared.clear()
+        browser_local._attached = None
         with mock.patch.object(browser_local, "WebSocketCdp", Socket):
             call = browser_local._shared_call("ws://x")
             call("a"), browser_local._shared_call("ws://x")("b")
@@ -182,6 +198,7 @@ class DirectCdp(unittest.TestCase):
             self.assertEqual(call("c"), {"ok": "c"})
         self.assertEqual(len(Socket.made), 2)
         browser_local._shared.clear()
+        browser_local._attached = None
 
     def test_chrome_is_found_from_the_system_when_its_own_folder_is_off_limits(self):
         from unittest import mock
@@ -199,12 +216,14 @@ class DirectCdp(unittest.TestCase):
 
         listing = mock.Mock(stdout="p1\nn127.0.0.1:1111\nn*:5000\nn127.0.0.1:2222\n")
         browser_local._shared.clear()
+        browser_local._attached = None
         with mock.patch.object(browser_local.subprocess, "run", return_value=listing), \
                 mock.patch.object(browser_local, "devtools_version", return_value=None), \
                 mock.patch.object(browser_local, "WebSocketCdp", Socket), \
                 mock.patch("builtins.open", side_effect=PermissionError("Operation not permitted")):
             tabs = browser_local.attach().list_tabs()
         browser_local._shared.clear()
+        browser_local._attached = None
         self.assertEqual(tabs[0]["title"], "ws://127.0.0.1:2222/devtools/browser")
 
 
@@ -213,7 +232,8 @@ class OneAllowPopup(unittest.TestCase):
         from harness import browser_local
         self.module = browser_local
         browser_local._shared.clear()
-        self.addCleanup(browser_local._shared.clear)
+        browser_local._attached = None
+        self.addCleanup(lambda: (browser_local._shared.clear(), setattr(browser_local, "_attached", None)))
 
     def test_a_declined_connection_is_not_tried_again_at_another_address_of_the_same_chrome(self):
         from unittest import mock
@@ -273,7 +293,8 @@ class SharedDaemon(unittest.TestCase):
         patched.start()
         self.addCleanup(patched.stop)
         browser_local._shared.clear()
-        self.addCleanup(browser_local._shared.clear)
+        browser_local._attached = None
+        self.addCleanup(lambda: (browser_local._shared.clear(), setattr(browser_local, "_attached", None)))
         self.requests = []
         self.server = socket.socket(socket.AF_UNIX, socket.SOCK_STREAM)
         self.server.bind(os.path.join(self.folder, "bu.sock"))

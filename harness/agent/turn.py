@@ -272,6 +272,31 @@ class ReadGuard(Guard):
         return Nudge(self.name) if not QUOTED.search(step.text) else None
 
 
+# Words that claim a rendered effect: position, visibility or layout of what the user sees.
+VISUAL_CLAIM = re.compile(
+    r"\b(centred|centered|visible|appears|position|layout|looks|on screen|in the middle|in het midden|"
+    r"buiten beeld|pop-?over|midden)\b", re.IGNORECASE)
+# Tools that observe the rendered page, not just its server or source.
+OBSERVERS = {"browser_read", "browser_errors", "browser_measure"}
+
+
+class EffectGuard(Guard):
+    """A change was made and the closing text claims a visual effect, but no browser tool measured the
+    rendered page in this turn. Syntax checks, tests and restarts are not evidence of where an element landed."""
+
+    name = "effect"
+    strength = 1  # an obligation: a visual claim only a measurement discharges
+
+    def review(self, turn, step):
+        if turn.skill_on or step.text.strip().endswith("?"):
+            return None
+        if not turn.called & FILE_WRITERS:
+            return None
+        if not VISUAL_CLAIM.search(step.text):
+            return None
+        return None if turn.called & OBSERVERS else Nudge(self.name)
+
+
 class SkillGuard(Guard):
     """A skill is over when it says so with a tool: a message that only talks gets sent back."""
 
@@ -292,7 +317,7 @@ class Governor:
 
     def __init__(self, guards=None):
         self.guards = guards or (FailedToolGuard(), RepeatGuard(), NamedToolGuard(), ClaimGuard(), ReadGuard(),
-                                 SkillGuard())
+                                 EffectGuard(), SkillGuard())
         self.used = Counter()
 
     def review(self, turn: Turn, step: Step) -> Nudge | None:
