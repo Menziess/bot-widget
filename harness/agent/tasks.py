@@ -22,6 +22,18 @@ _MOVES = {
     "waiting_on_stefan": ("in_progress", "done", "failed"),
 }
 
+REVIEW_BATCH = 5  # done tasks since the last review wake
+
+
+def review_message(batch: list) -> str:
+    """One line for the review wake: the batch keys and the newest sha."""
+    keys = ",".join(task["key"] for task in batch)
+    line = f"review_batch ({len(batch)} done): {keys}"
+    sha = next((task.get("sha") for task in reversed(batch) if task.get("sha")), "")
+    if sha:
+        line += f" [sha {sha}]"
+    return line
+
 
 class GoalResult(NamedTuple):
     ok: bool
@@ -109,12 +121,25 @@ class TaskStore:
 
     def _load(self) -> dict:
         if not os.path.exists(self.path):
-            return {"next": 1, "tasks": []}
+            return {"next": 1, "tasks": [], "reviewed_keys": []}
         with open(self.path, encoding="utf-8") as fh:
             data = json.load(fh)
         data.setdefault("next", 1)
         data.setdefault("tasks", [])
+        data.setdefault("reviewed_keys", [])
         return data
+
+    def mark_reviewed(self, keys: list) -> None:
+        """Mark batch keys reviewed, so the next batch only counts the new done tasks."""
+        data = self._load()
+        data["reviewed_keys"] = sorted(set(data.get("reviewed_keys", [])) | set(keys))
+        self._save(data)
+
+    def review_batch(self) -> list:
+        """Done tasks since the last review wake, in order."""
+        data = self._load()
+        reviewed = set(data.get("reviewed_keys", []))
+        return [task for task in data["tasks"] if task["status"] == "done" and task["key"] not in reviewed]
 
     def _save(self, data: dict) -> None:
         fd, tmp = tempfile.mkstemp(prefix="tasks-", suffix=".json", dir=self.state_dir)
@@ -250,19 +275,27 @@ class TaskRunner:
     """One task at a time. Tick runs it; stall_check only notices a quiet heartbeat."""
 
     def __init__(self, store, run_goal, *, stall_s: float = 600, max_tries: int = 3,
-                 notify: list | None = None, clock=None):
+                 notify: list | None = None, clock=None, review_batch: int = REVIEW_BATCH):
         self.store = store
         self.run_goal = run_goal
         self.stall_s = stall_s
         self.max_tries = max_tries
         self.notify = list(notify) if notify is not None else notify_command()
         self.clock = clock or time.time
+        self.review_batch = review_batch
 
     def _now(self, now):
         return self.clock() if now is None else now
 
     def _wake(self, key: str, status: str, result: str, sha: str = "") -> None:
         send_wake(self.notify, wake_message(key, status, result, sha))
+
+    def _review_wake(self) -> None:
+        batch = self.store.review_batch()
+        if len(batch) < self.review_batch:
+            return
+        send_wake(self.notify, review_message(batch))
+        self.store.mark_reviewed([task["key"] for task in batch])
 
     def prepare(self, now: float | None = None) -> dict | None:
         """The task to run now, already in progress, or None when the queue is held."""
@@ -294,6 +327,7 @@ class TaskRunner:
             text = result.result.strip()
             self.store.transition(key, "done", result=text, sha=result.sha)
             self._wake(key, "done", text, result.sha)
+            self._review_wake()
             return
         tries = int(self.store.get(key)["tries"]) + 1
         self.store.set_tries(key, tries)

@@ -1,0 +1,46 @@
+#!/usr/bin/env python3
+"""Review a batch of done tasks against the git history.
+
+Usage: python3 scripts/review-batch <state_dir> [batch]
+
+Reads tasks.json in <state_dir>, takes the un-reviewed done tasks
+(newest first, at most batch, default 5), runs `git log` between the
+oldest and newest sha, and prints one review line per task.
+A sha-less batch prints only the task list. No wake is sent.
+"""
+
+import json
+import os
+import subprocess
+import sys
+
+
+def load(state_dir):
+    with open(os.path.join(state_dir, "tasks.json"), encoding="utf-8") as fh:
+        data = json.load(fh)
+    reviewed = set(data.get("reviewed_keys", []))
+    return [task for task in data["tasks"] if task["status"] == "done" and task["key"] not in reviewed]
+
+
+def main():
+    if len(sys.argv) < 2:
+        print("usage: python3 scripts/review-batch <state_dir> [batch]", file=sys.stderr)
+        return 2
+    batch = load(sys.argv[1])[: int(sys.argv[2]) if len(sys.argv) > 2 else 5]
+    for task in batch:
+        print(f"{task['key']} {task['title']} sha={task.get('sha') or '-'}")
+    if batch and all(task.get("sha") for task in batch):
+        try:
+            out = subprocess.run(
+                ["git", "log", "--oneline", "--no-merges", f"{batch[-1]['sha']}..{batch[0]['sha']}"],
+                capture_output=True, text=True, timeout=30, check=True,
+            ).stdout
+            print("commits:")
+            print(out.strip() or "(no commits between batch shas)")
+        except subprocess.SubprocessError as error:
+            print(f"git log failed: {error}")
+    return 0
+
+
+if __name__ == "__main__":
+    raise SystemExit(main())

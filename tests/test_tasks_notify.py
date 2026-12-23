@@ -31,6 +31,30 @@ class Notify(unittest.TestCase):
         with open(self.out, encoding="utf-8") as fh:
             return [line for line in fh.read().splitlines() if line]
 
+    def test_review_wake_after_five_done(self):
+        """Should wake once at five done, list the batch, and reset the count."""
+        from harness.agent.tasks import GoalResult, TaskRunner, TaskStore
+
+        store = TaskStore(self.folder)
+        for title in ["one", "two", "three", "four", "five"]:
+            store.add(title, "goal")
+
+        def ok(_task):
+            return GoalResult(ok=True, result="done", sha="abc")
+
+        runner = TaskRunner(store, ok, notify=self.notify)
+        for step in range(1, 6):
+            runner.tick(now=step)
+        self.assertEqual(self.wakes(), [
+            "T-1 done: done [sha abc]", "T-2 done: done [sha abc]",
+            "T-3 done: done [sha abc]", "T-4 done: done [sha abc]",
+            "T-5 done: done [sha abc]",
+            "review_batch (5 done): T-1,T-2,T-3,T-4,T-5 [sha abc]",
+        ])
+        store.add("six", "goal")
+        runner.tick(now=6)
+        self.assertEqual(self.wakes()[-1], "T-6 done: done [sha abc]")
+
     def test_message_shape_and_the_default_command(self):
         """Should format one line, disable on an empty setting, and point the default at the wake script."""
         from harness.agent.tasks import default_notify_command, notify_command, wake_message
