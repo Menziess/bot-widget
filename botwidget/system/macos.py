@@ -37,6 +37,8 @@ KEY_SPACE, CONTROL_KEY, OPTION_KEY = 49, 1 << 12, 1 << 11
 EVENT_CLASS_KEYBOARD, EVENT_HOTKEY_PRESSED = 0x6B657962, 5  # 'keyb'
 HOTKEY_SIGNATURE = 0x42574447  # 'BWDG'
 _hotkey_refs = []  # the C callback must outlive the call that installed it
+_esc_tap_refs = []  # the Escape tap callback must outlive the call that installed it
+KEY_DOWN, ESCAPE_KEY_CODE, LISTEN_ONLY = 10, 53, 1  # CGEvent type, hardware key code for Escape, and the listen-only tap option
 
 process_cmdline = posix.process_cmdline
 
@@ -117,6 +119,52 @@ def register_hotkey(callback) -> bool:
                                         target, 0, ctypes.byref(ref))
     _hotkey_refs.append((handler, ref))
     return status == 0
+
+
+def _double_escape_handler(callback, cg):
+    """The C function the system calls for every key press, listen-only so the key still goes to the app in front."""
+    tap_ref = [None]
+
+    def on_event(_proxy, kind, event, _data):
+        if kind < 0:  # the tap was disabled by a timeout or the user: turn it back on
+            if tap_ref[0]:
+                cg.CGEventTapEnable(tap_ref[0], True)
+            return event
+        if kind == KEY_DOWN and cg.CGEventGetKeyCode(event) == ESCAPE_KEY_CODE:
+            callback()
+        return event
+
+    handler = ctypes.CFUNCTYPE(ctypes.c_void_p, ctypes.c_void_p, ctypes.c_int32,
+                               ctypes.c_void_p, ctypes.c_void_p)(on_event)
+    return handler, tap_ref
+
+
+def register_double_escape(callback) -> bool:
+    """Call callback on every Escape key press, in any app. Listen-only: the key still reaches the app, so a single
+    Escape keeps its usual meaning. False when Input Monitoring is not granted; the request prompts for it."""
+    try:
+        cg = ctypes.cdll.LoadLibrary(ctypes.util.find_library("CoreGraphics"))
+    except OSError:
+        return False
+    cg.CGRequestListenEventAccess.restype = ctypes.c_bool
+    cg.CGRequestListenEventAccess.argtypes = []
+    if not cg.CGRequestListenEventAccess():
+        return False
+    cg.CGEventTapCreateWithTapDescriptor.restype = ctypes.c_void_p
+    cg.CGEventTapCreateWithTapDescriptor.argtypes = [ctypes.c_int32, ctypes.c_int32, ctypes.c_int32,
+                                                     ctypes.c_uint32, ctypes.c_void_p, ctypes.c_void_p]
+    cg.CGEventTapEnable.restype = None
+    cg.CGEventTapEnable.argtypes = [ctypes.c_void_p, ctypes.c_bool]
+    cg.CGEventGetKeyCode.restype = ctypes.c_uint32
+    cg.CGEventGetKeyCode.argtypes = [ctypes.c_void_p]
+    handler, tap_ref = _double_escape_handler(callback, cg)
+    tap = cg.CGEventTapCreateWithTapDescriptor(0, 0, 1 << KEY_DOWN, LISTEN_ONLY, handler, None)
+    if not tap:
+        return False
+    tap_ref[0] = tap
+    cg.CGEventTapEnable(tap, True)
+    _esc_tap_refs.append((handler, tap))
+    return True
 
 
 def desktop_behavior(everywhere: bool, travels: bool = False) -> int:

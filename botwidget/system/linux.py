@@ -143,6 +143,12 @@ def register_hotkey(callback) -> bool:
     return False
 
 
+def register_double_escape(callback) -> bool:
+    """No global key listener here: grabbing Escape would steal it from the app in front, and Wayland has no global key
+    listener. The in-bubble Escape and the stop square still stop a turn."""
+    return False
+
+
 def prepare_gui_environment() -> None:
     # X11 (XWayland) rather than Wayland: on Wayland a normal window may not decide its own position
     # and stacking order, so the widget would sink behind other windows and could not be dragged.

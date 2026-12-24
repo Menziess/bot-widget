@@ -83,6 +83,7 @@ NAP_S = 5 * 60             # a bot that left the desktop keeps its agent this lo
 SEMICIRCLE_GAP = 16        # gap between bot slots
 ARC_STEP_S = 0.12          # pause before the next bot leaves the centre
 ARC_MOVE_S = 0.26          # one bot's trip
+DOUBLE_ESCAPE_S = 0.5          # two Escape presses this close stop a running turn, from any app
 
 
 def arc_drag_size(inside: bool, guest: bool, full: int, small: int = SEMICIRCLE_SLOT_SIZE) -> int:
@@ -296,6 +297,8 @@ class Faces(QObject):
         self._hidden_until = 0.0
         self.wanted = set()  # connections turned on that were not found: the page is open, the toggle stays on
         self.hotkey_on = False
+        self.double_escape_on = False
+        self._esc_last = 0.0  # when the last Escape arrived, for the double-press stop
         # ── semicircle state ────────────────────────────────────
         self._semicircle_phase = "idle"  # idle / showing / hiding
         self._arc_from_bots = False  # the arc was opened for /bots, so closing that page hides it
@@ -432,6 +435,18 @@ class Faces(QObject):
         self.update = release
         if auto_update() and can_install_update():
             self.staged = updates.stage(release)
+
+    def double_escape(self):
+        """Every Escape from any app; two close together stop every running turn, through the same stop as the
+        stop square. A single Escape keeps its usual meaning in the app in front."""
+        now = time.monotonic()
+        if now - self._esc_last <= DOUBLE_ESCAPE_S:
+            self._esc_last = 0.0
+            for face in self.faces.values():
+                if face._turn_running():
+                    face.stop_turn.emit()
+        else:
+            self._esc_last = now
 
     def hotkey(self):
         """The global key combination: open the chat of the first face, or close it again."""

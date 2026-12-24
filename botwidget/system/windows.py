@@ -119,6 +119,45 @@ def register_hotkey(callback) -> bool:
     return False
 
 
+WH_KEYBOARD_LL, VK_ESCAPE, WM_KEYDOWN = 13, 0x1B, 0x0100
+_hook_refs = []  # the hook callback must outlive the call that installed it
+
+
+def _escape_keydown(n_code, w_param, l_param) -> bool:
+    """A key-down of Escape in a low-level keyboard hook: the first field of KBDLLHOOKSTRUCT is the key code."""
+    return n_code >= 0 and w_param == WM_KEYDOWN and ctypes.cast(l_param, ctypes.POINTER(ctypes.c_uint32)).contents.value == VK_ESCAPE
+
+
+def _double_escape_handler(callback, user32, hook_ref):
+    """The hook the system calls for every key press; the key still goes to the app, so a single Escape keeps its meaning."""
+
+    def on_hook(n_code, w_param, l_param):
+        if _escape_keydown(n_code, w_param, l_param):
+            callback()
+        return user32.CallNextHookEx(hook_ref[0], n_code, w_param, l_param)
+
+    return ctypes.CFUNCTYPE(ctypes.c_ssize_t, ctypes.c_int, ctypes.c_void_p, ctypes.c_void_p)(on_hook)
+
+
+def register_double_escape(callback) -> bool:
+    """Call callback on every Escape key press, in any app. False when the hook cannot be installed."""
+    user32 = _user32()
+    if user32 is None:
+        return False
+    user32.SetWindowsHookExW.restype = ctypes.c_void_p
+    user32.SetWindowsHookExW.argtypes = [ctypes.c_uint32, ctypes.c_void_p, ctypes.c_void_p, ctypes.c_uint32]
+    user32.CallNextHookEx.restype = ctypes.c_ssize_t
+    user32.CallNextHookEx.argtypes = [ctypes.c_void_p, ctypes.c_int, ctypes.c_void_p, ctypes.c_void_p]
+    hook_ref = [None]
+    handler = _double_escape_handler(callback, user32, hook_ref)
+    hook = user32.SetWindowsHookExW(WH_KEYBOARD_LL, handler, None, 0)
+    if not hook:
+        return False
+    hook_ref[0] = hook
+    _hook_refs.append((handler, hook))
+    return True
+
+
 def prepare_gui_environment() -> None:
     pass
 
