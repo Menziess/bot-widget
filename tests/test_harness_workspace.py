@@ -402,7 +402,7 @@ class EditWrite(unittest.TestCase):
         with self.assertRaises(ToolError):
             _ws_write(folder, ".env", "SECRET=abc")
 
-    def test_edit_store_before_and_undo(self):
+    def test_edit_store_record_and_undo(self):
         folder = tempfile.mkdtemp()
         self.addCleanup(shutil.rmtree, folder, True)
         path = os.path.join(folder, "a.txt")
@@ -412,7 +412,7 @@ class EditWrite(unittest.TestCase):
         with open(path) as fh:
             self.assertEqual(fh.read(), "new content")
         real = os.path.realpath(path)
-        edit.before(real, "original")
+        edit.record(real, b"original")
         edit.undo(real)
         with open(path) as fh:
             self.assertEqual(fh.read(), "original")

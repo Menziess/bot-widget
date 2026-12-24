@@ -3,7 +3,6 @@
 Linux uses xdotool on X11 and ydotool on Wayland when that program is on PATH.
 A missing program is named in CONSENT and nothing is installed from here.
 macOS uses osascript once the user has allowed it (macos_desktop.py). Windows is named and not implemented.
-A window this process owns can still be moved and typed into without any of that.
 """
 
 import os
@@ -63,50 +62,6 @@ def check_app(app: str) -> None:
 
 class ControlUnavailable(Exception):
     """This desktop cannot do the action. The text is what the bot is told."""
-
-
-class Fake:
-    """Records calls. Tests use this in place of the desktop."""
-
-    def __init__(self):
-        self.calls = []
-        self.front = ""
-
-    def click(self, x, y, button="left"):
-        self.calls.append(("click", int(x), int(y), button or "left"))
-
-    def scroll(self, dx, dy):
-        self.calls.append(("scroll", int(dx), int(dy)))
-
-    def type_text(self, text):
-        self.calls.append(("type_text", str(text)))
-
-    def key(self, combo):
-        self.calls.append(("key", str(combo)))
-
-    def drag(self, x, y, to_x, to_y):
-        self.calls.append(("drag", int(x), int(y), int(to_x), int(to_y)))
-
-    def move_window(self, app, x, y, width=0, height=0):
-        self.calls.append(("move_window", app, int(x), int(y), int(width), int(height)))
-
-    def window_state(self, app, state):
-        self.calls.append(("window_state", app, state))
-
-    def press(self, app, name, role="", value=None):
-        self.calls.append(("press", app, name, role, value))
-
-    def open_app(self, app, path=""):
-        self.calls.append(("open_app", app, path))
-
-    def menu(self, app, path):
-        self.calls.append(("menu", app, path))
-
-    def frontmost(self):
-        return self.front
-
-    def front_state(self):
-        return self.front, "Title"
 
 
 class Stub:
@@ -217,32 +172,6 @@ class Linux:
         done = self.run(argv)
         if getattr(done, "returncode", 0) != 0:
             raise ControlUnavailable(getattr(done, "stderr", "") or "input tool failed")
-
-
-class OwnedWindow:
-    """Events for a window this process opened. Never a global pointer."""
-
-    def __init__(self, widget):
-        self.widget = widget
-
-    def click(self, x, y, button="left"):
-        from PySide6.QtCore import Qt
-        from PySide6.QtTest import QTest
-        buttons = {"left": Qt.LeftButton, "middle": Qt.MiddleButton, "right": Qt.RightButton}
-        QTest.mouseClick(self.widget, buttons.get(button or "left", Qt.LeftButton))
-
-    def scroll(self, dx, dy):
-        return None
-
-    def type_text(self, text):
-        from PySide6.QtTest import QTest
-        QTest.keyClicks(self.widget, str(text))
-
-    def key(self, combo):
-        return None
-
-    def drag(self, x, y, to_x, to_y):
-        return None
 
 
 def session_type(environ=None) -> str:
@@ -454,33 +383,3 @@ def bind_mover(mover, screen=None, size=None) -> None:
         desktop.screen = screen
     if size is not None:
         desktop.size = size
-
-
-def throwaway(text="demo-key", x=40, y=120) -> dict:
-    """Open a window, move it, type, close it. The tick reads the position and the text.
-
-    y is below the menu bar: macOS moves a window that asks for less (30 becomes 33) and the window is then not where
-    it was sent."""
-    from PySide6.QtWidgets import QApplication, QLineEdit
-
-    from botwidget.demo_check import control_outcome
-
-    app = QApplication.instance() or QApplication([])
-    box = QLineEdit()
-    box.setWindowTitle("botwidget-control-demo")
-    box.resize(200, 40)
-    box.move(0, 0)
-    box.show()
-    app.processEvents()
-    try:
-        owned = OwnedWindow(box)
-        desk = Desktop(owned, mover=lambda px, py: box.move(int(px), int(py)))
-        perform(desk, "type_text", {"text": "nope"}, approved=False)
-        perform(desk, "move_window", {"x": x, "y": y}, approved=True)
-        perform(desk, "type_text", {"text": text}, approved=True)
-        app.processEvents()
-        moved = box.x() == int(x) and box.y() == int(y) and box.text() != "nope"
-        return control_outcome(moved, box.text(), text)
-    finally:
-        box.close()
-        app.processEvents()

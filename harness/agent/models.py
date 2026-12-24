@@ -11,6 +11,7 @@ import time
 import urllib.error
 import urllib.parse
 import urllib.request
+from contextlib import contextmanager
 
 from harness.agent.netsafe import key_may_travel, open_url, redact
 
@@ -73,6 +74,19 @@ def http_error(error: urllib.error.HTTPError, key: str = "") -> ModelError:
                 "Use a model whose template supports tools, or start the server with one that does "
                 "(llama.cpp: --jinja --chat-template-file).")
     return ModelError(f"HTTP {error.code}: {detail}{hint}")
+
+
+@contextmanager
+def _model_errors(model):
+    """What goes wrong on the way to a model server, as a ModelError."""
+    try:
+        yield
+    except urllib.error.HTTPError as error:
+        raise http_error(error, model.api_key) from error
+    except urllib.error.URLError as error:
+        raise ModelError(f"cannot reach {model.base_url}: {error.reason}") from error
+    except TimeoutError as error:
+        raise ModelError(f"The model sent no data for {model.timeout:g} s") from error
 
 
 def _error_text(failure) -> str:
@@ -322,7 +336,7 @@ class ChatCompletions:
         """
         calls: dict[int, dict] = {}
         complete: set[int] = set()
-        try:
+        with _model_errors(self):
             with self._open(messages, True, tools, tool) as reply:
                 if opened is not None:
                     opened(reply)
@@ -364,24 +378,12 @@ class ChatCompletions:
                                 yield "tool_call", slot
                 if calls:
                     yield "tool_calls", [calls[index] for index in sorted(calls)]
-        except urllib.error.HTTPError as error:
-            raise http_error(error, self.api_key) from error
-        except urllib.error.URLError as error:
-            raise ModelError(f"cannot reach {self.base_url}: {error.reason}") from error
-        except TimeoutError as error:
-            raise ModelError(f"The model sent no data for {self.timeout:g} s") from error
 
     def complete(self, messages: list[dict]) -> str:
         """The whole answer at once; for a background summary, where streaming buys nothing."""
-        try:
+        with _model_errors(self):
             with self._open(messages, False, None, "") as reply:
                 body = json.loads(reply.read())
-        except urllib.error.HTTPError as error:
-            raise http_error(error, self.api_key) from error
-        except urllib.error.URLError as error:
-            raise ModelError(f"cannot reach {self.base_url}: {error.reason}") from error
-        except TimeoutError as error:
-            raise ModelError(f"The model sent no data for {self.timeout:g} s") from error
         choices = body.get("choices") or []
         return (choices[0].get("message") or {}).get("content", "") if choices else ""
 
@@ -470,7 +472,7 @@ class AnthropicMessages:
         request = self._request(self._body(messages, True, tools, tool))
         calls: dict[int, dict] = {}
         complete: set[int] = set()
-        try:
+        with _model_errors(self):
             with open_url(request, timeout=self.timeout) as reply:
                 if opened is not None:
                     opened(reply)
@@ -509,24 +511,12 @@ class AnthropicMessages:
                         yield "usage", self._usage(event.get("usage") or {})
                 if calls:
                     yield "tool_calls", [calls[index] for index in sorted(calls)]
-        except urllib.error.HTTPError as error:
-            raise http_error(error, self.api_key) from error
-        except urllib.error.URLError as error:
-            raise ModelError(f"cannot reach {self.base_url}: {error.reason}") from error
-        except TimeoutError as error:
-            raise ModelError(f"The model sent no data for {self.timeout:g} s") from error
 
     def complete(self, messages: list[dict]) -> str:
         request = self._request(self._body(messages, False, None))
-        try:
+        with _model_errors(self):
             with open_url(request, timeout=self.timeout) as reply:
                 body = json.loads(reply.read())
-        except urllib.error.HTTPError as error:
-            raise http_error(error, self.api_key) from error
-        except urllib.error.URLError as error:
-            raise ModelError(f"cannot reach {self.base_url}: {error.reason}") from error
-        except TimeoutError as error:
-            raise ModelError(f"The model sent no data for {self.timeout:g} s") from error
         return "".join(block.get("text", "") for block in body.get("content") or []
                        if block.get("type") == "text")
 

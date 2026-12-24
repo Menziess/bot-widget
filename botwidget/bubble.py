@@ -267,7 +267,6 @@ def _bubble_canvas(body_w: int, body_h: int, inner: str) -> str:
 
 # Where the bubble sits as seen from the face: above it (tail down), below it (tail up), right of it (tail left)
 # or left of it (tail right).
-SIDES = ("above", "below", "right", "left")
 VERTICAL = ("above", "below")
 
 

@@ -42,8 +42,6 @@ def system_gi_source() -> str:
     return ""
 
 
-SYSTEM_GI = _DEBIAN_GI  # kept for callers that pass the Debian location explicitly
-
 # The in-widget dialog is not built. install_after_agree is the only install entry.
 CONSENT = {
     "built": False,

@@ -74,11 +74,6 @@ class Cdp:
         created = self.call("Target.createTarget", {"url": url, "newWindow": False})
         return created.get("targetId") or ""
 
-    def close_tab(self, target_id: str) -> None:
-        """Close one tab this session opened. Other tabs stay."""
-        if target_id:
-            self.call("Target.closeTarget", {"targetId": target_id})
-
     def use_tab(self, target_id: str) -> "Cdp":
         attached = self.call("Target.attachToTarget", {"targetId": target_id, "flatten": True})
         return Cdp(self._call, attached.get("sessionId"))

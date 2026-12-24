@@ -9,10 +9,12 @@ import time
 import unittest
 from unittest import mock
 
+from botwidget.demo_chat import throwaway
 from botwidget.system import control
 from harness.agent.agent import LeanAgent
 from harness.agent.store import SessionStore
 from harness.agent.tools import ToolError, Tools
+from tests.fake_control import Fake
 
 
 class _ChoiceConn:
@@ -62,7 +64,7 @@ class _Conn:
 class FakeBackend(unittest.TestCase):
     def test_a_fake_records_each_action(self):
         """Should record click, scroll, type, key, drag and a window move."""
-        backend = control.Fake()
+        backend = Fake()
         moved = []
         desk = control.Desktop(backend, mover=lambda x, y: moved.append((x, y)))
         for action, arguments in (
@@ -86,7 +88,7 @@ class FakeBackend(unittest.TestCase):
     def test_an_edge_move_uses_the_screen(self):
         """Should place the window on the named screen edge."""
         moved = []
-        desk = control.Desktop(control.Fake(), mover=lambda x, y: moved.append((x, y)),
+        desk = control.Desktop(Fake(), mover=lambda x, y: moved.append((x, y)),
                                screen=(100, 80), size=(10, 10))
         control.perform(desk, "move_window", {"edge": "right"}, approved=True)
         self.assertEqual(moved, [(90, 35)])
@@ -94,7 +96,7 @@ class FakeBackend(unittest.TestCase):
 
 class LockedScreen(unittest.TestCase):
     def test_should_do_nothing_on_a_locked_screen(self):
-        backend = control.Fake()
+        backend = Fake()
         backend.locked = lambda: True
         desk = control.Desktop(backend)
         for action in ("key", "click", "press", "open_app"):
@@ -105,7 +107,7 @@ class LockedScreen(unittest.TestCase):
 
 class PressInOneStep(unittest.TestCase):
     def test_should_press_a_sequence_and_say_what_was_done_before_a_miss(self):
-        backend = control.Fake()
+        backend = Fake()
         desk = control.Desktop(backend)
         desk.dispatch("press", {"app": "Calculator", "names": ["1", "Add", "2"]})
         self.assertEqual([call[2] for call in backend.calls], ["1", "Add", "2"])
@@ -121,7 +123,7 @@ class PressInOneStep(unittest.TestCase):
 
 class OutOfTheUsersWay(unittest.TestCase):
     def test_should_do_nothing_while_the_user_types_or_another_app_is_in_front(self):
-        backend = control.Fake()
+        backend = Fake()
         backend.front = "Code"
         desk = control.Desktop(backend)
         with self.assertRaisesRegex(control.ControlUnavailable, "Code is in front"):
@@ -133,7 +135,7 @@ class OutOfTheUsersWay(unittest.TestCase):
         self.assertEqual(backend.calls, [])
 
     def test_should_not_click_outside_the_app(self):
-        backend = control.Fake()
+        backend = Fake()
         backend.front = "Calculator"
         backend.windows = lambda: [{"app": "Calculator", "windows": [{"x": 700, "y": 500, "width": 200, "height": 400}]}]
         desk = control.Desktop(backend)
@@ -143,7 +145,7 @@ class OutOfTheUsersWay(unittest.TestCase):
         self.assertEqual(backend.calls, [("click", 800, 600, "left")])
 
     def test_should_tell_the_model_why_it_was_refused(self):
-        backend = control.Fake()
+        backend = Fake()
         backend.front = "Code"
         previous = control.desktop.backend
         control.bind_backend(backend)
@@ -159,7 +161,7 @@ class OutOfTheUsersWay(unittest.TestCase):
         self.assertIn("Code is in front", asyncio.run(agent._use_tool("s", store, call)))
 
     def test_should_not_take_its_own_input_for_the_users(self):
-        backend = control.Fake()
+        backend = Fake()
         backend.idle_seconds = lambda: 0.4
         desk = control.Desktop(backend)
         desk.acted = time.monotonic() - 0.4
@@ -171,7 +173,7 @@ class Approval(unittest.IsolatedAsyncioTestCase):
     def setUp(self):
         self.folder = tempfile.mkdtemp()
         self.addCleanup(shutil.rmtree, self.folder, True)
-        self.backend = control.Fake()
+        self.backend = Fake()
         self.previous = control.desktop.backend
         control.bind_backend(self.backend)
         self.addCleanup(control.bind_backend, self.previous)
@@ -469,6 +471,6 @@ class DemoControl(unittest.TestCase):
     def test_the_throwaway_window_lands_the_text(self):
         """Should move a window this test owns and type into it."""
         os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
-        evidence = control.throwaway(text="demo-key", x=40, y=30)
+        evidence = throwaway(text="demo-key", x=40, y=30)
         self.assertTrue(evidence["ok"], evidence)
         self.assertEqual(evidence["detail"], "landed")

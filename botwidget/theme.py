@@ -13,7 +13,6 @@ SAND_INK = "#1c1c1c"
 SAND_INK_SOFT = "#1c1c1c8f"
 SAND_ACCENT = "#0b6dd3"
 SAND_HAIRLINE = "#1c1c1c1f"
-SAND_BUBBLE = "#ffffff"
 # The glass of the bubble: a white that turns faintly cool towards the bottom, with a bright inner edge. How
 # much of it shows through to what is behind depends on whether that is blurred (GLASS_ALPHA) or not.
 SAND_GLASS_TOP = "#ffffff"
@@ -31,7 +30,6 @@ GLASS_TINT_TO = ("#ffd3e2", 80)
 GLASS_SHEEN = 110
 FROST_GRAIN = 0.04  # how strong the grain of the painted frost is, 0 to 1: what reads as frost instead of plastic
 GLASS_FADE = 16  # the text fades away over this many pixels where it scrolls out of the bubble
-SAND_PANEL_USER = "#2a2a2a"
 SAND_PANEL_USER_TOP = "#3a3a42"
 SAND_PANEL_USER_BOTTOM = "#222226"
 SAND_ON_USER = "#ffffff"
@@ -41,7 +39,6 @@ SAND_CHIP = "#1c1c1c0f"
 SAND_CHIP_USER = "#ffffff1f"
 SAND_RADIUS = 20
 SAND_RADIUS_PANEL = 12
-SAND_RADIUS_CODE = 8
 BUBBLE_FONT = 15
 BUBBLE_CODE_FONT = 13
 TABLE_FONT = 14  # a table is set a little smaller, so it fits more
@@ -55,8 +52,6 @@ BUBBLE_MAX_SCREEN_SHARE = 0.45
 # text area.
 MEET_SLACK = 1.06
 MD_HEAD_SIZE = {1: 18, 2: 16, 3: 15}
-CHIP_PAD_X = 4
-CHIP_RX = 4
 CODE_INDENT = 8
 PAD_SVG = 18
 PAD_BODY = 8  # the field's distance from the bubble's edge

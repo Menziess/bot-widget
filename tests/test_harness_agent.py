@@ -521,6 +521,10 @@ class Turns(unittest.IsolatedAsyncioTestCase):
             # Give the session some history so there are older turns to condense.
             await client.prompt("first task")
             await client.prompt("second task")
+            store = SessionStore(self.folder)
+            store.set_summary("earlier: the boat is blue")
+            store.set("summary_upto", "4")
+            store.close()
             # Now send a prompt that hits 429 on the first try; condensation should kick in.
             started = clock.monotonic()
             turn = await client.prompt("third task")
@@ -534,7 +538,9 @@ class Turns(unittest.IsolatedAsyncioTestCase):
         # The store should now have a summary of the oldest two turns.
         store = SessionStore(self.folder)
         self.addCleanup(store.close)
-        self.assertNotEqual(store.summary, "", "condensation should have stored a summary of the oldest turns")
+        self.assertTrue(store.summary.startswith("earlier: the boat is blue\n"),
+                        "condensation adds to the summary that was there")
+        self.assertEqual(store.get("summary_upto"), "0", "the mark moves down with the deleted messages")
         # The oldest two turns should not appear verbatim in the conversation anymore.
         messages = store.messages()
         msg_texts = [m["text"] for m in messages]

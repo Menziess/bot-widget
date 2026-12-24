@@ -660,6 +660,7 @@ class LeanAgent:
         max_steps = max(_env_int("HARNESS_MAX_STEPS", MAX_STEPS), 1)
         progress: list[list[str]] = []
         notice = ""
+        retried = False
         answer = LiveAnswer(self, session_id, SKILL_ENDINGS if skill_on else ())
         await self._wait_for_summary()
         self._stream_idle.clear()
@@ -677,12 +678,22 @@ class LeanAgent:
             for _step in range(max_steps):
                 steps += 1
                 mark = answer.text  # what stays on screen if this step turns out to be progress
-                step = await self._step_or_retry_stall(session_id, store, messages, usage, answer, governor.nudged,
-                                                       required)
+                try:
+                    step = await self._step_or_retry_stall(session_id, store, messages, usage, answer,
+                                                           governor.nudged, required)
+                except ModelError as error:
+                    # H8: the API refused the whole prompt: shorten the history and go on, once.
+                    refused = str(error).startswith(("HTTP 429:", "HTTP 400:", "HTTP 422:", "HTTP 5"))
+                    if retried or not refused or not await self._condense(store):
+                        raise
+                    retried = True
+                    messages = context.build(store, self.bot, model=self.model, workspace=self._workspace,
+                                             tools=self.tools.specs(turn))
+                    continue
                 required = ""
                 cancelled = cancelled or step.cancelled
                 last = {"finish": step.finish, "calls": len(step.calls), "thought_chars": step.thought_chars,
-                        "text_tail": step.text[-200:]}
+                        "text_tail": step.text[-200:], **({"condensed": True} if retried else {})}
                 if step.cancelled or not step.calls:
                     await self._abandon_pending(step)  # a cancel or a closing step keeps no reads running
                     verdict = _verdict(turn, governor, loop, step, [])
@@ -760,68 +771,11 @@ class LeanAgent:
             if notice:
                 await self._chunk(session_id, "agent", notice, uuid.uuid4().hex)
         except ModelError as error:
-            # H8: condense and retry — when the API refuses the whole prompt (429, 422/400 context, 5xx),
-            # compact the oldest two turns into a one-line summary, remove them from the conversation,
-            # and retry once. If the retry also fails, fall through to the refusal path below.
-            err_text = str(error)
-            retryable = err_text.startswith(("HTTP 429:", "HTTP 400:", "HTTP 422:", "HTTP 5"))
-
-            if err_text.startswith("The model sent no data"):
-                stalled = f"The model stopped answering ({err_text}). I stopped this turn; say continue to try again."
+            if str(error).startswith("The model sent no data"):
+                stalled = f"The model stopped answering ({error}). I stopped this turn; say continue to try again."
                 await self._chunk(session_id, "agent", stalled, uuid.uuid4().hex)
                 store.add("bot", stalled)
                 return PromptResponse(stop_reason="end_turn")
-
-            if retryable and store.count() >= 4:
-                older = store.messages()[:4]  # oldest two turns (user+bot pairs = 4 messages)
-                if len(older) == 4:
-                    text = "\n".join(f"{m['role']}: {m['text']}" for m in older)
-                    try:
-                        summary = await asyncio.to_thread(
-                            self.model.complete,
-                            [{"role": "system", "content": context.CONDENSE_PROMPT},
-                             {"role": "user", "content": text}])
-                        # Remove the oldest two turns and store the summary in meta.
-                        older_ids = store.db.execute(
-                            "select id from messages order by id asc limit 4").fetchall()
-                        if older_ids:
-                            ids = [r[0] for r in older_ids]
-                            store.db.execute("delete from messages where id in ({})".format(
-                                ",".join("?" for _ in ids)), ids)
-                            store.db.commit()
-                        store.set("summary", summary.strip())
-                        # Rebuild the message list with the condensed history.
-                        messages = context.build(store, self.bot, model=self.model, workspace=self._workspace,
-                                                 tools=self.tools.specs(turn))
-                        # Retry once.
-                        mark = answer.text
-                        step = await self._step_or_retry_stall(session_id, store, messages, usage, answer,
-                                                               governor.nudged, required)
-                        cancelled = cancelled or step.cancelled
-                        last = {"finish": step.finish, "calls": len(step.calls), "thought_chars": step.thought_chars,
-                                "text_tail": step.text[-200:], "condensed": True}
-                        if not step.cancelled and not step.calls:
-                            nudge = governor.review(turn, step)
-                            if not nudge:
-                                # Condensation succeeded: skip the refusal return below,
-                                # fall through to the normal cleanup after `finally`.
-                                self._streaming = False
-                                self._stream_idle.set()
-                                cancelled = cancelled or session_id in self._cancelled
-                                self._cancelled.discard(session_id)
-                                said = answer.text
-                                if said:
-                                    store.add("bot", said)
-                                if notice:
-                                    store.add("bot", notice)
-                                self._record_turn(store, said=said, cancelled=cancelled, started=started,
-                                                  first=answer.first, steps=steps, last=last, usage=usage, messages=messages)
-                                return PromptResponse(stop_reason="cancelled" if cancelled else "end_turn")
-                        await answer.back(mark)
-                        await self._abandon_pending(step)  # the retried step is not executed here; its reads are dropped
-                    except Exception:
-                        # Condensation failed; fall through to refusal.
-                        pass
             store.usage({"at": round(time.time(), 3), "bot": self.bot, "model": self.model.model,
                          "ms": round((time.monotonic() - started) * 1000), "error": str(error)[:300]})
             # The reason travels in _meta: "refusal" alone cannot tell a 401 from a bad prompt.
@@ -840,6 +794,27 @@ class LeanAgent:
         self._record_turn(store, said=said, cancelled=cancelled, started=started, first=answer.first, steps=steps, last=last,
                           usage=usage, messages=messages)
         return PromptResponse(stop_reason="cancelled" if cancelled else "end_turn")
+
+    async def _condense(self, store: SessionStore) -> bool:
+        """Fold the oldest two turns (4 messages) into the summary and delete them. False when that is not possible:
+        the message being answered is never among them."""
+        older = store.messages()
+        asked = max((i for i, m in enumerate(older) if m["role"] in ("user", "notice")), default=0)
+        if asked < 4:
+            return False
+        text = "\n".join(f"{m['role']}: {m['text']}" for m in older[:4])
+        try:
+            summary = await asyncio.to_thread(
+                self.model.complete,
+                [{"role": "system", "content": context.CONDENSE_PROMPT}, {"role": "user", "content": text}])
+            store.db.execute("delete from messages where id in (select id from messages order by id limit 4)")
+            store.db.commit()
+            store.set_summary("\n".join(filter(None, (store.summary, summary.strip()))))
+            # The mark counts stored messages from the oldest, so it moves down with the four that left.
+            store.set("summary_upto", str(max(0, int(store.get("summary_upto") or 0) - 4)))
+        except Exception:
+            return False
+        return True
 
     def _record_turn(self, store: SessionStore, *, said: str, cancelled: bool, started: float, first: float, steps: int,
                      last: dict, usage: dict, messages: list) -> None:
@@ -1351,7 +1326,7 @@ class LeanAgent:
         if mode == "ask":
             # Show diff, wait for user to apply or reject
             rules, save = self._always(name, arguments, no=denied)
-            choice = await self._ask_diff(session_id, call["id"], diff_title, diff_text, ", ".join(rules))
+            choice = await self._ask_choice(session_id, call["id"], diff_title, ", ".join(rules), diff=diff_text)
             if choice not in ("allow", "allow_always"):
                 await self._tool_call(session_id, call["id"], diff_title, "completed", "failed")
                 return self._not_done(store, name, choice, call["id"])
@@ -1361,35 +1336,12 @@ class LeanAgent:
                 self._remember(name, arguments)
 
         # mode is "always" or user approved: apply the write
-        # Record bytes before write (for undo)
-        edit = getattr(self.tools, "_edit", None)
-        real_path = path
-        if edit:
-            try:
-                real_path = _real_path(workspace, path) if workspace else path
-                # Read current on-disk content so undo restores it
-                try:
-                    with open(real_path, "rb") as fh:
-                        existing = fh.read()
-                except FileNotFoundError:
-                    existing = b""
-                edit.before(real_path, existing.decode(errors="replace"))
-            except ToolError:
-                pass  # path is outside workspace or secret; the tool will refuse
-
-        # Now actually write
         await self._begin_self_edit(name, arguments, workspace)
         write_tool = self.tools.find(name)
         result = f"Wrote to {path}."
         if write_tool:
             try:
-                result = write_tool.run(arguments)
-                # Record on the undo stack for LIFO undo
-                if edit:
-                    try:
-                        edit.record(_real_path(workspace, path) if workspace else path, content)
-                    except ToolError:
-                        pass
+                result = await self._run_tool(session_id, write_tool, arguments)
             except ToolError as error:
                 await self._tool_call(session_id, call["id"], diff_title, "completed", "failed")
                 return self._note_tool(store, name, f"failed: {error}",
@@ -1416,29 +1368,6 @@ class LeanAgent:
                                    "so, and ask again only if the user still wants it.", call_id)
         return self._note_tool(store, name, "declined by the user; nothing was done",
                                "The user declined this action. Do not try it another way.", call_id)
-
-    async def _ask_diff(self, session_id: str, call_id: str, title: str, diff_text: str, always: str = "") -> str:
-        """Show a diff in the bubble and wait for Apply or Reject. 'allow', 'allow_always' (offered with the rule to
-        save), 'timeout' (nobody answered) or '' for anything else."""
-        if self.conn is None:
-            return ""
-        # Use kind="edit" so the widget knows this is an edit diff.
-        # The diff_text is stored in field_meta so the widget can display it in the bubble.
-        options = [PermissionOption(option_id="allow", name="Apply", kind="allow_once")]
-        if always:
-            options.append(PermissionOption(option_id="allow_always", name=f"Always allow `{always}`",
-                                            kind="allow_always"))
-        options.append(PermissionOption(option_id="decline", name="Reject", kind="reject_once"))
-        response = await self.conn.request_permission(
-            session_id=session_id,
-            tool_call=ToolCallUpdate(tool_call_id=call_id, title=title, kind="edit", status="pending",
-                                     field_meta={"diff": diff_text}),
-            options=options)
-        outcome = response.outcome
-        chosen = getattr(outcome, "option_id", "")
-        if (getattr(response, "field_meta", None) or {}).get("timeout"):
-            return "timeout"
-        return chosen if getattr(outcome, "outcome", "") == "selected" and chosen in ("allow", "allow_always") else ""
 
     # ── H6: parallel tool execution ───────────────────────────────────
 
@@ -1820,20 +1749,23 @@ class LeanAgent:
         return [prefix for prefix in raw if not self._shell_rule_covers(prefix)]
 
     async def _ask_choice(self, session_id: str, call_id: str, title: str, always_prefix: str = "",
-                          session: bool = False) -> str:
+                          session: bool = False, diff: str | None = None) -> str:
         """'allow', 'allow_always' (only offered with a prefix to save), 'timeout' (nobody answered) or '' for anything
         else. With session the
-        saved choice lasts for the session (SESSION_IDLE_S), and the button says so."""
+        saved choice lasts for the session (SESSION_IDLE_S), and the button says so. With diff the bubble shows it,
+        and the buttons read Apply and Reject."""
         if self.conn is None:
             return ""
-        options = [PermissionOption(option_id="allow", name="Allow", kind="allow_once")]
+        options = [PermissionOption(option_id="allow", name="Allow" if diff is None else "Apply", kind="allow_once")]
         if always_prefix:
             options.append(PermissionOption(option_id="allow_always", kind="allow_always",
                                             name="Session" if session else f"Always allow `{always_prefix}`"))
-        options.append(PermissionOption(option_id="decline", name="Decline", kind="reject_once"))
+        options.append(PermissionOption(option_id="decline", name="Decline" if diff is None else "Reject",
+                                        kind="reject_once"))
         response = await self.conn.request_permission(
             session_id=session_id,
-            tool_call=ToolCallUpdate(tool_call_id=call_id, title=title, kind="edit", status="pending"),
+            tool_call=ToolCallUpdate(tool_call_id=call_id, title=title, kind="edit", status="pending",
+                                     field_meta=None if diff is None else {"diff": diff}),
             options=options)
         outcome = response.outcome
         if (getattr(response, "field_meta", None) or {}).get("timeout"):

@@ -12,6 +12,19 @@ import sys
 import tempfile
 
 from botwidget.system import posix
+from botwidget.system.noop import (  # noqa: F401 - part of this module's interface
+    CAN_BLUR,
+    HOTKEY_LABEL,
+    activate_app,
+    clear_backdrop,
+    hide_from_dock,
+    is_shown_here,
+    move_to_active_space,
+    on_active_space,
+    raise_window,
+    register_hotkey,
+    set_backdrop,
+)
 
 SOUND_FILE = "/usr/share/sounds/freedesktop/stereo/complete.oga"
 
@@ -82,7 +95,6 @@ def ensure_x11_libraries() -> None:
     print("On Debian or Ubuntu: sudo apt install " + " ".join(XCB_PACKAGES), file=sys.stderr)
 
 
-HOTKEY_LABEL = ""
 # Mutter honours the X11 desktop property on the XWayland window the widget uses: "Always on Visible Workspace".
 CAN_PICK_DESKTOPS = True
 # Qt.Tool: no taskbar, dock or alt-tab. send_behind_windows still puts a face under ordinary apps
@@ -100,47 +112,6 @@ def set_desktops(win_id: int, everywhere: bool, travels: bool = False) -> None:
     lib = _xlib()
     if lib is not None:
         lib.set_desktop(win_id, everywhere)
-
-
-CAN_BLUR = False
-
-
-def set_backdrop(win_id: int, x: float, y: float, w: float, h: float, mask_png: bytes) -> bool:
-    """No blur behind a window here."""
-    return False
-
-
-def clear_backdrop(win_id: int) -> None:
-    pass
-
-
-def on_active_space(win_id: int) -> bool:
-    return True
-
-
-def is_shown_here(win_id: int) -> bool:
-    return True
-
-
-def raise_window(win_id: int) -> bool:
-    return False
-
-
-def move_to_active_space(win_id: int) -> None:
-    pass
-
-
-def activate_app() -> None:
-    pass
-
-
-def hide_from_dock() -> None:
-    pass
-
-
-def register_hotkey(callback) -> bool:
-    """No global key combination here yet."""
-    return False
 
 
 def register_double_escape(callback) -> bool:

@@ -5,7 +5,20 @@ import os
 import subprocess
 import sys
 
-HOTKEY_LABEL = ""
+from botwidget.system.noop import (  # noqa: F401 - part of this module's interface
+    CAN_BLUR,
+    HOTKEY_LABEL,
+    activate_app,
+    clear_backdrop,
+    hide_from_dock,
+    is_shown_here,
+    move_to_active_space,
+    on_active_space,
+    raise_window,
+    register_hotkey,
+    set_backdrop,
+)
+
 CAN_PICK_DESKTOPS = False
 # Windows only flashes the taskbar for a window that takes focus without a click.
 FOCUS_ON_HOVER = False
@@ -73,50 +86,6 @@ def hide_from_taskbar(win_id: int, user32=None) -> None:
 
 def set_desktops(win_id: int, everywhere: bool, travels: bool = False) -> None:
     pass
-
-
-CAN_BLUR = False
-# A real blur is possible here, but not as blur behind a region: DwmEnableBlurBehind is ignored since Windows 8,
-# and SetWindowCompositionAttribute / DWMWA_SYSTEMBACKDROP_TYPE blur the whole window rect, which loses the bubble's
-# shape. Until that is worth it, the glass is painted (see glass.frost).
-
-
-def set_backdrop(win_id: int, x: float, y: float, w: float, h: float, mask_png: bytes) -> bool:
-    """No blur behind a window here."""
-    return False
-
-
-def clear_backdrop(win_id: int) -> None:
-    pass
-
-
-def on_active_space(win_id: int) -> bool:
-    return True
-
-
-def is_shown_here(win_id: int) -> bool:
-    return True
-
-
-def raise_window(win_id: int) -> bool:
-    return False
-
-
-def move_to_active_space(win_id: int) -> None:
-    pass
-
-
-def activate_app() -> None:
-    pass
-
-
-def hide_from_dock() -> None:
-    pass
-
-
-def register_hotkey(callback) -> bool:
-    """No global key combination here yet."""
-    return False
 
 
 WH_KEYBOARD_LL, VK_ESCAPE, WM_KEYDOWN = 13, 0x1B, 0x0100

@@ -1717,14 +1717,12 @@ class BubbleHover(unittest.TestCase):
         top, _height = panel_rects(bubble._geom[0])[index]
         return 40, top + down - bubble._doc.y()
 
-    def click(self, index, modifiers=None, confirm=True):
-        """A click on a message; copies directly. `confirm=True` is a no-op (kept for backwards compat)."""
+    def click(self, index, modifiers=None):
+        """A click on a message; copies directly."""
         from PySide6.QtCore import Qt
         x, y = self.message_point(index)
         self.send_mouse("press", x, y, Qt.LeftButton, Qt.LeftButton, modifiers)
         self.send_mouse("release", x, y, Qt.NoButton, Qt.LeftButton, modifiers)
-        if confirm and self.window.bubble._notice.asking:
-            self.window.bubble._notice.clicked.emit()
 
     def test_a_click_copies_immediately(self):
         from PySide6.QtWidgets import QApplication
@@ -1732,18 +1730,16 @@ class BubbleHover(unittest.TestCase):
         self.hover()
         bubble = self.window.bubble
         QApplication.clipboard().setText("earlier")
-        self.click(0, confirm=False)
+        self.click(0)
         self.assertEqual(self.clipboard(), "A short sentence.", "copy is immediate, no confirmation needed")
         self.assertTrue(bubble._notice.isVisible(), "a 'Copied' notice appears over the message")
-        self.assertFalse(bubble._notice.asking, "no ask button when copying directly")
 
     def test_copy_notice_fades_after_animation(self):
         self.MESSAGES = [{"role": "bot", "text": "A short sentence."}]
         self.hover()
         bubble = self.window.bubble
-        self.click(0, confirm=False)
+        self.click(0)
         self.assertTrue(bubble._notice.isVisible())
-        self.assertTrue(bubble._notice.asking is False, "shows as notice, not as button")
         # The notice fades and hides itself after NOTICE_MS (1500 ms).
         # Trigger the finish: the animation's finished signal calls hide().
         bubble._notice._fade.stop()
@@ -1801,8 +1797,7 @@ class BubbleHover(unittest.TestCase):
         self.assertFalse(self.window.bubble._doc.textCursor().hasSelection(), "not even while the button is down")
         self.send_mouse("release", 200, y + 25, Qt.NoButton, Qt.LeftButton, Qt.ShiftModifier)
         self.assertFalse(self.window.bubble._doc.textCursor().hasSelection(), "shift+click selects nothing")
-        self.window.bubble._notice.clicked.emit()
-        self.assertEqual(self.clipboard(), raw.strip(), "just the markdown, once the button is pressed")
+        self.assertEqual(self.clipboard(), raw.strip(), "just the markdown")
 
     def test_each_message_copies_its_own_words(self):
         self.hover()
@@ -3571,8 +3566,8 @@ class BubbleHover(unittest.TestCase):
         self.finish_growth()
         self.assertFalse(bubble.commands_held())
 
-    def test_the_command_list_under_the_field_has_no_menu_line(self):
-        """The inline command list has no menu line: Escape closes it and returns to the chat."""
+    def test_escape_closes_the_command_list_under_the_field(self):
+        """Escape closes the inline command list and returns to the chat."""
         from PySide6.QtCore import Qt
         from PySide6.QtTest import QTest
         self.window.faces = type("Faces", (), {"close_bubbles_except": lambda _s, _i: None,
@@ -3582,7 +3577,6 @@ class BubbleHover(unittest.TestCase):
         self.finish_growth()
         bubble = self.window.bubble
         self.assertNotEqual(bubble._back_command(), "close")
-        self.assertFalse(bubble._menu_line.isVisible())
         QTest.keyClick(bubble._entry, Qt.Key_Escape)
         self.finish_growth()
         self.assertFalse(bubble.commands_held())
@@ -5669,7 +5663,6 @@ class BubbleHover(unittest.TestCase):
                                return_value=Qt.ApplicationInactive):
             # Advance time past CROSS_GAP_S so the leave path should fire
             bubble._was_near = True
-            bubble._near_at = time.monotonic() - 1.0
             bubble._tick()
             self.assertTrue(bubble.kind, "a moment inactive is a switch of desktop, not the user leaving")
             self.window._inactive_since = time.monotonic() - 5
@@ -6671,7 +6664,6 @@ class MenuInBubble(unittest.TestCase):
         self.right_click()
         bubble = self.window.bubble
         self.assertNotEqual(bubble._back_command(), "close")
-        self.assertFalse(bubble._menu_line.isVisible())
         self.assertTrue(bubble.commands_held())
         self.assertFalse(bubble._scroll.isVisible())
         QTest.keyClick(bubble._entry, Qt.Key_Escape)

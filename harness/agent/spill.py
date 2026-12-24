@@ -29,11 +29,6 @@ def spill_dir() -> str:
     return os.environ.get("HARNESS_SPILL_DIR") or os.path.join(tempfile.gettempdir(), "botwidget-tool-outputs")
 
 
-def in_spill_dir(real_path: str) -> bool:
-    root = os.path.realpath(spill_dir())
-    return real_path == root or real_path.startswith(root + os.sep)
-
-
 def _prune(folder: str) -> None:
     try:
         days = float(os.environ.get("HARNESS_SPILL_KEEP_DAYS") or 7)

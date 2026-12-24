@@ -104,6 +104,35 @@ class Steps(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(order[:2], ["request", "request"])
         self.assertIn("fine", text)
 
+    async def test_a_retry_after_a_refused_prompt_runs_its_tool_calls(self):
+        from harness.agent.models import ModelError
+
+        def refuse(stop):
+            raise ModelError("HTTP 429: too many tokens")
+            yield
+
+        os.environ["HARNESS_WORKSPACE"] = "off"
+        self.addCleanup(os.environ.pop, "HARNESS_WORKSPACE", None)
+        folder = tempfile.mkdtemp()
+        self.addCleanup(shutil.rmtree, folder, True)
+        model = ScriptModel([refuse, [("tool_calls", [_call(1, n=1)]), ("finish", "tool_calls")],
+                             [("text", "fine"), ("finish", "stop")]])
+        agent = LeanAgent("st", model, folder=folder)
+        conn = _Conn()
+        agent.on_connect(conn)
+        pings = []
+        agent.tools.add(Tool("ping", "x", {"type": "object", "properties": {"n": {"type": "integer"}}},
+                             lambda a: pings.append(a) or "pong"))
+        opened = await agent.new_session(cwd=folder)
+        store = agent.stores[opened.session_id]
+        for i in range(4):
+            store.add("user" if i % 2 == 0 else "bot", f"old {i}")
+        response = await agent.prompt(opened.session_id, [TextContentBlock(type="text", text="go")])
+        self.assertEqual(response.stop_reason, "end_turn")
+        self.assertEqual(len(pings), 1)
+        self.assertIn("fine", on_screen(u for _s, u in conn.updates))
+        self.assertNotIn("old 0", [m["text"] for m in store.messages()])
+
     async def test_the_same_call_three_times_inside_one_answer_still_runs_once(self):
         scripts = [[("tool_calls", [_call(i, n=1) for i in range(3)]), ("finish", "tool_calls")],
                    [("text", "fine"), ("finish", "stop")]]

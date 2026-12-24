@@ -248,55 +248,13 @@ class Hermes(unittest.TestCase):
         with mock.patch.object(hermesbot, "run", return_value=hermesbot.Result(2, None, "no")):
             self.assertFalse(link.send("wrong")[0])
         link.stopped = False
-        link.request_fetch()
-        self.assertTrue(link.due())
-        with mock.patch.object(hermesbot, "run", return_value=hermesbot.Result(0, {"response": "later"}, "")):
-            self.assertTrue(link.poll())
-        self.assertFalse(link.poll() if False else link.is_polling)
-        link.waiting_since = clock["t"]
         clock["t"] = hermesbot.HermesLink.WAIT_MAX_S + 1
+        link.waiting_since = 0
         self.assertIn("No answer", link.note())
         self.assertEqual(link.chat()["activity"], "")
-        link.polling = True
-        self.assertFalse(link.due())
-        link.request_fetch()
-        self.assertTrue(link.active())
-        # A duplicate answer is not added twice, and an empty body says so.
-        link.polling = False
-        link.stopped = False
-        link.seen.add(f"{len(link.messages)}@same")
-        # _apply keys on the text; feed a text that was just stored by forcing the key path via a fresh link.
-        quiet = hermesbot.HermesLink("Ada", now=lambda: 0)
-        with mock.patch.object(hermesbot, "run", return_value=hermesbot.Result(0, {"stdout": ""}, "")):
-            self.assertFalse(quiet.poll())
-        self.assertIn("no answer", quiet.status)
-        with mock.patch.object(hermesbot, "run", return_value=hermesbot.Result(0, "nope", "")):
-            self.assertFalse(quiet.poll())
-        with mock.patch.object(hermesbot, "run", return_value=hermesbot.Result(127, None, "")):
-            self.assertFalse(quiet.poll())
-            self.assertFalse(quiet.active() and not quiet.polling)
-        with mock.patch.object(hermesbot, "run", return_value=hermesbot.Result(2, None, "no")):
-            self.assertFalse(quiet.poll())
-        quiet.stopped = False
-        quiet.polling = True
-        self.assertFalse(quiet.poll())
-        quiet.polling = False
-        dup = hermesbot.HermesLink("Ada", now=lambda: 0)
-        dup.seen.add("0@same")
-        with mock.patch.object(hermesbot, "run", return_value=hermesbot.Result(0, {"message": "same"}, "")):
-            self.assertFalse(dup.poll())
-        dup.waiting_since = 0
-        self.assertTrue(dup.waiting)
-        dup.want_fetch = False
-        dup.stopped = False
-        dup.last_poll = None
-        self.assertTrue(dup.due())
-        del dup._last_poll
-        self.assertIsNone(dup.last_poll)
         with mock.patch.object(hermesbot, "run", return_value=hermesbot.Result(0, {"response": "via key"}, "")):
             self.assertEqual(link.send("key")[0], True)
         self.assertIn("via key", link.chat()["messages"][-1]["text"])
-        self.assertFalse(hermesbot.HermesLink("Ada", now=lambda: 0).due())
 
 
 class SmallModules(unittest.TestCase):
@@ -1417,11 +1375,6 @@ class MenuAndCatcher(unittest.TestCase):
         self.assertTrue(home.pinned)
         home.toggle_pin()
         self.assertFalse(home.pinned)
-        broken = mock.Mock()
-        broken.note.side_effect = RuntimeError("no")
-        home.acp = broken
-        self.assertEqual(home._send_status_or_note(), "")
-        home.acp = None
         self.assertFalse(home._failed_since_asked("not-a-date"))
         home._asked_at = 10
         self.assertTrue(home._failed_since_asked("1970-01-01T00:00:20+00:00"))
@@ -1942,30 +1895,21 @@ class OffscreenCalls(unittest.TestCase):
         """Should copy, scroll, open a slash list, and draw the lines the bubble still has."""
         import time
 
-        from PySide6.QtCore import QEvent, QPoint, QPointF, QRect, Qt
+        from PySide6.QtCore import QEvent, QPoint, QPointF, Qt
         from PySide6.QtGui import QKeyEvent, QWheelEvent
 
         from botwidget.markdown import status_block
-        from botwidget.qt_ui.bubble_window import BUSY_MS, CopyNotice
+        from botwidget.qt_ui.bubble_window import BUSY_MS
         from botwidget.qt_ui.controls import TextEditor
 
         home = self._face("home", "Home", (80, 80))
         bubble = home.bubble
-        noticed = []
-        notice = CopyNotice(bubble._card)
-        notice.clicked.connect(lambda: noticed.append(True))
-        notice.ask_over(QRect(0, 0, 20, 12), "Copy", False)
-        notice.mousePressEvent(self._mouse(QEvent.Type.MouseButtonPress, Qt.MouseButton.LeftButton))
-        self.assertEqual(noticed, [True])
-
         down = QWheelEvent(
             QPointF(1, 1), QPointF(1, 1), QPoint(0, 0), QPoint(0, -120),
             Qt.MouseButton.NoButton, Qt.KeyboardModifier.NoModifier, Qt.ScrollPhase.NoScrollPhase, False)
         bubble._scroll.wheelEvent(down)
         bubble.kind = ""
         bubble._geom = ([], 1, 1)
-        bubble._menu_line.mouseReleaseEvent(
-            self._mouse(QEvent.Type.MouseButtonRelease, Qt.MouseButton.LeftButton))
         bubble._doc._shift = True
         bubble._doc._press = QPoint(1, 1)
         bubble._doc.mouseMoveEvent(self._mouse(QEvent.Type.MouseMove, Qt.MouseButton.NoButton, buttons=Qt.MouseButton.NoButton))
@@ -2029,8 +1973,6 @@ class OffscreenCalls(unittest.TestCase):
         bubble.kind = "say"
         bubble._move_trail()
         self.assertTrue(trail.hidden)
-        bubble._show_menu_line(1, 1, 40, 8)
-        self.assertTrue(bubble._menu_line.isVisible())
         bubble.kind = "say"
         bubble._geom = bubble._parts()
         bubble.restyle()
@@ -2262,13 +2204,12 @@ class OffscreenCalls(unittest.TestCase):
         home._grok_fetch()
         self.assertEqual(link.fetched, ["fetch"])
         home.grok = None
-        hermes = SimpleNamespace(fetched=[])
-        hermes.request_fetch = lambda: hermes.fetched.append("h")
+        hermes = SimpleNamespace()
         hermes.close = lambda: None
         home.hermes = hermes
         home._poll_timer.stop()
         home._grok_fetch()
-        self.assertEqual(hermes.fetched, ["h"])
+        self.assertTrue(home._poll_timer.isActive())
         home.hermes = None
         home.acp = link
         home._poll_timer.stop()
@@ -2310,10 +2251,8 @@ class OffscreenCalls(unittest.TestCase):
         home.acp = None
         home.faces = None
         link.fetched.clear()
-        hermes.fetched.clear()
         home.reset()
         self.assertEqual(link.fetched, ["fetch"])
-        self.assertEqual(hermes.fetched, ["h"])
         home._poll_timer.stop()
 
         home.faces = SimpleNamespace(

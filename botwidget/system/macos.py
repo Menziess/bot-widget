@@ -65,21 +65,29 @@ def _objc():
     return objc
 
 
+def _class(objc, name: bytes):
+    objc.objc_getClass.restype = ctypes.c_void_p
+    objc.objc_getClass.argtypes = [ctypes.c_char_p]
+    return objc.objc_getClass(name)
+
+
+def _nswindow(win_id: int):
+    """The NSWindow of a Qt window id, which is its NSView."""
+    objc = _objc()
+    return _send(objc, ctypes.c_void_p)(win_id, objc.sel_registerName(b"window"))
+
+
 def hide_from_dock() -> None:
     """No Dock icon: run as an accessory app. A packaged app says so in its Info.plist; a plain Python does not."""
     objc = _objc()
-    objc.objc_getClass.restype = ctypes.c_void_p
-    objc.objc_getClass.argtypes = [ctypes.c_char_p]
-    app = _send(objc, ctypes.c_void_p)(objc.objc_getClass(b"NSApplication"), objc.sel_registerName(b"sharedApplication"))
+    app = _send(objc, ctypes.c_void_p)(_class(objc, b"NSApplication"), objc.sel_registerName(b"sharedApplication"))
     _send(objc, ctypes.c_bool, ctypes.c_long)(app, objc.sel_registerName(b"setActivationPolicy:"), ACCESSORY)
 
 
 def activate_app() -> None:
     """Bring this app to the front, so typing goes to the chat even when another app has focus."""
     objc = _objc()
-    objc.objc_getClass.restype = ctypes.c_void_p
-    objc.objc_getClass.argtypes = [ctypes.c_char_p]
-    app = _send(objc, ctypes.c_void_p)(objc.objc_getClass(b"NSApplication"), objc.sel_registerName(b"sharedApplication"))
+    app = _send(objc, ctypes.c_void_p)(_class(objc, b"NSApplication"), objc.sel_registerName(b"sharedApplication"))
     _send(objc, None, ctypes.c_bool)(app, objc.sel_registerName(b"activateIgnoringOtherApps:"), True)
 
 
@@ -194,7 +202,7 @@ def set_desktops(win_id: int, everywhere: bool, travels: bool = False) -> None:
     """A face lives on one desktop. A bubble belongs on the desktop of its face, wherever that is now: left to
     itself it stays on the desktop it was last shown on, and showing it takes you back there."""
     objc = _objc()
-    window = _send(objc, ctypes.c_void_p)(win_id, objc.sel_registerName(b"window"))
+    window = _nswindow(win_id)
     _send(objc, None, ctypes.c_ulong)(window, objc.sel_registerName(b"setCollectionBehavior:"),
                                       desktop_behavior(everywhere, travels))
 
@@ -202,7 +210,7 @@ def set_desktops(win_id: int, everywhere: bool, travels: bool = False) -> None:
 def on_active_space(win_id: int) -> bool:
     """Is this window on the desktop you are looking at?"""
     objc = _objc()
-    window = _send(objc, ctypes.c_void_p)(win_id, objc.sel_registerName(b"window"))
+    window = _nswindow(win_id)
     return bool(_send(objc, ctypes.c_bool)(window, objc.sel_registerName(b"isOnActiveSpace")))
 
 
@@ -210,7 +218,7 @@ def is_shown_here(win_id: int) -> bool:
     """On the screen you are looking at: ordered in, and on this desktop. Qt keeps calling a window visible that
     macOS took off the screen or that stayed behind on the desktop you left."""
     objc = _objc()
-    window = _send(objc, ctypes.c_void_p)(win_id, objc.sel_registerName(b"window"))
+    window = _nswindow(win_id)
     return bool(_send(objc, ctypes.c_bool)(window, objc.sel_registerName(b"isVisible"))
                 and _send(objc, ctypes.c_bool)(window, objc.sel_registerName(b"isOnActiveSpace")))
 
@@ -218,7 +226,7 @@ def is_shown_here(win_id: int) -> bool:
 def move_to_active_space(win_id: int) -> None:
     """Pull a window that lives on another desktop onto this one. Afterwards set_desktops pins it here."""
     objc = _objc()
-    window = _send(objc, ctypes.c_void_p)(win_id, objc.sel_registerName(b"window"))
+    window = _nswindow(win_id)
     _send(objc, None, ctypes.c_ulong)(window, objc.sel_registerName(b"setCollectionBehavior:"),
                                       MOVE_TO_ACTIVE_SPACE | FULL_SCREEN_AUXILIARY)
     _send(objc, None)(window, objc.sel_registerName(b"orderFrontRegardless"))
@@ -244,12 +252,6 @@ BELOW = -1  # NSWindowBelow
 _backdrops: dict = {}  # window -> (effect view, frame, mask) of the blur behind it
 
 
-def _class(objc, name: bytes):
-    objc.objc_getClass.restype = ctypes.c_void_p
-    objc.objc_getClass.argtypes = [ctypes.c_char_p]
-    return objc.objc_getClass(name)
-
-
 def set_backdrop(win_id: int, x: float, y: float, w: float, h: float, mask_png: bytes) -> bool:
     """Blur what is behind the window inside the shape of a picture (its transparency is the shape), in the
     rectangle x, y (from the top left of the window), w, h. The window itself draws the tint over it. False when
@@ -257,7 +259,7 @@ def set_backdrop(win_id: int, x: float, y: float, w: float, h: float, mask_png: 
     try:
         objc = _objc()
         sel = objc.sel_registerName
-        window = _send(objc, ctypes.c_void_p)(win_id, sel(b"window"))
+        window = _nswindow(win_id)
         content = _send(objc, ctypes.c_void_p)(window, sel(b"contentView"))
         frame_view = _send(objc, ctypes.c_void_p)(content, sel(b"superview"))
         height = _send(objc, _Rect)(frame_view, sel(b"bounds")).size.height
@@ -311,7 +313,7 @@ def raise_window(win_id: int) -> bool:
     """To the front of its layer without activating the app: Qt's raise() does, and with the app in the
     background macOS then takes you to a desktop where one of its windows last was."""
     objc = _objc()
-    window = _send(objc, ctypes.c_void_p)(win_id, objc.sel_registerName(b"window"))
+    window = _nswindow(win_id)
     _send(objc, None)(window, objc.sel_registerName(b"orderFrontRegardless"))
     return True
 
@@ -324,7 +326,7 @@ def before_show(win_id: int, layer: str = "") -> None:
     if not win_id or os.environ.get("QT_QPA_PLATFORM") == "offscreen":
         return
     objc = _objc()
-    window = _send(objc, ctypes.c_void_p)(win_id, objc.sel_registerName(b"window"))
+    window = _nswindow(win_id)
     mask = _send(objc, ctypes.c_ulong)(window, objc.sel_registerName(b"styleMask"))
     _send(objc, None, ctypes.c_ulong)(window, objc.sel_registerName(b"setStyleMask:"), mask & ~RESIZABLE)
 
@@ -346,7 +348,7 @@ def send_behind_windows(win_id: int) -> None:
     cg.CGWindowLevelForKey.argtypes = [ctypes.c_int32]
     level = cg.CGWindowLevelForKey(DESKTOP_ICON_LEVEL_KEY) + 1
 
-    window = _send(objc, ctypes.c_void_p)(win_id, objc.sel_registerName(b"window"))
+    window = _nswindow(win_id)
     _send(objc, None, ctypes.c_long)(window, objc.sel_registerName(b"setLevel:"), level)
     behavior = CAN_JOIN_ALL_SPACES | STATIONARY
     _send(objc, None, ctypes.c_ulong)(window, objc.sel_registerName(b"setCollectionBehavior:"), behavior)
@@ -434,9 +436,7 @@ def _login_service():
         return None
     objc = _objc()
     ctypes.cdll.LoadLibrary("/System/Library/Frameworks/ServiceManagement.framework/ServiceManagement")
-    objc.objc_getClass.restype = ctypes.c_void_p
-    objc.objc_getClass.argtypes = [ctypes.c_char_p]
-    cls = objc.objc_getClass(b"SMAppService")
+    cls = _class(objc, b"SMAppService")
     if not cls:
         return None
     return _send(objc, ctypes.c_void_p)(cls, objc.sel_registerName(b"mainAppService"))

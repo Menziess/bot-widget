@@ -26,7 +26,6 @@ from PySide6.QtGui import (
     QBrush,
     QColor,
     QCursor,
-    QFont,
     QFontMetrics,
     QGuiApplication,
     QLinearGradient,
@@ -100,6 +99,7 @@ from botwidget.openbot import (
 from botwidget.qt_ui import desktops, glass, screens
 from botwidget.qt_ui.bubble_window import (
     BubbleWindow,
+    MarkedShow,
     mark_before_show,
     pointer_on,
     pointer_on_no_window,
@@ -107,7 +107,7 @@ from botwidget.qt_ui.bubble_window import (
 )
 from botwidget.qt_ui.native import drop_hidden, native_id, raise_window, set_flags
 from botwidget.qt_ui.render import hit_region, svg_pixmap
-from botwidget.qt_ui.text_doc import color
+from botwidget.qt_ui.text_doc import color, sans
 from botwidget.sound import play_sound
 from botwidget.system.current import FACE_IS_TOOL, FOCUS_ON_HOVER, activate_app, send_behind_windows
 from botwidget.theme import (
@@ -117,7 +117,6 @@ from botwidget.theme import (
     SAND_GLASS_TOP,
     SAND_INK_SOFT,
     SAND_RADIUS_PANEL,
-    SAND_SANS,
 )
 
 DOT_SIZE = 14
@@ -172,8 +171,7 @@ class ThinkingRow(QWidget):
         self.setAttribute(Qt.WA_ShowWithoutActivating)
         self.setAttribute(Qt.WA_TransparentForMouseEvents)
         self.setAttribute(Qt.WA_MacAlwaysShowToolWindow)
-        font = QFont(SAND_SANS)
-        font.setPixelSize(THINKING_FONT)
+        font = sans(THINKING_FONT)
         self.setFont(font)
         self._ink = color(SAND_INK_SOFT)
         self._metrics = QFontMetrics(font)
@@ -279,7 +277,7 @@ def _show_mark(params: dict) -> None:
     _marks[0].show_mark(params)
 
 
-class FaceWindow(QWidget):
+class FaceWindow(MarkedShow, QWidget):
     # Result of the POST from the sending thread back to the window.
     message_done = Signal(str, bool, bool, str)
     attention_done = Signal(bool, str)  # the answer to a question or approval went through, or why not
@@ -467,11 +465,6 @@ class FaceWindow(QWidget):
         self.show()
         self.bubble.restack()
         self._thinking.restack()
-
-    def setVisible(self, visible: bool):
-        if visible:
-            mark_before_show(self)
-        super().setVisible(visible)
 
     def showEvent(self, event):
         super().showEvent(event)
@@ -1264,15 +1257,6 @@ class FaceWindow(QWidget):
         """The backend this face talks to, whichever it is; None means OpenBot."""
         return self.acp or self.grok or self.hermes
 
-    def _send_status_or_note(self) -> str:
-        """Send status or the note of the bot this face talks to."""
-        if self.link:
-            try:
-                return self.link.note()
-            except Exception:
-                return ""
-        return getattr(self, "_failed_note", "")
-
     def _failed_since_asked(self, ended: str | None) -> bool:
         """Did the failed turn end after the message went out? An older failure says nothing about this one."""
         try:
@@ -1582,11 +1566,7 @@ class FaceWindow(QWidget):
             self.grok.request_fetch()
             if not self._poll_timer.isActive():
                 self._poll_timer.start(0)
-        if self.hermes and self._alive:
-            self.hermes.request_fetch()
-            if not self._poll_timer.isActive():
-                self._poll_timer.start(0)
-        if self.acp and self._alive:
+        if (self.hermes or self.acp) and self._alive:
             self._poll_timer.start(0)
 
     def _attention_command(self, kind: str, rest: str):
@@ -1644,6 +1624,47 @@ class FaceWindow(QWidget):
                 "or install **OpenBot** or **Grok Bot** and I'll come alive.")
         return conversation_blocks([{"role": "bot", "text": text}], self.bot_name)
 
+    def _menu_page_holds(self, stored: list, redraw: bool) -> bool:
+        """A menu page is up or was just closed: True when the conversation must not be drawn over it now."""
+        if self.bubble.isVisible():
+            return True  # a page of the menu is open: the conversation waits
+        reason = getattr(self.bubble, "_closed_because", "")
+        if reason == "left":
+            self._remember_page(self._menu_page)
+        else:
+            self._forget_page()
+        self._menu_page = None
+        self._arc_for_page(None)
+        if self._page_memory or reason in ("unpin", "focus_elsewhere", "click_away") or not redraw:
+            # A hover-leave keeps the page. Escape and a click outside stay collapsed until the next hover.
+            if not self._page_memory:
+                self._shown_text = block_text(self._chat_blocks(self._with_local(stored), greet=False))
+            return True
+        return False
+
+    def _show_thinking_cloud(self, chat: dict, force: bool):
+        """The thought, what waits for you and what is queued, over the field."""
+        blocks = [role_panel("bot")] + (thought_blocks(chat.get("activity") or "") or thought_blocks(
+            "Waking..." if chat.get("waking") else "Thinking..."))
+        blocks += self._attention_blocks()
+        blocks += self._confirm_blocks()
+        blocks += self._relay_status_blocks()
+        if self._send_status:
+            blocks.append(status_block(self._send_status))
+        elif self.link and self.link.note():
+            blocks.append(status_block(self.link.note()))
+        if self._queue:
+            blocks.append(status_block("Queued, click one to edit it"))
+            waiting = [{"role": "user", "text": attachments.label_with(item["text"], item["files"]),
+                        "queued": item["id"]} for item in self._queue]
+            blocks += conversation_blocks(waiting, self.bot_name, limit=len(waiting), max_chars=10 ** 9)
+        if not self._has_attention():  # the bot does not think while it waits for you
+            blocks += [role_panel("bot"), plain_block("busy")]
+        text = block_text(blocks) + "|field"
+        if force or text != self._shown_text or self.bubble.kind != "think":
+            self._shown_text = text
+            self.bubble.show_blocks(blocks, "think", input=True)
+
     def _sync_bubble(self, chat: dict, force: bool = False, replace_menu: bool = False, show_field: bool = False):
         """Cloud during a running turn, the conversation as long as the bubble is pinned or fresh."""
         # A turn the face did not start (remote ask, a finished job) shows no activity until the model's first word.
@@ -1692,21 +1713,8 @@ class FaceWindow(QWidget):
         self._drop_stale_page(time.monotonic())
         if self._page_memory and not self.bubble.isVisible():
             return  # the next hover opens this page; a poll must not lay the chat over it
-        if self._menu_page is not None:
-            if self.bubble.isVisible():
-                return  # a page of the menu is open: the conversation waits
-            reason = getattr(self.bubble, "_closed_because", "")
-            if reason == "left":
-                self._remember_page(self._menu_page)
-            else:
-                self._forget_page()
-            self._menu_page = None
-            self._arc_for_page(None)
-            if self._page_memory or reason in ("unpin", "focus_elsewhere", "click_away") or not (force or show_now):
-                # A hover-leave keeps the page. Escape and a click outside stay collapsed until the next hover.
-                if not self._page_memory:
-                    self._shown_text = block_text(self._chat_blocks(self._with_local(stored), greet=False))
-                return
+        if self._menu_page is not None and self._menu_page_holds(stored, force or show_now):
+            return
         if self.bubble.commands_held() and self.bubble.isVisible() and not replace_menu:
             return  # the right-click menu is open: a busy bot's thinking cloud must not replace it
         # Only the placeholder bot has no bot behind it, and only the first time is it told so: a bot that has
@@ -1750,9 +1758,6 @@ class FaceWindow(QWidget):
             show_now = True
             self._asked = False
             pending = False
-        elif self._asked and not self.grok and not self.hermes and not self._working and not self._sending and not self._outbox.items and not self._queue:
-            # Do not clear _asked: the busy cloud should stay until an answer arrives.
-            pass
         if pending and not self.pinned and not show_now and not replace_menu:
             # Hover shows the thought and the field. Without it there is no cloud, only "Thinking" under the face: a
             # muted face never shows the thought, until it is clicked again.
@@ -1767,26 +1772,7 @@ class FaceWindow(QWidget):
                     self.bubble.close_bubble("sent")  # at once, also with the pointer on it: it is the user's own send
                 self._place_thinking()
                 return
-            blocks = [role_panel("bot")] + (thought_blocks(chat.get("activity") or "") or thought_blocks(
-                "Waking..." if chat.get("waking") else "Thinking..."))
-            blocks += self._attention_blocks()
-            blocks += self._confirm_blocks()
-            blocks += self._relay_status_blocks()
-            if self._send_status:
-                blocks.append(status_block(self._send_status))
-            elif self.link and self.link.note():
-                blocks.append(status_block(self.link.note()))
-            if self._queue:
-                blocks.append(status_block("Queued, click one to edit it"))
-                waiting = [{"role": "user", "text": attachments.label_with(item["text"], item["files"]),
-                            "queued": item["id"]} for item in self._queue]
-                blocks += conversation_blocks(waiting, self.bot_name, limit=len(waiting), max_chars=10 ** 9)
-            if not self._has_attention():  # the bot does not think while it waits for you
-                blocks += [role_panel("bot"), plain_block("busy")]
-            text = block_text(blocks) + "|field"
-            if force or text != self._shown_text or self.bubble.kind != "think":
-                self._shown_text = text
-                self.bubble.show_blocks(blocks, "think", input=True)
+            self._show_thinking_cloud(chat, force)
             return
         if self._asked and self.link and self.link.stopped:
             self._asked = False
@@ -1861,8 +1847,6 @@ class FaceWindow(QWidget):
             self.acp.reset()
         if self.grok:
             self.grok.request_fetch()
-        if self.hermes:
-            self.hermes.request_fetch()
         self._poll_timer.start(0)
 
     def open_commands(self):

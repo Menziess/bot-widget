@@ -32,7 +32,6 @@ from PySide6.QtGui import (
     QBrush,
     QColor,
     QDesktopServices,
-    QFont,
     QGuiApplication,
     QImage,
     QKeySequence,
@@ -72,7 +71,6 @@ from botwidget.bubble import (
     leave_open,
     line_height,
     menu_height_cap,
-    more_svg,
     panel_pad,
     panel_rects,
     reading_seconds,
@@ -105,10 +103,9 @@ from botwidget.qt_ui.controls import (
 from botwidget.qt_ui.measure import measure
 from botwidget.qt_ui.native import drop_hidden, native_id, raise_window, set_flags
 from botwidget.qt_ui.render import blurred, cut_out, stacked, svg_pixmap
-from botwidget.qt_ui.text_doc import fill_document, selected_text
+from botwidget.qt_ui.text_doc import fill_document, sans, selected_text
 from botwidget.system.current import before_show, pointer_window, send_behind_windows
 from botwidget.theme import (
-    BUBBLE_FONT,
     BUBBLE_MAX_SCREEN_SHARE,
     BUBBLE_MAX_W,
     BUBBLE_WAIT_MAX,
@@ -130,7 +127,6 @@ from botwidget.theme import (
     SAND_PANEL_USER_TOP,
     SAND_RADIUS,
     SAND_RADIUS_PANEL,
-    SAND_SANS,
     SHADOW_BLUR,
     TAIL_ROOM,
 )
@@ -196,6 +192,15 @@ def mark_before_show(widget) -> None:
     flags = widget.windowFlags()
     layer = "above" if flags & Qt.WindowStaysOnTopHint else "below" if flags & Qt.WindowStaysOnBottomHint else ""
     before_show(native_id(widget), layer)
+
+
+class MarkedShow:
+    """A top-level window of ours: marked before every show. List it before the Qt class."""
+
+    def setVisible(self, visible: bool):
+        if visible:
+            mark_before_show(self)
+        super().setVisible(visible)
 
 
 def pointer_on_no_window() -> bool:
@@ -419,12 +424,9 @@ class BubbleEntry(QPlainTextEdit):
 class CopyNotice(QWidget):
     """"Copied" in the middle of a message: the words fade out behind it, then it fades away itself."""
 
-    clicked = Signal()  # pressed while it asks
-
     def __init__(self, parent):
         super().__init__(parent)
         self.setAttribute(Qt.WA_TransparentForMouseEvents)
-        self.asking = False  # it is a button that asks, not a notice that fades
         self.text, self.dark, self.level = "", False, 0.0
         self._fade = QVariantAnimation(self)
         self._fade.setDuration(NOTICE_MS)
@@ -434,26 +436,8 @@ class CopyNotice(QWidget):
         self._fade.finished.connect(self.hide)
         self.hide()
 
-    def ask_over(self, rect: QRect, text: str, dark: bool):
-        """The same dark glass in the middle of the message, now as a button that stays until it is pressed."""
-        self._fade.stop()
-        self.text, self.dark, self.level, self.asking = text, dark, 1.0, True
-        self.setAttribute(Qt.WA_TransparentForMouseEvents, False)
-        self.setCursor(Qt.PointingHandCursor)
-        self.setGeometry(rect)
-        self.show()
-        self.raise_()
-        self.update()
-
-    def mousePressEvent(self, event):
-        if self.asking:
-            self.clicked.emit()
-
     def show_over(self, rect: QRect, text: str, dark: bool):
-        self.asking = False
         self.level = 0.0
-        self.setAttribute(Qt.WA_TransparentForMouseEvents)
-        self.unsetCursor()
         self.text, self.dark = text, dark
         self.setGeometry(rect)
         self.show()
@@ -463,7 +447,6 @@ class CopyNotice(QWidget):
 
     def dismiss(self):
         self._fade.stop()
-        self.asking = False
         self.hide()
 
     def _set_level(self, level):
@@ -490,10 +473,7 @@ class CopyNotice(QWidget):
         ink = QColor(SAND_ON_USER)
         ink.setAlphaF(self.level)
         painter.setPen(ink)
-        font = QFont(SAND_SANS)
-        font.setPixelSize(BUBBLE_FONT)
-        font.setBold(True)
-        painter.setFont(font)
+        painter.setFont(sans(bold=True))
         painter.drawText(self.rect(), Qt.AlignCenter, self.text)
 
 
@@ -532,24 +512,6 @@ class OlderScroll(QScrollArea):
             event.accept()
             return
         super().wheelEvent(event)
-
-
-class MenuHandle(QLabel):
-    """The thin line on top of the command list. A tap closes the list."""
-
-    def __init__(self, bubble):
-        super().__init__(bubble._card)
-        self.bubble = bubble
-        self.setCursor(Qt.PointingHandCursor)
-        self.setAttribute(Qt.WA_TranslucentBackground)
-        self.hide()
-
-    def mousePressEvent(self, event):
-        self.bubble._set_more(True)  # a touch shows the line
-
-    def mouseReleaseEvent(self, event):
-        if event.button() == Qt.LeftButton:
-            self.bubble._arrow_clicked()
 
 
 class BubbleText(QTextBrowser):
@@ -918,7 +880,6 @@ class BubbleWindow(QWidget):
         self._built = None
         self._chrome_key = self._chrome_pix = None
         self._was_near = False
-        self._near_at = 0.0
         self._focus_from_hover = False  # the field has the keyboard because the pointer rested on the face, not by the user
         self._left_since = 0.0  # when the pointer left a bubble it had been on
         self._pointer_seen = None  # (time, x, y) of the last tick, for the speed
@@ -1000,9 +961,7 @@ class BubbleWindow(QWidget):
         self._entry.attached.connect(self._attach)
         self._entry.used.connect(lambda: setattr(self, "_focus_from_hover", False))
         self._slash = SlashList(self._card)
-        self._menu_line_at = (0, 0, 1, 0)
         self._slash.chosen.connect(self._run_command)
-        self._menu_line = MenuHandle(self)
         self._entry.textChanged.connect(self._update_commands)
         self._entry.textChanged.connect(self._edited)
         self._entry.moved.connect(self._slash.move_selection)
@@ -1506,7 +1465,6 @@ class BubbleWindow(QWidget):
         """The pointer is on the face, so it has been near: leaving takes the bubble with it, also when it was
         not yet read to the end."""
         self._was_near = True
-        self._near_at = time.monotonic()
 
     def enterEvent(self, event):
         """Mouse over the bubble: it stays. A page asks for the keyboard, or Escape still goes to the previous window."""
@@ -1797,26 +1755,6 @@ class BubbleWindow(QWidget):
             self._blur_mask = glass.png(shape) if glass.blurs() else b""
         return self._shadow_pix
 
-    def _show_menu_line(self, x: int, y: int, box_w: int, line: int):
-        """The same fading line a page draws on top. The command list has no page under it, so the line is its own."""
-        if not line:
-            self._menu_line.hide()
-            return
-        self._menu_line_at = (x, y, box_w, line)
-        self._menu_line.setGeometry(x, y, box_w, line)
-        self._redraw_menu_line()
-        self._menu_line.show()
-        self._menu_line.raise_()
-
-    def _redraw_menu_line(self):
-        """The command list's line as it looks now: faded in or out, pulled, under the pointer."""
-        if not self._menu_line.isVisible():
-            return
-        _x, _y, box_w, line = self._menu_line_at
-        svg = (f'<svg xmlns="http://www.w3.org/2000/svg" width="{box_w}" height="{line}">'
-               f'{more_svg(0, 0, box_w, self._more_progress, self._more_hover)}</svg>')
-        self._menu_line.setPixmap(svg_pixmap(svg))
-
     def _layout_children(self, pix):
         """Chrome, text area, link row and input field in their places."""
         _panels, full_w, _stored = self._geom
@@ -1827,7 +1765,6 @@ class BubbleWindow(QWidget):
         self._card.resize(size)
         self._fit_window()
         x, y = PAD_SVG + PAD_BODY, PAD_SVG + PAD_BODY
-        self._menu_line.hide()
         view_h = 0 if self._commands_cover() else max(1, self._body_h(inner) - 2 * PAD_BODY - self._extras())
         # Resizing the scroll area clamps its bar. That is layout, not the user.
         self._placing_scroll += 1
@@ -2551,8 +2488,6 @@ class BubbleWindow(QWidget):
             self.changed = now
             self._left_since = 0.0
             self._was_near = self._was_near or bool(pointer) or (not awaiting and self._selecting())
-            if pointer:
-                self._near_at = now
         elif self._was_near and self._leave_grace(now):
             self.changed = now
         elif self._was_near:
@@ -2672,14 +2607,12 @@ class BubbleWindow(QWidget):
             self._was_near = False
             self._left_since = 0.0
             self._tapped = False
-            self._near_at = 0.0
             self._had_focus = False
             self._wants_keys = False
             self._physics.stop()
             self._physics_on = False
             self._commands_forced = False
             self._show_commands([])
-            self._menu_line.hide()
             self.hide()
             self._placed()
             return

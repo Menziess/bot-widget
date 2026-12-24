@@ -1,10 +1,10 @@
 """Real form elements for the menu pages: a switch with its label, and a button."""
 
 from PySide6.QtCore import QRectF, Qt, QTimer, Signal
-from PySide6.QtGui import QColor, QCursor, QFont, QFontMetrics, QPainter
+from PySide6.QtGui import QColor, QCursor, QFontMetrics, QPainter
 from PySide6.QtWidgets import QAbstractButton, QLineEdit, QPlainTextEdit, QPushButton, QSlider, QWidget
 
-from botwidget.qt_ui.text_doc import color
+from botwidget.qt_ui.text_doc import color, sans
 from botwidget.theme import (
     BUBBLE_FONT,
     CONTROL_H,
@@ -65,8 +65,7 @@ class Switch(QAbstractButton):
         x = TRACK_W - KNOB_PAD - knob if self.isChecked() else KNOB_PAD
         painter.setBrush(QColor("#ffffff"))
         painter.drawEllipse(QRectF(x, top + KNOB_PAD, knob, knob))
-        font = QFont(SAND_SANS)
-        font.setPixelSize(BUBBLE_FONT)
+        font = sans()
         painter.setFont(font)
         painter.setPen(color(SAND_INK))
         painter.drawText(QRectF(CONTROL_SWITCH_W, 0, self.width() - CONTROL_SWITCH_W, self.height()),
@@ -100,9 +99,7 @@ class ItemRow(PointerWatch, QWidget):
         self._place()
 
     def _place(self):
-        font = QFont(SAND_SANS)
-        font.setPixelSize(BUBBLE_FONT)
-        metrics = QFontMetrics(font)
+        metrics = QFontMetrics(sans())
         if self._stacked:
             x, hits = float(self._lead), []
             for label, command in self._actions:
@@ -181,8 +178,7 @@ class ItemRow(PointerWatch, QWidget):
             knob_x = TRACK_W - KNOB_PAD - knob if self._on else KNOB_PAD
             painter.setBrush(QColor("#ffffff"))
             painter.drawEllipse(QRectF(knob_x, top + KNOB_PAD, knob, knob))
-        font = QFont(SAND_SANS)
-        font.setPixelSize(BUBBLE_FONT)
+        font = sans()
         painter.setFont(font)
         painter.setPen(color(SAND_INK))
         title = QFontMetrics(font).elidedText(self._title, Qt.ElideRight, max(1, int(self._title_w)))
@@ -297,10 +293,7 @@ class SlashButton(PointerWatch, QWidget):
             inset = 8 if self.pressed else 7
             painter.drawRoundedRect(self.rect().adjusted(inset, inset, -inset, -inset), 2, 2)
             return
-        font = QFont(SAND_SANS)
-        font.setPixelSize(BUBBLE_FONT)
-        font.setBold(True)
-        painter.setFont(font)
+        painter.setFont(sans(bold=True))
         painter.drawText(self.rect(), Qt.AlignCenter, "/")
 
 
@@ -392,12 +385,7 @@ class SlashList(PointerWatch, QWidget):
 
     @staticmethod
     def _fonts() -> tuple:
-        command_font = QFont(SAND_SANS)
-        command_font.setPixelSize(BUBBLE_FONT)
-        command_font.setBold(True)
-        note_font = QFont(SAND_SANS)
-        note_font.setPixelSize(BUBBLE_FONT - 1)
-        return command_font, note_font
+        return sans(bold=True), sans(BUBBLE_FONT - 1)
 
     def command_w(self) -> int:
         """The command column fits the longest command, so /connections is not cut."""
@@ -445,7 +433,24 @@ class SlashList(PointerWatch, QWidget):
             painter.drawRoundedRect(QRectF(self.width() - 5, at, 3, thumb), 1.5, 1.5)
 
 
-class ValueSlider(QWidget):
+class Labelled(QWidget):
+    """A widget with its label painted at the left and its control next to it."""
+
+    def __init__(self, label: str, parent=None):
+        super().__init__(parent)
+        self._label = label
+
+    def _label_w(self) -> int:
+        return QFontMetrics(sans()).horizontalAdvance(self._label)
+
+    def paintEvent(self, _event):
+        painter = QPainter(self)
+        painter.setFont(sans())
+        painter.setPen(color(SAND_INK))
+        painter.drawText(QRectF(0, 0, self.width(), self.height()), Qt.AlignVCenter | Qt.AlignLeft, self._label)
+
+
+class ValueSlider(Labelled):
     """A label with a slider from 0 to 100 next to it; changed says the value at every step."""
 
     changed = Signal(int)
@@ -455,8 +460,7 @@ class ValueSlider(QWidget):
              f" width: 16px; height: 16px; margin: -7px 0; border-radius: 9px; }}")
 
     def __init__(self, label: str, value: int, parent=None):
-        super().__init__(parent)
-        self._label = label
+        super().__init__(label, parent)
         self.slider = QSlider(Qt.Horizontal, self)
         self.slider.setRange(0, 100)
         self.slider.setValue(int(value))
@@ -466,25 +470,15 @@ class ValueSlider(QWidget):
         self.slider.valueChanged.connect(self.changed.emit)
 
     def resizeEvent(self, _event):
-        font = QFont(SAND_SANS)
-        font.setPixelSize(BUBBLE_FONT)
-        label_w = QFontMetrics(font).horizontalAdvance(self._label)
+        label_w = self._label_w()
         self.slider.setGeometry(label_w + 14, 0, max(40, self.width() - label_w - 14), self.height())
-
-    def paintEvent(self, _event):
-        painter = QPainter(self)
-        font = QFont(SAND_SANS)
-        font.setPixelSize(BUBBLE_FONT)
-        painter.setFont(font)
-        painter.setPen(color(SAND_INK))
-        painter.drawText(QRectF(0, 0, self.width(), self.height()), Qt.AlignVCenter | Qt.AlignLeft, self._label)
 
 
 FIELD_STYLE = (f"QLineEdit, QPlainTextEdit {{ background: rgba(28, 28, 28, 14); color: {SAND_INK}; border: none;"
                f" border-radius: 8px; padding: 0px 8px; font-family: '{SAND_SANS}'; font-size: {BUBBLE_FONT}px; }}")
 
 
-class TextField(QWidget):
+class TextField(Labelled):
     """A labelled line. The page reads it when you save, so a click on Save still sees the last letter.
 
     With a submit button (↵), that button or Enter emits submitted."""
@@ -492,8 +486,7 @@ class TextField(QWidget):
     submitted = Signal()
 
     def __init__(self, label: str, value: str, parent=None, submit: bool = False):
-        super().__init__(parent)
-        self._label = label
+        super().__init__(label, parent)
         self.command = ""
         self.edit = QLineEdit(value, self)
         self.edit.setStyleSheet(FIELD_STYLE)
@@ -514,21 +507,11 @@ class TextField(QWidget):
         return self.edit.hasFocus() or self.edit.text() != self._initial
 
     def resizeEvent(self, _event):
-        font = QFont(SAND_SANS)
-        font.setPixelSize(BUBBLE_FONT)
-        label_w = QFontMetrics(font).horizontalAdvance(self._label)
+        label_w = self._label_w()
         button_w = self.enter.sizeHint().width() + 6 if self.enter else 0
         self.edit.setGeometry(label_w + 14, 4, max(40, self.width() - label_w - 14 - button_w), max(16, self.height() - 8))
         if self.enter:
             self.enter.setGeometry(self.width() - button_w + 6, 4, button_w - 6, max(16, self.height() - 8))
-
-    def paintEvent(self, _event):
-        painter = QPainter(self)
-        font = QFont(SAND_SANS)
-        font.setPixelSize(BUBBLE_FONT)
-        painter.setFont(font)
-        painter.setPen(color(SAND_INK))
-        painter.drawText(QRectF(0, 0, self.width(), self.height()), Qt.AlignVCenter | Qt.AlignLeft, self._label)
 
 
 class TextEditor(QPlainTextEdit):

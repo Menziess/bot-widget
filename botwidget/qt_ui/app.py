@@ -64,6 +64,15 @@ def install_quit_signals(app, wake=None):
     return stop
 
 
+def optional(call, *args, default=False):
+    """A startup extra: when it fails, log it and carry on without it."""
+    try:
+        return call(*args)
+    except Exception as error:
+        lifecycle.note(f"{getattr(call, '__name__', call)} failed: {error!r}")
+        return default
+
+
 def main():
     if help_requested(sys.argv[1:]):
         print_help()
@@ -114,13 +123,13 @@ def main():
     ensure_single_instance()
     channel.remember_local()
     if "--keep-login" in sys.argv[1:]:
-        startup.set_enabled(True)
+        optional(startup.set_enabled, True)
     faces = Faces()
     if remote_control():
-        remote.serve(faces)
-    faces.hotkey_on = register_hotkey(faces.hotkey)
-    faces.double_escape_on = register_double_escape(faces.double_escape)
-    faces.welcome(startup.apply_default())
+        optional(remote.serve, faces)
+    faces.hotkey_on = optional(register_hotkey, faces.hotkey)
+    faces.double_escape_on = optional(register_double_escape, faces.double_escape)
+    faces.welcome(optional(startup.apply_default))
     first = next(iter(faces.faces.values()), None)
     if first and os.environ.get("BOT_WIDGET_OPEN_CHAT"):
         QTimer.singleShot(800, first.pin)

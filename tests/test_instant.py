@@ -8,6 +8,7 @@ from botwidget.system import control
 from harness.agent import instant
 from harness.agent.agent import LeanAgent
 from harness.agent.tools import Tools
+from tests.fake_control import Fake
 from tests.test_control import _Conn
 
 
@@ -37,7 +38,7 @@ class Route(unittest.IsolatedAsyncioTestCase):
     async def asyncSetUp(self):
         self.folder = tempfile.mkdtemp()
         self.addCleanup(shutil.rmtree, self.folder, True)
-        self.backend = control.Fake()
+        self.backend = Fake()
         previous = control.desktop.backend
         control.bind_backend(self.backend)
         self.addCleanup(control.bind_backend, previous)

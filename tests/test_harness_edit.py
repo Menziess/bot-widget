@@ -98,6 +98,18 @@ class EditThroughAgent(unittest.IsolatedAsyncioTestCase):
         undo.run({})
         self.assertEqual(Path(path).read_text(), "hello\nworld\n")
 
+    async def test_an_already_allowed_edit_can_be_undone(self):
+        conn = _Conn(auto_allow=True)
+        agent, sid, store = await self._agent(conn)
+        agent.tools.permission = "allow_all"
+        path = os.path.join(self.ws, "a.txt")
+        Path(path).write_text("hello\n")
+        await agent._use_tool(sid, store, self._call(path="a.txt", old_string="hello", new_string="bye"))
+        self.assertEqual(conn.permission_requests, [])
+        self.assertEqual(Path(path).read_text(), "bye\n")
+        agent.tools.tools["undo_last"].run({})
+        self.assertEqual(Path(path).read_text(), "hello\n")
+
     async def test_rejected_edit_changes_nothing(self):
         conn = _Conn(auto_allow=False)
         conn._responses.append(("selected", "decline"))

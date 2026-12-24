@@ -14,6 +14,7 @@ from botwidget.demo_check import (
     SEARCH_TOKEN,
     Board,
     a11y_read,
+    control_outcome,
     file_readback,
     plant_files,
     plant_seed,
@@ -169,12 +170,67 @@ def check(key: str, reply: str = "", ask=None) -> dict:
             missing.append(f"the source folder {root}")
         return {"checked": True, "ok": not missing, "detail": "all named" if not missing else "missing " + " ".join(missing)}
     if key == "computer":
-        from botwidget.system.control import throwaway
         try:
             return throwaway()
         except Exception as error:  # a desktop that cannot do it says so; it is not a failed tick to retry
             return {"checked": True, "ok": False, "blocked": type(error).__name__}
     return {"checked": True, "ok": False, "detail": "not seen from here"}
+
+
+class OwnedWindow:
+    """Events for a window this process opened. Never a global pointer."""
+
+    def __init__(self, widget):
+        self.widget = widget
+
+    def click(self, x, y, button="left"):
+        from PySide6.QtCore import Qt
+        from PySide6.QtTest import QTest
+        buttons = {"left": Qt.LeftButton, "middle": Qt.MiddleButton, "right": Qt.RightButton}
+        QTest.mouseClick(self.widget, buttons.get(button or "left", Qt.LeftButton))
+
+    def scroll(self, dx, dy):
+        return None
+
+    def type_text(self, text):
+        from PySide6.QtTest import QTest
+        QTest.keyClicks(self.widget, str(text))
+
+    def key(self, combo):
+        return None
+
+    def drag(self, x, y, to_x, to_y):
+        return None
+
+
+def throwaway(text="demo-key", x=40, y=120) -> dict:
+    """Open a window, move it, type, close it. The tick reads the position and the text.
+
+    y is below the menu bar: macOS moves a window that asks for less (30 becomes 33) and the window is then not where
+    it was sent."""
+    from PySide6.QtWidgets import QApplication, QLineEdit
+
+    from botwidget.system.control import Desktop, perform
+
+    app = QApplication.instance() or QApplication([])
+    box = QLineEdit()
+    box.setWindowTitle("botwidget-control-demo")
+    box.resize(200, 40)
+    box.move(0, 0)
+    box.show()
+    app.processEvents()
+    try:
+        owned = OwnedWindow(box)
+        desk = Desktop(owned, mover=lambda px, py: box.move(int(px), int(py)))
+        perform(desk, "type_text", {"text": "nope"}, approved=False)
+        perform(desk, "move_window", {"x": x, "y": y}, approved=True)
+        perform(desk, "type_text", {"text": text}, approved=True)
+        app.processEvents()
+        moved = box.x() == int(x) and box.y() == int(y) and box.text() != "nope"
+        return control_outcome(moved, box.text(), text)
+    finally:
+        box.close()
+        app.processEvents()
 
 
 class Session:

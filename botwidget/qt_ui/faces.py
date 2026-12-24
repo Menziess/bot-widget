@@ -49,7 +49,7 @@ from botwidget.config import (
 )
 from botwidget.openbot import gbot_installed, grok_bot_status, list_bots, openbot_installed
 from botwidget.qt_ui import desktops, glass
-from botwidget.qt_ui.bubble_window import mark_before_show
+from botwidget.qt_ui.bubble_window import MarkedShow
 from botwidget.qt_ui.face import FaceWindow, global_pointer
 from botwidget.qt_ui.native import native_id, raise_window, set_flags
 from botwidget.qt_ui.prewarm import prewarm
@@ -80,7 +80,6 @@ ARC_CATCH_Y = 70   # depth of the 70px top-edge catch rectangle below the top ed
 ARC_IDLE_Y = 12    # while idle, only the topmost 12px catch: the rest of the band falls through to what is behind
 ARC_TICK_MS = 400  # while the arc is up on XWayland: how often the X server is asked where the pointer is
 NAP_S = 5 * 60             # a bot that left the desktop keeps its agent this long, so dragging it back is instant
-SEMICIRCLE_GAP = 16        # gap between bot slots
 ARC_STEP_S = 0.12          # pause before the next bot leaves the centre
 ARC_MOVE_S = 0.26          # one bot's trip
 DOUBLE_ESCAPE_S = 0.5          # two Escape presses this close stop a running turn, from any app
@@ -168,7 +167,7 @@ def _all_bots() -> list:
     return bots
 
 
-class ArcCatcher(QWidget):
+class ArcCatcher(MarkedShow, QWidget):
     """Sits in the top middle. On XWayland the pointer is only known over our own windows."""
 
     travels = True  # it belongs to the desktop you are on, see desktops.apply
@@ -230,11 +229,6 @@ class ArcCatcher(QWidget):
             return
         super().mouseReleaseEvent(event)
 
-    def setVisible(self, visible: bool):
-        if visible:
-            mark_before_show(self)
-        super().setVisible(visible)
-
     def showEvent(self, event):
         super().showEvent(event)
         handle = self.windowHandle()
@@ -268,6 +262,23 @@ UPDATE_HIDE_S = 30  # a restart that has not come by now failed
 UPDATE_WATCH_MS = 500
 UPDATE_REFUSED = "Local changes are in the way."
 UPDATE_REFUSED_S = 4
+
+
+# A page that opens with fresh form state.
+PAGE_STATE = {
+    "widget-json": lambda: {"_json_text": acp_bots.public_text(widget_config()), "_json_error": ""},
+    "approvals": lambda: {"_approvals_text": None, "_approvals_error": ""},
+    "memory/new": lambda: {"_memory_id": "", "_memory_text": "", "_memory_scope": "user", "_memory_topic": ""},
+    "vault/new": lambda: {"_vault_new_id": "", "_vault_new_value": "", "_vault_error": ""},
+}
+# A save button: where its error goes, what saves, and the page to show when it worked.
+SAVES = {
+    "save-bot": ("_bot_error", lambda faces: faces._commit_bot(), None),
+    "save-json": ("_json_error", lambda faces: faces._commit_json(), None),
+    "save-approvals": ("_approvals_error", lambda faces: faces._commit_approvals(), None),
+    "save-connection": ("_connection_error", lambda faces: faces._commit_connection(), None),
+    "save-secret": ("_vault_error", lambda faces: faces._save_vault_secret(), "vault"),
+}
 
 
 class Faces(QObject):
@@ -929,29 +940,17 @@ class Faces(QObject):
                        "action/memory-save", "action/models", "action/save-secret",
                        "action/save-local-repo") or kind == "cycle":
             self._take(fields, page)
-        if kind == "page" and (name == "bot" or name.startswith("bot/")):
-            self._open_bot_form(name.split("/", 1)[1] if name.startswith("bot/") else "")
-            return name
-        if kind == "page" and (name == "connection" or name.startswith("connection/")):
-            self._open_connection_form(name.split("/", 1)[1] if name.startswith("connection/") else "")
-            return name
-        if kind == "page" and name == "widget-json":
-            self._json_text = acp_bots.public_text(widget_config())
-            self._json_error = ""
-            return name
-        if kind == "page" and name == "approvals":
-            self._approvals_text, self._approvals_error = None, ""
-            return name
-        if kind == "page" and name == "memory/new":
-            self._memory_id, self._memory_text, self._memory_scope, self._memory_topic = "", "", "user", ""
-            return name
-        if kind == "page" and name == "vault/new":
-            self._vault_new_id, self._vault_new_value, self._vault_error = "", "", ""
-            return name
-        if kind == "page" and name.startswith("memory/edit/"):
-            self._open_memory(name.rsplit("/", 1)[1])
-            return name
         if kind == "page":
+            head, _, rest = name.partition("/")
+            if head == "bot":
+                self._open_bot_form(rest)
+            elif head == "connection":
+                self._open_connection_form(rest)
+            elif name.startswith("memory/edit/"):
+                self._open_memory(name.rsplit("/", 1)[1])
+            elif name in PAGE_STATE:
+                for attribute, value in PAGE_STATE[name]().items():
+                    setattr(self, attribute, value)
             return name
         if kind == "cycle" and name in ("face", "color"):
             draft = self._bot_draft or acp_bots.blank()
@@ -987,23 +986,15 @@ class Faces(QObject):
                                                            widget_config().get("connections"))
             self._bot_draft = draft
             return page
-        if kind == "action" and name == "save-bot":
-            self._bot_error = self._commit_bot()
-            return page if self._bot_error else None
+        if kind == "action" and name in SAVES:
+            attribute, commit, done = SAVES[name]
+            setattr(self, attribute, commit(self))
+            return page if getattr(self, attribute) else done
         if kind == "action" and name == "save-local-repo":
             self._local_repo_error = channel.set_local_repo(getattr(self, "_local_repo", ""))
             if not self._local_repo_error:
                 self.switch_channel()
             return page
-        if kind == "action" and name == "save-json":
-            self._json_error = self._commit_json()
-            return page if self._json_error else None
-        if kind == "action" and name == "save-approvals":
-            self._approvals_error = self._commit_approvals()
-            return page if self._approvals_error else None
-        if kind == "action" and name == "save-connection":
-            self._connection_error = self._commit_connection()
-            return page if self._connection_error else None
         if kind in ("bot-remove", "connection-remove"):
             if kind == "bot-remove":
                 self._remove_bot(name)
@@ -1082,9 +1073,6 @@ class Faces(QObject):
         elif kind == "vault-delete":
             self._delete_vault_secret(name)
             return page
-        elif command == "action/save-secret":
-            self._vault_error = self._save_vault_secret()
-            return page if self._vault_error else "vault"
         return None
 
     def _open_memory(self, memory_id: str) -> None:

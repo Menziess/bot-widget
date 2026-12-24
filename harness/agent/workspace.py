@@ -73,7 +73,6 @@ PERMISSION_MODES = ("ask", "allow", "allow_session", "allow_all")
 
 # ── Diff mode aliases ────────────────────────────────────────────────
 
-DIFF_MODES = ("ask", "always", "never")
 
 
 def _resolve(path: str) -> str:
@@ -327,24 +326,31 @@ def _ws_delete(workspace: str, path: str) -> str:
 class EditStore:
     """Keeps a stack of edits so undo_edit restores the last applied edit first.
 
-    Each entry is (real_path, previous_bytes, new_content).  Undo pops the most
+    Each entry is (real_path, previous_bytes).  Undo pops the most
     recent entry whose path matches, writes previous_bytes, and returns the text
     that was restored.
     """
 
     def __init__(self):
-        self._stack: list[tuple[str, bytes, str]] = []  # (path, prev_bytes, new_content)
+        self._stack: list[tuple[str, bytes]] = []  # (path, previous bytes)
         self._cache: dict[str, bytes] = {}  # real_path -> bytes before last edit (for undo_edit tool)
 
-    def record(self, real_path: str, content: str) -> None:
-        """Record an edit on the stack for undo."""
-        prev = self._cache.get(real_path)
-        self._stack.append((real_path, prev, content))
+    def record(self, real_path: str, previous: bytes) -> None:
+        """Keep the bytes a write replaced."""
+        self._cache[real_path] = previous
+        self._stack.append((real_path, previous))
 
-    def before(self, real_path: str, content: str) -> str:
-        """Record bytes before overwriting; return the real_path."""
-        self._cache[real_path] = content.encode()
-        return real_path
+    def write(self, workspace: str, path: str, apply) -> str:
+        """Run *apply*, a write to *path*, and record it for undo when it succeeds."""
+        real = _real_path(workspace, path)
+        try:
+            with open(real, "rb") as fh:
+                previous = fh.read()
+        except OSError:
+            previous = b""
+        result = apply()
+        self.record(real, previous)
+        return result
 
     def undo(self, real_path: str) -> str:
         """Restore the bytes recorded before the last write. Returns the text."""
@@ -354,7 +360,7 @@ class EditStore:
         try:
             with open(real_path, "wb") as fh:
                 fh.write(raw)
-            return raw.decode()
+            return raw.decode(errors="replace")
         except OSError as err:
             raise ToolError(f"cannot restore {real_path}: {err.strerror}") from err
 
@@ -365,8 +371,8 @@ class EditStore:
         Skips entries with no meaningful previous content (new files).
         """
         while self._stack:
-            real_path, prev_bytes, _content = self._stack.pop()
-            if prev_bytes is not None and prev_bytes != b"":
+            real_path, prev_bytes = self._stack.pop()
+            if prev_bytes:
                 try:
                     with open(real_path, "wb") as fh:
                         fh.write(prev_bytes)
@@ -1332,7 +1338,7 @@ def workspace_builtins(workspace: str, edit: EditStore) -> list[Tool]:
                   "content": {"type": "string"},
               },
               "required": ["path", "content"]},
-             lambda a: _ws_write(workspace, a["path"], a["content"]),
+             lambda a: edit.write(workspace, a["path"], lambda: _ws_write(workspace, a["path"], a["content"])),
              writes=True,
              short_description="Write a text file anywhere in the workspace. Needs permission."),
         Tool("edit",
@@ -1347,8 +1353,8 @@ def workspace_builtins(workspace: str, edit: EditStore) -> list[Tool]:
                   "replace_all": {"type": "boolean"},
               },
               "required": ["path", "old_string"]},
-             lambda a: _ws_edit(workspace, a["path"], a["old_string"], a.get("new_string", ""),
-                                bool(a.get("replace_all"))),
+             lambda a: edit.write(workspace, a["path"], lambda: _ws_edit(
+                 workspace, a["path"], a["old_string"], a.get("new_string", ""), bool(a.get("replace_all")))),
              writes=True,
              short_description="Edit exact text in a file. Returns diff. Needs permission."),
         Tool("delete_file",

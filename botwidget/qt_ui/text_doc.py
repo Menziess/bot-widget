@@ -10,6 +10,7 @@ from botwidget.bubble import line_height, panel_gap, panel_pad
 from botwidget.markdown import anchor_url, command_href
 from botwidget.theme import (
     BUBBLE_CODE_FONT,
+    BUBBLE_FONT,
     PAD_PANEL_X,
     SAND_ACCENT,
     SAND_CHIP,
@@ -21,6 +22,13 @@ from botwidget.theme import (
     SAND_ON_USER_SOFT,
     SAND_SANS,
 )
+
+
+def sans(size: int = BUBBLE_FONT, bold: bool = False) -> QFont:
+    font = QFont(SAND_SANS)
+    font.setPixelSize(size)
+    font.setBold(bold)
+    return font
 
 
 def color(name: str) -> QColor:

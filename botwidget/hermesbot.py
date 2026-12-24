@@ -1,7 +1,7 @@
 """Hermes Bot through the hermes CLI: one bot's thread and what it answers.
 
 Uses the hermes chat --format stream-json command for non-interactive
-single-query mode, with the same polling/thread model as Grok Bot.
+single-query mode, with the same thread model as Grok Bot.
 """
 
 import json
@@ -119,113 +119,15 @@ def _answer_text(data: dict) -> str:
 
 
 class HermesLink(PolledLink):
-    """One Hermes Bot bot: its thread, what it answered and what is still missing.
+    """One Hermes Bot bot: its thread and what it answered. The answer comes with the send; nothing is polled."""
 
-    It only asks when there is a reason: after a message went out, and once when
-    the bubble opens. With nothing to wait for there is no polling at all.
-    """
-
-    FAST_S = 5
     WAIT_MAX_S = 300
     KEEP = 100
     TIMEOUT_S = 120
     UNSURE_MARK = " (?)"
-    # How many recent messages to include in a query context.
-    QUERY_HISTORY = 10
 
     def _gave_up(self) -> str:
         return f"No answer from {self.target} yet; try again later."
-
-    def request_fetch(self):
-        """The bubble opened: look once for what came in."""
-        with self._lock:
-            if not self.stopped and not self.polling:
-                self.want_fetch = True
-
-    def due(self) -> bool:
-        """Is it time to look for an answer?"""
-        with self._lock:
-            if self.stopped or self.polling:
-                return False
-            now = self.now()
-            self._wait_over(now)
-            if self.want_fetch:
-                return True
-            if self.waiting_since is None:
-                return False
-            return self.last_poll is None or now - self.last_poll >= self.FAST_S
-
-    @property
-    def last_poll(self):
-        return getattr(self, "_last_poll", None)
-
-    @last_poll.setter
-    def last_poll(self, value):
-        self._last_poll = value
-
-    def poll(self) -> bool:
-        """Look for new answers; True when something new came in."""
-        with self._lock:
-            if self.polling:
-                return False
-            self.polling = True
-            self.want_fetch = False
-        try:
-            result = run(self._build_query(), timeout=self.TIMEOUT_S)
-        finally:
-            with self._lock:
-                self.polling = False
-                self.last_poll = self.now()
-        return self._apply(result)
-
-    def _build_query(self) -> str:
-        """Build the query string from the conversation history."""
-        with self._lock:
-            recent = self.messages[-self.QUERY_HISTORY:] if self.messages else []
-        lines = []
-        for m in recent:
-            role = "User" if m["role"] == "user" else self.target
-            lines.append(f"{role}: {m['text']}")
-        lines.append(f"{self.target}:")
-        return "\n".join(lines) if lines else "Hello"
-
-    def _apply(self, result: Result) -> bool:
-        """What came back of the query: a new answer, or why there is none."""
-        with self._lock:
-            if result.rc in STOPPED:
-                self.stopped = True
-                self.waiting_since = None
-                self.want_fetch = False
-                self.status = "Hermes Bot: hermes is not installed or not found"
-                return False
-            if result.rc != 0:
-                self.status = f"Hermes Bot did not answer: {result.note or 'no answer'}"
-                return False
-            if not isinstance(result.data, dict):
-                self.status = "Hermes Bot: unexpected response"
-                return False
-            text = _answer_text(result.data)
-            if not text:
-                text = parse_message(result.data.get("stdout", ""))
-            if not text:
-                text = parse_message(result.data.get("raw", ""))
-            if not text:
-                self.status = "Hermes Bot: no answer content"
-                return False
-            # Add the answer if it's new (not a duplicate)
-            key = f"{len(self.messages)}@{text[:50]}"
-            if key not in self.seen:
-                self.messages.append({"role": "bot", "text": text})
-                self.seen.add(key)
-                added = True
-            else:
-                added = False
-            del self.messages[:-self.KEEP]
-            if added:
-                self.waiting_since = None
-                self.unsure = ""
-            self.status = ""
-            return added
 
     def send(self, text: str) -> tuple[bool, str]:
         """Send a message to the bot.

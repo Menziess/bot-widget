@@ -1,7 +1,7 @@
 """The part of a polled bot link that is the same for Grok and Hermes.
 
-Each link still asks in its own way. This only keeps the wait, the timer and the
-conversation the two links already kept the same way.
+Each link asks in its own way. This only keeps the wait, the timer and the
+conversation the two links keep the same way.
 """
 
 import threading
