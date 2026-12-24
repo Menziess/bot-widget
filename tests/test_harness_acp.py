@@ -1,4 +1,4 @@
-"""Phase 0: the spike's promises, checked against a real ACP conversation over stdio."""
+"""Phase 0: the ACP client's promises, checked against a real ACP conversation over stdio."""
 
 import asyncio
 import os

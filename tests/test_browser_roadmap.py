@@ -63,7 +63,6 @@ class BrowserRoadmap(unittest.TestCase):
 
     def test_live_chrome_has_one_benchmark_per_technique(self):
         text = roadmap("capability-iteration.md")
-        self.assertIn("python -m harness.capability --scratch", text)
         section = text.split("## Live Chrome", 1)[1]
         self.assertIn("Run each check against the live Chrome", section)
         bullets = [line[2:] for line in section.splitlines() if line.startswith("- ")]

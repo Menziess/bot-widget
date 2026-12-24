@@ -1112,7 +1112,7 @@ class Faces(QObject):
         """Delete a vault secret after the user confirmed the action."""
         try:
             from botwidget.vault import delete_secret
-            delete_secret(name, confirmed=True)
+            delete_secret(name)
         except Exception:
             pass
 

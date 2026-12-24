@@ -17,8 +17,7 @@ a model prompt.
 Usage::
 
     set_secret("github-token", "ghp_...")          # stores the secret
-    value = get_secret("github-token", decision)    # needs decision
-    delete_secret("github-token", decision)         # needs decision
+    delete_secret("github-token")
     ids = list_secret_ids()                         # ["github-token"]
 
 The bot never sees a value. A shell command names `$VAULT_GITHUB_TOKEN`; the agent asks the user each time (no
@@ -31,16 +30,11 @@ import json
 import os
 import re
 import threading
-from typing import TYPE_CHECKING
 
 import keyring
 from keyring.backend import KeyringBackend
 
 from botwidget.config import APP_DIR
-from botwidget.confirm import Decision
-
-if TYPE_CHECKING:
-    pass
 
 # ── Fake backend for tests ──────────────────────────────────────────
 
@@ -148,51 +142,12 @@ VAULT_SERVICE = "botwidget.vault"
 
 
 def set_secret(secret_id: str, value: str) -> None:
-    """Store *value* under *secret_id* in the keychain.
-
-    No confirm is needed for setting — the caller (usually the face)
-    is responsible for having obtained consent through the confirm
-    primitive before calling this.
-    """
+    """Store *value* under *secret_id* in the keychain."""
     keyring.set_password(VAULT_SERVICE, secret_id, value)
     _register_id(secret_id)
 
 
-def get_secret(secret_id: str, decision: Decision | None = None) -> str | None:
-    """Return the secret value, but only if a matching ``vault`` confirm was accepted.
-
-    *decision* is the ``Decision`` returned by ``ConfirmBoard.decide``.
-    The confirm payload must reference *secret_id* (e.g. ``"Read secret github-token"``),
-    and the secret is only returned when the secret_id matches what the user agreed to read.
-    Without an accepted decision the secret is not returned (``None``).
-
-    A declined or expired request is logged (by the confirm board)
-    without the secret value.
-    """
-    if decision is None or not decision.accepted:
-        return None
-    req = decision.request
-    if req is None or req.kind != "vault":
-        return None
-    # The confirm payload should name the secret id — e.g. "Read secret my-key".
-    # Only return the secret when the payload mentions this secret_id.
-    if secret_id not in req.payload:
-        return None
-    try:
-        return keyring.get_password(VAULT_SERVICE, secret_id)
-    except Exception:
-        return None
-
-
-def delete_secret(secret_id: str, decision: Decision | None = None, *, confirmed: bool = False) -> None:
-    """Delete the secret, but only if a ``vault`` confirm decision was accepted.
-
-    *confirmed* is a flag for callers that have already obtained consent
-    through the confirm primitive (e.g. an ``on_yes`` callback).  When
-    *confirmed* is ``True`` the decision gate is skipped.
-    """
-    if not confirmed and (decision is None or not decision.accepted):
-        return
+def delete_secret(secret_id: str) -> None:
     keyring.delete_password(VAULT_SERVICE, secret_id)
     _unregister_id(secret_id)
 

@@ -6,7 +6,7 @@ A plan in small steps. Each step ends in something that can be tried and a test 
 
 ### 0. Spike, one or two days
 
-**Status: Done 2026-10-30. `harness/spike.py`; `hermes-acp` tried for real, a fake agent for the rest.**
+**Status: Done 2026-10-30. `harness/spike.py` (removed 2026-12-24); `hermes-acp` tried for real, a fake agent for the rest.**
 
 A script, not the widget, speaks ACP to an existing agent, following the flow below.
 
@@ -162,7 +162,7 @@ Update 2026-11-26: built, see "Turn loop, self-knowledge and the computer, 2026-
 
 Not built on 2026-11-21. Asked that day, the bot said it can only use the tools in the chat, and that is what the code did then.
 
-Nothing in the tool list is a computer-use tool: move the pointer, press keys, then see what changed. Checked the builtins in `harness/agent/tools.py`, the workspace tools, and the MCP tools the agent forwards. `deny-tools` only hides tools a skill already has. `Cdp.screenshot` and `Cdp.click_text` are one Chrome tab, and the model is not offered them (see Browser actions as tools above). The widget screenshot is the user dragging a region; the picture waits as an attachment. `harness/capability.py` scores `computer_use` as zero because a blank session has no display.
+Nothing in the tool list is a computer-use tool: move the pointer, press keys, then see what changed. Checked the builtins in `harness/agent/tools.py`, the workspace tools, and the MCP tools the agent forwards. `deny-tools` only hides tools a skill already has. `Cdp.screenshot` and `Cdp.click_text` are one Chrome tab, and the model is not offered them (see Browser actions as tools above). The widget screenshot is the user dragging a region; the picture waits as an attachment.
 
 Design, for when it is built:
 
@@ -302,9 +302,8 @@ Open, tests first, each through the normal KEEP/DROP gate:
 
 - **Memory dreaming** (medium). A scheduled background run reads recent sessions and prunes memories that are stale or contradict each other. It depends on the scheduler and routines (wish 2 in 07-autonomy.md): do not start it before that wish can fire a job. Why: dreaming is a scheduled read of recent traces that updates memory before the next run, and the hard part is dropping what went stale or now contradicts a newer memory. Tests: a fixture with one stale memory and one that contradicts a newer one is pruned, a current memory stays, and nothing runs until a routine schedule exists.
 - **Auto-save user corrections as lessons** (small to medium). When the user edits a draft the bot wrote, diff the edited draft against the original and record what the correction says, so the next session starts from that lesson. Why: the paper's case is a person correcting an email, and that correction carrying to the same kind of work instead of being made again in the next chat. Tests: an edited draft stores a lesson that names the change; an unchanged draft stores nothing.
-- **Failed teacher-loop rounds become regression tests** (small). A teacher-loop round that fails is kept automatically as a permanent regression test. This extends 06-teacher-loop.md: the judge already records the failing test name and the last error lines, and those rows are not yet a suite that runs again. Why: the paper saves failed traces as dataset cases and runs them again when prompts, skills or code change. Tests: a failed round writes a case the suite collects; a green round does not; the case still fails until the fix lands.
 - **Versioned memory** (small). Memory files live under git, and each memory links the session it came from, so a failure from last week can be reproduced with the memory that was loaded then. Today each memory is one JSON line in the bot's data directory (`harness/agent/memory.py`), with an id, scope, topic, text and timestamp, and no session link. Why: the paper keeps memory as files and versions what the agent loads, because the same request can behave differently after memory changes. Tests: a written memory records its source session id; checking out an older memory file restores that text; a memory with no session id is refused.
-- **Idempotent side effects after restart or timeout** (medium). Each action has an id, and the supervisor checks whether that id is already done before it restarts or rolls back. Why: an always-on run can be restarted after a timeout, and a side effect that already happened must not run again. The teacher-loop supervisor already restarts `--dev` and resets the checkout to the last good commit when health fails (06-teacher-loop.md). Tests: a second restart with the same action id does not repeat the side effect; an id with no receipt still runs; a rollback does not re-run an id that finished.
+- **Idempotent side effects after restart or timeout** (medium). Each action has an id, and the supervisor checks whether that id is already done before it restarts or rolls back. Why: an always-on run can be restarted after a timeout, and a side effect that already happened must not run again. Tests: a second restart with the same action id does not repeat the side effect; an id with no receipt still runs; a rollback does not re-run an id that finished.
 
 ### Black edge on a growing bubble on Linux, 2026-12-22
 

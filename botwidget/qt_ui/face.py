@@ -39,7 +39,6 @@ from botwidget import (
     __version__,
     acplink,
     attachments,
-    confirm,
     grokbot,
     hermesbot,
     menu_pages,
@@ -398,8 +397,6 @@ class FaceWindow(MarkedShow, QWidget):
         self._messages = []
         self._chat = {}
         self._moving = False
-        self.confirm_board = confirm.ConfirmBoard()
-        self._confirm_pending = None
         self.anim = FaceAnimator()
         self.anim.jump(pitch=STILL[0], yaw=STILL[1], roll=STILL[2])
         self._last_tick = time.monotonic()
@@ -1647,7 +1644,6 @@ class FaceWindow(MarkedShow, QWidget):
         blocks = [role_panel("bot")] + (thought_blocks(chat.get("activity") or "") or thought_blocks(
             "Waking..." if chat.get("waking") else "Thinking..."))
         blocks += self._attention_blocks()
-        blocks += self._confirm_blocks()
         blocks += self._relay_status_blocks()
         if self._send_status:
             blocks.append(status_block(self._send_status))
@@ -1918,10 +1914,6 @@ class FaceWindow(MarkedShow, QWidget):
         if kind in ("answer", "approve"):
             self._attention_command(kind, rest)
             return
-        # Confirm primitive: confirm/<id>/yes or confirm/<id>/no.
-        if kind == "confirm":
-            self._handle_confirm_command(rest)
-            return
         if self.faces is None or self._menu_page is None:
             return
         if command == "page/commands":
@@ -1960,8 +1952,6 @@ class FaceWindow(MarkedShow, QWidget):
         if self._working or (self._outbox.items and not self._send_status):
             blocks += [role_panel("bot"), plain_block("busy")]
         blocks += self._attention_blocks()
-        # Confirm primitive: the pending confirm's blocks.
-        blocks += self._confirm_blocks()
         # Learn at once that sending is not possible yet.
         if self.link:
             status = self._send_status or self.link.note()
@@ -2004,14 +1994,6 @@ class FaceWindow(MarkedShow, QWidget):
         if open_question:
             self._give_answer(*open_question, [text])
             return
-        # Confirm primitive: typed yes/no/always while a confirm is open.
-        if not files:
-            stripped = text.strip()
-            if stripped and self._confirm_pending and not self._confirm_pending.settled:
-                low = stripped.lower()
-                if low in ("yes", "no", "always"):
-                    self._handle_confirm_decision(low)
-                    return
         asking = bool(self.acp and self._attention.get("approvals"))
         if asking:
             self.acp.interrupt()
@@ -2106,8 +2088,7 @@ class FaceWindow(MarkedShow, QWidget):
 
     def _has_attention(self) -> bool:
         return bool(self._attention.get("prompts") or self._attention.get("approvals")
-                    or self._attention.get("browserTakeovers")
-                    or (self._confirm_pending is not None and not self._confirm_pending.settled))
+                    or self._attention.get("browserTakeovers"))
 
     def _sync_pending_dot(self):
         """Top-right notification dot.
@@ -2265,72 +2246,6 @@ class FaceWindow(MarkedShow, QWidget):
             self._answering.clear()
             self._answers.clear()
         self._poll_timer.start(200)
-
-    # ── Confirm primitive ──────────────────────────────────────────────
-
-    def ask_confirm(self, kind: str, payload: str,
-                    *, ttl: int = 600, on_yes=None) -> None:
-        """Show a confirm for *payload* in the bubble.
-
-        The *on_yes* callback is called once when the user accepts.
-        """
-        if self.confirm_board.skips(self.agent_id, kind, payload):
-            if on_yes is not None:
-                on_yes()
-            return
-        req = self.confirm_board.put(self.agent_id, kind, payload, ttl=ttl)
-        self._confirm_pending = req
-        self._confirm_on_yes = on_yes
-        self._sync_pending_dot()
-        self._sync_bubble(self._latest(), force=True)
-
-    def _handle_confirm_command(self, command: str):
-        """confirm/<id>/yes, confirm/<id>/always or confirm/<id>/no from a button click.
-
-        *command* is the *rest* from _menu_command: id/yes, id/always or id/no.
-        """
-        parts = command.split("/", 2)
-        if len(parts) != 2:
-            return
-        request_id, decision = parts
-        if decision not in ("yes", "no", "always"):
-            return
-        req = self._confirm_pending
-        if req is None or req.id != request_id or req.settled:
-            return
-        decision_obj = self.confirm_board.decide(self.agent_id, decision, request_id=request_id)
-        if decision_obj.reason == "one_shot":
-            return
-        self._apply_confirm_decision(decision_obj)
-
-    def _handle_confirm_decision(self, decision: str):
-        """Typed yes, no or always in the field while a confirm is open."""
-        req = self._confirm_pending
-        if req is None or req.settled:
-            return
-        decision_obj = self.confirm_board.decide(self.agent_id, decision, request_id=req.id)
-        if decision_obj.reason == "one_shot":
-            return
-        self._apply_confirm_decision(decision_obj)
-
-    def _apply_confirm_decision(self, decision_obj):
-        """Apply a confirm decision: call on_yes, refresh the bubble."""
-        if decision_obj.accepted:
-            on_yes = getattr(self, "_confirm_on_yes", None)
-            if on_yes is not None:
-                on_yes()
-        # Clear the pending confirm.
-        self._confirm_pending = None
-        self._confirm_on_yes = None
-        self._sync_pending_dot()
-        self._sync_bubble(self._latest(), force=True)
-
-    def _confirm_blocks(self) -> list:
-        """Bubble blocks for the current confirm, or []."""
-        req = self._confirm_pending
-        if req is None or req.settled:
-            return []
-        return self.confirm_board.blocks(req)
 
     # ── Sending ─────────────────────────────────────────────────
 

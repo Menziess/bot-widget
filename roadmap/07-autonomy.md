@@ -29,6 +29,8 @@ The consent/confirm primitive is the foundation of wishes 1, 3 and 5. Build in t
 
 ## 0. Confirm primitive
 
+**Removed 2026-12-24.** It was built but the app never asked a confirm. `botwidget/confirm.py` and `ask_confirm` are in git history.
+
 **Why first.** `/feedback` sending the wrong text, a suggested `/screenshot`, and every vault read all need the same rule: show the exact payload, and act only after an explicit yes for that payload.
 
 **What exists.** The approval cloud and OpenBot questions (citations above). `confirm_remove` on a menu row is a second click, not a payload confirm (`menu_pages.py` `_remove_button` 136–139). None of these hash a body of text and refuse a yes that no longer matches.
@@ -48,6 +50,8 @@ The consent/confirm primitive is the foundation of wishes 1, 3 and 5. Build in t
 **Depends on.** Nothing. **Unlocks.** 1, 3, 5, and the "save this routine?" step of 2.
 
 ## 1. The bot posts feedback itself, only after a yes for that exact text
+
+**Removed 2026-12-24.** `botwidget/feedback.py` was never used by the app; git history has it. `/feedback` still opens the prefilled issue page.
 
 **What exists.** `/feedback` opens a prefilled GitHub new-issue page in the browser. The title is always "Feedback". The body is only version, OS and install kind. The app has no GitHub token (`menu_pages.py` `feedback_issue_url` 58–64; `face.py` `open_feedback` 1672–1689). Tests lock that shape and the absence of a token (`tests/test_feedback.py`). The user is expected to type the report in the browser. That is how a report can go out without Stefan having agreed the wording in the widget, and also how the bot cannot "post feedback itself".
 

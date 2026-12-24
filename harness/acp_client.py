@@ -1,6 +1,6 @@
 """A small ACP client: spawn an agent, start a session, run a prompt, answer permissions.
 
-Async, with no opinion about the widget: the spike prints what comes in, the widget adapter
+Async, with no opinion about the widget: the caller decides what to do with what comes in, the widget adapter
 turns it into the dictionary the bubble draws from.
 """
 

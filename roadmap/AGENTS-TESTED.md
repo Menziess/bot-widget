@@ -1,7 +1,7 @@
 # Agents tried through the spike
 
 Measured with `python -m harness.spike --agent "<command>" --cwd /tmp "<message>"` on Stefan's
-PC, 2026-10-30. Startup is spawn to a session that accepts a prompt; first update is the first
+PC, 2026-10-30. The spike was removed on 2026-12-24; git history has it. Startup is spawn to a session that accepts a prompt; first update is the first
 thought or answer chunk, which is a model call and says nothing about the agent's own speed.
 
 | Agent | Command | Startup | First update | Turn | Notes |
