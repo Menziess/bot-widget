@@ -39,6 +39,7 @@ HOTKEY_SIGNATURE = 0x42574447  # 'BWDG'
 _hotkey_refs = []  # the C callback must outlive the call that installed it
 _esc_tap_refs = []  # the Escape tap callback must outlive the call that installed it
 KEY_DOWN, ESCAPE_KEY_CODE, LISTEN_ONLY = 10, 53, 1  # CGEvent type, hardware key code for Escape, and the listen-only tap option
+SESSION_EVENT_TAP, KEYCODE_FIELD = 1, 9  # kCGSessionEventTap, kCGKeyboardEventKeycode
 
 process_cmdline = posix.process_cmdline
 
@@ -130,7 +131,7 @@ def _double_escape_handler(callback, cg):
             if tap_ref[0]:
                 cg.CGEventTapEnable(tap_ref[0], True)
             return event
-        if kind == KEY_DOWN and cg.CGEventGetKeyCode(event) == ESCAPE_KEY_CODE:
+        if kind == KEY_DOWN and cg.CGEventGetIntegerValueField(event, KEYCODE_FIELD) == ESCAPE_KEY_CODE:
             callback()
         return event
 
@@ -139,31 +140,44 @@ def _double_escape_handler(callback, cg):
     return handler, tap_ref
 
 
+def _tap_libraries():
+    """CoreGraphics and CoreFoundation with every call of the key tap declared, which also looks each one up."""
+    cg = ctypes.cdll.LoadLibrary(ctypes.util.find_library("CoreGraphics"))
+    cf = ctypes.cdll.LoadLibrary(ctypes.util.find_library("CoreFoundation"))
+    pointer = ctypes.c_void_p
+    for library, name, result, args in (
+            (cg, "CGRequestListenEventAccess", ctypes.c_bool, []),
+            (cg, "CGEventTapCreate", pointer, [ctypes.c_uint32, ctypes.c_uint32, ctypes.c_uint32,
+                                               ctypes.c_uint64, pointer, pointer]),
+            (cg, "CGEventTapEnable", None, [pointer, ctypes.c_bool]),
+            (cg, "CGEventGetIntegerValueField", ctypes.c_int64, [pointer, ctypes.c_uint32]),
+            (cf, "CFMachPortCreateRunLoopSource", pointer, [pointer, pointer, ctypes.c_long]),
+            (cf, "CFRunLoopGetMain", pointer, []),
+            (cf, "CFRunLoopAddSource", None, [pointer, pointer, pointer])):
+        function = getattr(library, name)
+        function.restype, function.argtypes = result, args
+    return cg, cf
+
+
 def register_double_escape(callback) -> bool:
     """Call callback on every Escape key press, in any app. Listen-only: the key still reaches the app, so a single
     Escape keeps its usual meaning. False when Input Monitoring is not granted; the request prompts for it."""
     try:
-        cg = ctypes.cdll.LoadLibrary(ctypes.util.find_library("CoreGraphics"))
-    except OSError:
+        cg, cf = _tap_libraries()
+    except (OSError, AttributeError):  # an optional shortcut never stops the widget from starting
         return False
-    cg.CGRequestListenEventAccess.restype = ctypes.c_bool
-    cg.CGRequestListenEventAccess.argtypes = []
     if not cg.CGRequestListenEventAccess():
         return False
-    cg.CGEventTapCreateWithTapDescriptor.restype = ctypes.c_void_p
-    cg.CGEventTapCreateWithTapDescriptor.argtypes = [ctypes.c_int32, ctypes.c_int32, ctypes.c_int32,
-                                                     ctypes.c_uint32, ctypes.c_void_p, ctypes.c_void_p]
-    cg.CGEventTapEnable.restype = None
-    cg.CGEventTapEnable.argtypes = [ctypes.c_void_p, ctypes.c_bool]
-    cg.CGEventGetKeyCode.restype = ctypes.c_uint32
-    cg.CGEventGetKeyCode.argtypes = [ctypes.c_void_p]
     handler, tap_ref = _double_escape_handler(callback, cg)
-    tap = cg.CGEventTapCreateWithTapDescriptor(0, 0, 1 << KEY_DOWN, LISTEN_ONLY, handler, None)
+    tap = cg.CGEventTapCreate(SESSION_EVENT_TAP, 0, LISTEN_ONLY, 1 << KEY_DOWN, handler, None)
     if not tap:
         return False
     tap_ref[0] = tap
+    # Without a source on the run loop Qt runs, the tap exists but never delivers a key.
+    source = cf.CFMachPortCreateRunLoopSource(None, tap, 0)
+    cf.CFRunLoopAddSource(cf.CFRunLoopGetMain(), source, ctypes.c_void_p.in_dll(cf, "kCFRunLoopCommonModes"))
     cg.CGEventTapEnable(tap, True)
-    _esc_tap_refs.append((handler, tap))
+    _esc_tap_refs.append((handler, tap, source))
     return True
 
 

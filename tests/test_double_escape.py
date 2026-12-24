@@ -1,6 +1,7 @@
 """Two Escape presses close together stop a running turn, from any app."""
 
 import ctypes
+import sys
 import time
 import unittest
 from types import SimpleNamespace
@@ -47,7 +48,7 @@ class MacTap(unittest.TestCase):
 
     def test_the_tap_calls_back_only_for_escape(self):
         """Should name the callback on Escape, and re-enable a disabled tap."""
-        cg = SimpleNamespace(CGEventGetKeyCode=lambda _event: macos.ESCAPE_KEY_CODE,
+        cg = SimpleNamespace(CGEventGetIntegerValueField=lambda _event, _field: macos.ESCAPE_KEY_CODE,
                             CGEventTapEnable=mock.Mock())
         calls = []
         handler, tap_ref = macos._double_escape_handler(lambda: calls.append(1), cg)
@@ -55,13 +56,22 @@ class MacTap(unittest.TestCase):
         event = ctypes.c_void_p(7)
         self.assertEqual(handler(None, macos.KEY_DOWN, event, None), 7)
         self.assertEqual(calls, [1])
-        cg.CGEventGetKeyCode = lambda _event: 0
+        cg.CGEventGetIntegerValueField = lambda _event, _field: 0
         handler(None, macos.KEY_DOWN, event, None)
         self.assertEqual(calls, [1])
         handler(None, -1, event, None)
         cg.CGEventTapEnable.assert_called_once()
         self.assertEqual(cg.CGEventTapEnable.call_args[0][0].value, 99)
         self.assertTrue(cg.CGEventTapEnable.call_args[0][1])
+
+
+@unittest.skipUnless(sys.platform == "darwin", "needs the macOS frameworks")
+class MacSymbols(unittest.TestCase):
+    """Should name only functions macOS has: a fake library accepts any name."""
+
+    def test_every_function_of_the_tap_exists(self):
+        """Should look up each one in the real frameworks, without installing a tap."""
+        macos._tap_libraries()
 
 
 class WindowsHook(unittest.TestCase):
@@ -89,7 +99,7 @@ class NoGlobalListener(unittest.TestCase):
         """Should refuse, so the in-bubble stop stays the only one."""
         self.assertFalse(linux.register_double_escape(lambda: None))
 
-    @unittest.skipUnless(__import__("sys").platform != "win32", "Windows has a hook")
+    @unittest.skipUnless(sys.platform != "win32", "Windows has a hook")
     def test_windows_hook_is_unavailable_off_windows(self):
         """Should refuse when there is no user32."""
         self.assertFalse(windows.register_double_escape(lambda: None))
