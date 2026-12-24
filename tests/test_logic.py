@@ -1314,7 +1314,11 @@ class LiveAnswerInTheBubble(unittest.TestCase):
         link = AcpLink("unused-agent", face="t")
         link._sending = True
         link._updated(Update("text", "Let me", "a"))
+        # While the turn runs the piece is buffered, so the chat shows nothing yet.
+        self.assertEqual((link.chat()["live"], link.chat()["messages"]), (False, []))
+        link._updated(Update("usage", extra={"jobs_only": True, "jobs": 0, "followup": False}))
         self.assertEqual((link.chat()["live"], link.chat()["messages"][-1]["text"]), (True, "Let me"))
+        link._sending = False
         link._updated(Update("text", "", "a", {"replace": True}))
         self.assertEqual((link.chat()["live"], link.chat()["messages"]), (False, []))
         link._updated(Update("text", "Done", "a"))
