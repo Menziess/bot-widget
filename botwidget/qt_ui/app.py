@@ -14,7 +14,12 @@ from botwidget.config import auto_update, remote_control
 from botwidget.instance import ensure_single_instance
 from botwidget.qt_ui.faces import Faces
 from botwidget.qt_ui.fonts import install_font_fallbacks
-from botwidget.system.current import hide_from_dock, prepare_gui_environment, register_hotkey
+from botwidget.system.current import (
+    hide_from_dock,
+    prepare_gui_environment,
+    register_double_escape,
+    register_hotkey,
+)
 
 
 def icon_path() -> str:
@@ -114,6 +119,7 @@ def main():
     if remote_control():
         remote.serve(faces)
     faces.hotkey_on = register_hotkey(faces.hotkey)
+    faces.double_escape_on = register_double_escape(faces.double_escape)
     faces.welcome(startup.apply_default())
     first = next(iter(faces.faces.values()), None)
     if first and os.environ.get("BOT_WIDGET_OPEN_CHAT"):
