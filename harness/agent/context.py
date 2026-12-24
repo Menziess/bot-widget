@@ -477,7 +477,7 @@ def build_prefix(store, bot: str, model=None, workspace: str | None = None,
     older = all_messages[:cutoff] if cutoff > 0 else []
 
     if older and not store.summary:
-        extract = _build_background(older)
+        extract = _build_background(older, budget=min(4000, max(500, _budget_chars(model_window) // 4)))
         if extract:
             _push(extract)
 
