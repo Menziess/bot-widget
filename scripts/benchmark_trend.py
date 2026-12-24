@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """ASCII trend chart from the roadmap/04-efficiency.md benchmark log.
 
-Reads every `- YYYY-MM-DD HH:MM ...: KEEP|DROP passed A->B/N mean steps X->Y mean input_tokens ...`
+Reads every `- YYYY-MM-DD HH:MM ...: KEEP|DROP|HELD passed A->B/N mean steps X->Y mean input_tokens ...`
 line, plots the *after* passed score over time, and prints the last entries with
 deltas. Run it after a gate so the owner sees whether the score improved or
 degraded, not just the single verdict.
@@ -11,8 +11,8 @@ import sys
 
 LOG = "roadmap/04-efficiency.md"
 ENTRY = re.compile(
-    r"^- (\d{4}-\d{2}-\d{2} \d{2}:\d{2}) .*?:.*?(KEEP|DROP) passed (\d+(?:\.\d+)?)->(\d+(?:\.\d+)?)/"
-    r"(\d+) mean steps (\d+(?:\.\d+)?)->(\d+(?:\.\d+)?) mean input_tokens (\d+)->(\d+)"
+    r"^- (\d{4}-\d{2}-\d{2} \d{2}:\d{2}) .*?:.*?(KEEP|DROP|HELD) passed (\d+(?:\.\d+)?)->(\d+(?:\.\d+)?)/"
+    r"(\d+) mean steps (\d+(?:\.\d+)?)->(\d+(?:\.\d+)?).*?mean input_tokens (\d+)->(\d+)"
 )
 
 
@@ -38,13 +38,13 @@ def plot(rows):
     grid = [[" "] * len(vals) for _ in range(height)]
     for i, v in enumerate(vals):
         y = height - 1 - round((v - lo) / (hi - lo) * (height - 1))
-        grid[y][i] = "*" if rows[i][1] == "KEEP" else "x"
+        grid[y][i] = {"KEEP": "*", "DROP": "x", "HELD": "o"}.get(rows[i][1], "?")
     print(f"benchmark trend: passed (after) over {len(vals)} gates, {lo:g}..{hi:g}")
     for y in range(height):
         label = lo + (height - 1 - y) / (height - 1) * (hi - lo)
         print(f"{label:>5.1f} |" + "".join(grid[y]))
     print("      |" + "".join("." if i % 10 else "+" for i in range(len(vals))))
-    print("legend: * = KEEP, x = DROP; x-axis = time (gate order, date ticks below)")
+    print("legend: * = KEEP, x = DROP, o = HELD; x-axis = time (gate order, date ticks below)")
     print("      |dates: " + " -> ".join(rows[i][0][:10] for i in range(0, len(rows), 10)))
     first = sum(vals[: len(vals) // 2]) / (len(vals) // 2)
     second = sum(vals[len(vals) // 2:]) / (len(vals) - len(vals) // 2)
