@@ -1293,8 +1293,8 @@ class HiddenForAnUpdate(unittest.TestCase):
             self.assertFalse(me._updating)
 
 
-class WordByWord(unittest.TestCase):
-    """Should show a new answer a word at a time, without moving what is already there."""
+class LiveAnswerInTheBubble(unittest.TestCase):
+    """Should show an answer as the chat while it is written, and take back what was not the answer."""
 
     @classmethod
     def setUpClass(cls):
@@ -1306,35 +1306,6 @@ class WordByWord(unittest.TestCase):
         from PySide6.QtWidgets import QApplication
         cls.app = QApplication.instance() or QApplication([])
         cls.face = face
-
-    def test_the_unseen_words_shrink_until_the_whole_answer_shows(self):
-        window = self.face.FaceWindow("t", "Test", spot=(300, 400))
-        self.addCleanup(window.close_face)
-        bubble_window = window.bubble
-        from botwidget.markdown import conversation_blocks
-
-        blocks = conversation_blocks([{"role": "bot", "text": "one two three four"}], "Test")
-        bubble_window.show_blocks(blocks, "say", reveal=True)
-        size = bubble_window._doc.document().size()
-
-        def unseen():
-            return [part.cursor.selectedText() for part in bubble_window._doc.extraSelections()]
-
-        self.assertIn("one two three four", " ".join(unseen()[0].split()))  # a wide font wraps these words
-        bubble_window._tick_reveal()
-        self.assertNotIn("one", unseen()[0])
-        while bubble_window._revealer.isActive():
-            bubble_window._tick_reveal()
-        self.assertEqual(unseen(), [])
-        self.assertEqual(bubble_window._doc.document().size(), size)
-
-
-class LiveAnswerInTheBubble(unittest.TestCase):
-    """Should show an answer as the chat while it is written, and take back what was not the answer."""
-
-    @classmethod
-    def setUpClass(cls):
-        WordByWord.setUpClass.__func__(cls)
 
     def test_a_replaced_message_is_set_or_removed_and_the_chat_is_live_only_while_it_has_words(self):
         from botwidget.acplink import AcpLink

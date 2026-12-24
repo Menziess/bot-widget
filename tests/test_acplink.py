@@ -582,8 +582,12 @@ class AcpTurns(unittest.TestCase):
         link.on_change = lambda: woken.append(1)
         link._updated(Update("text", "job done"))
         self.assertEqual(woken, [1], "a follow-up answer wakes the face")
+        self.assertNotIn("job done", [m.get("text", "") for m in link.messages],
+                         "answer text waits until the turn ends, not shown mid-turn")
+        link._updated(Update("usage", extra={"jobs_only": True, "jobs": 0, "followup": False}))
         self.assertIn("job done", link.messages[-1]["text"])
         link.on_change = None
+        link._followup = True  # a new turn is under way again, so the next thought shows as activity
         link._updated(Update("user", "Background job j1 finished."))
         self.assertEqual(link.messages[-1]["role"], "user")
         self.assertIn("j1", link.messages[-1]["text"])

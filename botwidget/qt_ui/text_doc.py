@@ -5,7 +5,6 @@ layout says and the shapes drawn behind it stay in place.
 """
 
 from PySide6.QtGui import QColor, QFont, QTextBlockFormat, QTextCharFormat, QTextCursor, QTextOption
-from PySide6.QtWidgets import QTextEdit
 
 from botwidget.bubble import line_height, panel_gap, panel_pad
 from botwidget.markdown import anchor_url, command_href
@@ -116,21 +115,6 @@ def fill_document(doc, panels: list, box_w: int):
                 cursor.insertText(text, fmt)
     cursor.endEditBlock()
     return doc
-
-
-def hide_from(view, position: int):
-    """Show the text up to `position`; the rest keeps its place, unseen, until it is its turn."""
-    if position >= view.document().characterCount() - 1:
-        view.setExtraSelections([])
-        return
-    rest = QTextEdit.ExtraSelection()
-    rest.cursor = QTextCursor(view.document())
-    rest.cursor.setPosition(position)
-    rest.cursor.movePosition(QTextCursor.End, QTextCursor.KeepAnchor)
-    clear = QColor(0, 0, 0, 0)
-    rest.format.setForeground(clear)
-    rest.format.setBackground(clear)
-    view.setExtraSelections([rest])
 
 
 def selected_text(doc, start: int, end: int) -> str:

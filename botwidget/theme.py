@@ -82,9 +82,6 @@ BUSY_MS = 40
 BUSY_CYCLE_S = 2.0  # one lap
 BUSY_SHARE = 0.22  # of the outline that is lit
 BUSY_WIDTH = 2.5
-# A new answer appears word by word.
-REVEAL_MS = 40
-REVEAL_MAX_TICKS = 150  # a long answer shows several words a tick, so it is never longer than this
 
 # A bubble nobody points at goes away after the time to read it: this many seconds plus a bit per
 # word, never longer than the maximum. One that was pointed at closes as soon as the pointer leaves.

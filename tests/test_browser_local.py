@@ -8,6 +8,7 @@ and in-page fetch.
 import json
 import os
 import tempfile
+import time
 import unittest
 
 from harness.browser_local import Cdp, read_page, redact, websocket_from_port_file
@@ -41,6 +42,17 @@ class Scripted:
 
 class DirectCdp(unittest.TestCase):
     """Should drive the shipped Cdp methods, including the rule that a window is never opened."""
+
+    def setUp(self):
+        from unittest import mock
+
+        from harness import browser_local
+        browser_local._shared.clear()
+        browser_local._attached = None
+        patcher = mock.patch.object(browser_local, "_ensure_daemon", lambda *a, **k: None)
+        patcher.start()
+        self.addCleanup(patcher.stop)
+        self.addCleanup(lambda: (browser_local._shared.clear(), setattr(browser_local, '_attached', None)))
 
     def test_list_and_switch_reuse_tabs(self):
         socket = Scripted([{"targetInfos": [
@@ -95,7 +107,6 @@ class DirectCdp(unittest.TestCase):
         self.assertIn("console: boom", errors)
 
     def test_measure_reports_rect_viewport_and_centre(self):
-        import json
         socket = Scripted([{"result": {"value": {"left": 640, "top": 341, "width": 320, "height": 139,
             "viewport": [1920, 961], "centre": [800, 411]}}}])
         measured = Cdp(socket).measure("#tip")
@@ -223,10 +234,16 @@ class DirectCdp(unittest.TestCase):
 
 class OneAllowPopup(unittest.TestCase):
     def setUp(self):
+        from unittest import mock
+
         from harness import browser_local
         self.module = browser_local
         browser_local._shared.clear()
-        self.addCleanup(browser_local._shared.clear)
+        browser_local._attached = None
+        patcher = mock.patch.object(browser_local, "_ensure_daemon", lambda *a, **k: None)
+        patcher.start()
+        self.addCleanup(patcher.stop)
+        self.addCleanup(lambda: (browser_local._shared.clear(), setattr(browser_local, '_attached', None)))
 
     def test_a_declined_connection_is_not_tried_again_at_another_address_of_the_same_chrome(self):
         from unittest import mock
@@ -246,6 +263,22 @@ class OneAllowPopup(unittest.TestCase):
             with self.assertRaises(ConnectionError):
                 self.module.attach()
         self.assertEqual(tried, ["ws://127.0.0.1:5555/devtools/browser/abc"])
+
+    def test_attach_twice_makes_one_socket(self):
+        from unittest import mock
+        made = []
+        class Socket:
+            def __init__(self, url):
+                made.append(url)
+            def call(self, method, params=None, session_id=None):
+                return {"targetInfos": []}
+        with mock.patch.object(self.module, "WebSocketCdp", Socket), \
+                mock.patch.object(self.module, "devtools_version", return_value={"webSocketDebuggerUrl": "ws://x/y"}), \
+                mock.patch.object(self.module, "_port_file_url", return_value=None), \
+                mock.patch.object(self.module, "_listening_urls", return_value=[]):
+            self.module.attach().list_tabs()
+            self.module.attach().list_tabs()
+        self.assertEqual(made, ["ws://x/y"])
 
     def test_a_slow_answer_keeps_the_connection(self):
         from unittest import mock
@@ -268,6 +301,40 @@ class OneAllowPopup(unittest.TestCase):
 
 
 @unittest.skipIf(os.name == "nt", "the daemon is an AF_UNIX socket on POSIX")
+class DaemonProcess(unittest.TestCase):
+    """The daemon holds one approved socket; later processes reuse it instead of asking Chrome again."""
+
+    def test_daemon_holds_one_socket(self):
+        import shutil
+        import threading
+        from unittest import mock
+
+        from harness import browser_daemon, browser_local
+
+        folder = tempfile.mkdtemp(dir="/tmp")
+        made = []
+        class Socket:
+            def __init__(self, url):
+                made.append(url)
+            def call(self, method, params=None, session_id=None):
+                return {"targetInfos": []}
+        with mock.patch.dict(os.environ, {"BH_RUNTIME_DIR": folder}), \
+             mock.patch.object(browser_local, "_resolve_url", return_value="ws://x/y"), \
+             mock.patch.object(browser_local, "WebSocketCdp", Socket):
+            thread = threading.Thread(target=browser_daemon.serve, daemon=True)
+            thread.start()
+            deadline = time.time() + 5
+            while time.time() < deadline and not os.path.exists(os.path.join(folder, "bu.sock")):
+                time.sleep(0.1)
+            self.assertTrue(os.path.exists(os.path.join(folder, "bu.sock")))
+            self.assertIsNotNone(browser_local._daemon_call())
+            browser_local._daemon_call()("Target.getTargets")
+            browser_local._daemon_call()("Target.getTargets")
+        self.assertEqual(made, ["ws://x/y"])
+        shutil.rmtree(folder, ignore_errors=True)
+
+
+@unittest.skipIf(os.name == "nt", "the daemon is an AF_UNIX socket on POSIX")
 class SharedDaemon(unittest.TestCase):
     """An approved connection that already exists is used before a new one is made, so Chrome asks once."""
 
@@ -282,6 +349,9 @@ class SharedDaemon(unittest.TestCase):
         self.module = browser_local
         self.folder = tempfile.mkdtemp(dir="/tmp")  # AF_UNIX paths are short
         self.addCleanup(shutil.rmtree, self.folder, True)
+        patcher = mock.patch.object(browser_local, "_ensure_daemon", lambda *a, **k: None)
+        patcher.start()
+        self.addCleanup(patcher.stop)
         patched = mock.patch.dict(os.environ, {"BH_RUNTIME_DIR": self.folder})
         patched.start()
         self.addCleanup(patched.stop)

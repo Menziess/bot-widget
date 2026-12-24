@@ -461,3 +461,7 @@ Harness ideas from the loop's own research, General's daily curation and Critic'
 ## Findings from the deepturn evaluation (2026-12-21)
 
 All four items are done and archived title-only in [08-backlog-archive.md](08-backlog-archive.md).
+
+- [?] **Kun je X zien/lezen means use the tool — gate result DROP** (feature) Gate result: passed 49->45/50, mean steps 4.2->4.2, mean input_tokens 17847->18081 (5+5 alternating). Needs Stefan: vind je dit oke? Antwoord ja om de vernauwde prompt te houden, of nee om de fix terug te zetten.
+
+- [x] **Generic see/read/act and rendered-state rules (2026-12-24)** The narrowed Dutch-phrase prompt and tool-named visual rules were replaced with wording/language-independent rules: see/read/open questions act via the matching tool, and rendered claims need a rendered-state observation. `EffectGuard` now counts any changer (incl. shell) and `ReceiptGuard` picks any offered checker. Verified live: bot answered "Can you see the open tabs?" by calling the browser tool. Supersedes the `[?]` gate-result line above (the narrowed prompt is gone).

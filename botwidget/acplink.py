@@ -259,6 +259,7 @@ class AcpLink:
         self._live = False  # the last thing that came was a word of the answer: the chat shows while it is written
         self.jobs_finished = 0  # counts up when a background job ends, so the face can react to the change
         self._said = False  # did this turn put any text in the bubble
+        self._pending_text: list = []  # answer pieces while a turn runs: shown only when the turn ends
         self._loading = False  # replaying a stored session: that text goes in front of the new message
         self._history: list[dict] = []
         self._asks = 0
@@ -491,6 +492,7 @@ class AcpLink:
                 self.messages, self._history = [], []
                 self._activity = self._thought = self._note = self._context = self.failed = ""
                 self._sending = self._said = self._followup = self._interrupted = self.stopped = False
+                self._pending_text = []
                 self._jobs = 0
                 self._job_line = ""
                 self._booting = False
@@ -550,6 +552,8 @@ class AcpLink:
                 self._activity = ""
                 self._thought = ""
                 self._sending = False
+                if self._pending_text:
+                    self._flush_pending_text()
             self.self_editing = False
             from botwidget.dev import note_tool
             note_tool(False)
@@ -561,6 +565,8 @@ class AcpLink:
             self._thought = ""
             self._sending = False
             self._tool = False
+            if self._pending_text:
+                self._flush_pending_text()
             # A failed turn's line must not linger under a later successful answer.
             self.failed = ""
             self._note = ""
@@ -722,6 +728,32 @@ class AcpLink:
             approvals.record(title, "declined", "timeout", "")
             return "timeout"
 
+    def _apply_replace(self, text, message_id):
+        """Replace the message with this id, or append when it is not in the chat yet."""
+        for index in range(len(self.messages) - 1, -1, -1):
+            if self.messages[index].get("id") == message_id:
+                if text:
+                    self.messages[index]["text"] = text
+                else:
+                    del self.messages[index]
+                return
+        if text:
+            _append_message(self.messages, "bot", text, fold=True, message_id=message_id)
+
+    def _flush_pending_text(self):
+        """The turn is over: buffered answer pieces go to the chat, in order, so the normal bubble appears whole."""
+        pending, self._pending_text = self._pending_text, []
+        for text, message_id, is_replace in pending:
+            if is_replace:
+                self._apply_replace(text, message_id)
+            elif text:
+                self._tool = False
+                self._thought = ""
+                self._said = True
+                note_raw({"source": "acp", "kind": "text", "text": text})
+                _append_message(self.messages, "bot", text, fold=True, message_id=message_id)
+                self._live = True
+
     def _updated(self, update) -> None:
         """One pushed update: a thought is the activity, answer text is the answer, a tool is its title."""
         if update.kind == "commands":
@@ -781,6 +813,8 @@ class AcpLink:
                             # A turn the agent started itself (a finished job) ends here; nothing else clears its thought.
                             self._activity = self._thought = ""
                             self._tool = False
+                            if self._pending_text:
+                                self._flush_pending_text()
                     wake = True
                 else:
                     used, size = update.extra.get("used") or 0, update.extra.get("size") or 0
@@ -800,25 +834,23 @@ class AcpLink:
                 self.messages.append({"role": "user", "text": update.text})
                 wake = True
             elif update.kind == "text" and update.extra.get("replace"):
-                for index in range(len(self.messages) - 1, -1, -1):
-                    if self.messages[index].get("id") == update.message_id:
-                        if update.text:
-                            self.messages[index]["text"] = update.text
-                        else:
-                            del self.messages[index]
-                        break
+                if running:
+                    self._pending_text.append((update.text, update.message_id, True))
                 else:
-                    if update.text:
-                        _append_message(self.messages, "bot", update.text, fold=True, message_id=update.message_id)
-                self._live = bool(update.text)
+                    self._apply_replace(update.text, update.message_id)
+                self._live = bool(update.text and not running)
                 wake = True
             elif update.kind == "text" and update.text and not self._halted:
-                self._tool = False
-                self._thought = ""
-                self._said = True
-                note_raw({"source": "acp", "kind": "text", "text": update.text})
-                _append_message(self.messages, "bot", update.text, fold=True, message_id=update.message_id)
-                self._live = wake = True
+                if running:
+                    self._pending_text.append((update.text, update.message_id, False))
+                else:
+                    self._tool = False
+                    self._thought = ""
+                    self._said = True
+                    note_raw({"source": "acp", "kind": "text", "text": update.text})
+                    _append_message(self.messages, "bot", update.text, fold=True, message_id=update.message_id)
+                    self._live = True
+                wake = True
         if tool:
             from botwidget.dev import note_tool
             note_tool(True)

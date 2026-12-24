@@ -37,7 +37,18 @@ class NormalChromeLaunch(unittest.TestCase):
 
     def setUp(self):
         browser_local._shared.clear()
+        browser_local._attached = None
         self.addCleanup(browser_local._shared.clear)
+        self.addCleanup(lambda: setattr(browser_local, "_attached", None))
+        # Isolate from the real daemon socket and never spawn one in tests.
+        self._tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(self._tmp.cleanup)
+        patcher = mock.patch.dict(os.environ, {"BH_RUNTIME_DIR": self._tmp.name})
+        patcher.start()
+        self.addCleanup(patcher.stop)
+        patcher = mock.patch.object(browser_local, "_ensure_daemon", lambda *a, **k: False)
+        patcher.start()
+        self.addCleanup(patcher.stop)
 
     def test_no_chrome_launches_and_connects_once_the_port_file_appears(self):
         with tempfile.TemporaryDirectory() as folder:
@@ -221,6 +232,18 @@ class NormalChromeLaunch(unittest.TestCase):
 
 class ChromeLaunchCommand(unittest.TestCase):
     """Should name the normal Chrome for this OS, with no debugging port and no profile flag."""
+
+    def setUp(self):
+        browser_local._attached = None
+        self.addCleanup(lambda: setattr(browser_local, "_attached", None))
+        self._tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(self._tmp.cleanup)
+        patcher = mock.patch.dict(os.environ, {"BH_RUNTIME_DIR": self._tmp.name})
+        patcher.start()
+        self.addCleanup(patcher.stop)
+        patcher = mock.patch.object(browser_local, "_ensure_daemon", lambda *a, **k: False)
+        patcher.start()
+        self.addCleanup(patcher.stop)
 
     def test_linux_uses_the_first_name_on_path(self):
         def which(name):

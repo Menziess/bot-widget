@@ -55,9 +55,11 @@ class Guards(unittest.TestCase):
         self.assertIsNone(Governor().review(turn("Read ~/notes/todo.txt"), step("Three lines.")))
         self.assertIsNone(Governor().review(turn(r"Open C:\Users\stefan\a.txt"), step("It is empty.")))
 
-    def test_a_visual_claim_after_an_edit_needs_a_browser_measurement(self):
-        nudge = Governor().review(turn(called={"edit"}, unchecked=False), step("Fixed — it is centred now."))
-        self.assertEqual(nudge.code, "effect")
+    def test_a_visual_claim_after_a_change_needs_a_rendered_observation(self):
+        for called in ({"edit"}, {"shell"}):  # any changer, not only file writers
+            with self.subTest(called=called):
+                nudge = Governor().review(turn(called=called, unchecked=False), step("Fixed — it is centred now."))
+                self.assertEqual(nudge.code, "effect")
         self.assertIsNone(Governor().review(turn(called={"edit", "browser_measure"}, unchecked=False),
                                             step("Fixed — it is centred now.")))
         self.assertIsNone(Governor().review(turn(called={"edit"}, unchecked=False),
@@ -280,6 +282,32 @@ class Verify(unittest.TestCase):
 
     def test_a_change_ends_the_turn_without_a_nudge(self):
         self.assertIsNone(Governor().review(turn(), step("I changed it.")))
+
+
+class Receipt(unittest.TestCase):
+    """A change with no later checker receipt is sent back for a check, whatever the wording."""
+
+    def test_a_change_without_a_receipt_needs_a_check(self):
+        nudge = Governor().review(turn(called={"write_file"}, unchecked=True), step("I changed it."))
+        self.assertEqual(nudge.code, "receipt")
+        self.assertEqual(nudge.tool, "shell", "read_file is not offered, so the shell is the checker")
+
+    def test_a_dutch_claim_without_a_wordlist_word_needs_a_check(self):
+        nudge = Governor().review(turn(called={"edit"}, unchecked=True), step("Ik heb het aangepast."))
+        self.assertEqual(nudge.code, "receipt")
+
+    def test_a_receipt_after_the_change_ends_the_turn(self):
+        self.assertIsNone(Governor().review(turn(called={"write_file", "read_file"}, unchecked=False),
+                                            step("I changed it.")))
+
+    def test_a_chat_only_turn_needs_no_receipt(self):
+        self.assertIsNone(Governor().review(turn(), step("It is 14 degrees.")))
+
+    def test_the_receipt_guard_fires_at_most_once(self):
+        governor = Governor()
+        t = turn(called={"write_file"}, unchecked=True)
+        self.assertEqual(governor.review(t, step("I changed it.")).code, "receipt")
+        self.assertIsNone(governor.review(t, step("I changed it.")))
 
     def test_no_verify_guard_is_left(self):
         from harness.agent import turn as turn_module

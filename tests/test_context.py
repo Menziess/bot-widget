@@ -71,7 +71,7 @@ class StaticSystemPrefix(unittest.TestCase):
 
 
 class SeeReadQuestionMeansTool(unittest.TestCase):
-    """'Kun je X zien/lezen' is a request to use the tool, not to explain or search the folder."""
+    """A see/read/open question in any wording is a request to use the matching tool, not to explain."""
 
     def setUp(self):
         self.dir = tempfile.mkdtemp()
@@ -81,12 +81,10 @@ class SeeReadQuestionMeansTool(unittest.TestCase):
 
     def test_the_prompt_sends_a_see_or_read_question_to_the_matching_tool(self):
         text = context.build(self.store, "Ada")[0]["content"]
-        self.assertIn("kun je X zien/lezen", text)
-        self.assertIn("call the matching tool now", text)
-        self.assertIn("browser_tabs", text)
-        self.assertIn("browser_read", text)
-        self.assertIn("accessibility", text)
-        self.assertIn("read_file", text)
+        self.assertIn("in any wording or language", text)
+        self.assertIn("call the tool that matches what it names", text)
+        self.assertNotIn("kun je", text)
+        self.assertNotIn("browser_tabs", text)
         self.assertNotIn("look in the working folder first", text)
 
 

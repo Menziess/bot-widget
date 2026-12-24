@@ -7,7 +7,6 @@ and "hint"). A speech bubble can get an input field and a row of links.
 import html
 import math
 import os
-import re
 import sys
 import time
 
@@ -106,7 +105,7 @@ from botwidget.qt_ui.controls import (
 from botwidget.qt_ui.measure import measure
 from botwidget.qt_ui.native import drop_hidden, native_id, raise_window, set_flags
 from botwidget.qt_ui.render import blurred, cut_out, stacked, svg_pixmap
-from botwidget.qt_ui.text_doc import fill_document, hide_from, selected_text
+from botwidget.qt_ui.text_doc import fill_document, selected_text
 from botwidget.system.current import before_show, pointer_window, send_behind_windows
 from botwidget.theme import (
     BUBBLE_FONT,
@@ -122,8 +121,6 @@ from botwidget.theme import (
     PAD_BODY,
     PAD_PANEL_X,
     PAD_SVG,
-    REVEAL_MAX_TICKS,
-    REVEAL_MS,
     SAND_ACCENT,
     SAND_GLASS_BOTTOM,
     SAND_GLASS_TOP,
@@ -952,10 +949,6 @@ class BubbleWindow(QWidget):
         self._tip = None
         self._vx = self._vy = 0.0
         self._physics_on = False
-        self._reveal = ("", [])
-        self._revealer = QTimer(self)
-        self._revealer.setInterval(REVEAL_MS)
-        self._revealer.timeout.connect(self._tick_reveal)
         self._busy_on = False
         self._busy_phase = 0.0
         self._busy_lines = []
@@ -2075,44 +2068,17 @@ class BubbleWindow(QWidget):
         return True
 
     def show_blocks(self, blocks: list, kind: str, input: bool = False, links: list | None = None,
-                    older: bool = False, keep_scroll: bool = False, hover_field: bool = False, reveal: bool = False):
+                    older: bool = False, keep_scroll: bool = False, hover_field: bool = False):
         """New content; a bubble that gets smaller under the pointer keeps the area it covered, see _hold_after.
         With hover_field the field for a message is only there while the pointer is on the bubble (or on its face, or
-        it has the focus or words in it), and comes and goes with it. With reveal the last message appears word by word,
-        from where the words on screen end."""
+        it has the focus or words in it), and comes and goes with it."""
         old = self._area_under_pointer()
-        seen = self._doc.toPlainText() if self.isVisible() and self.kind == "say" else ""
         self._hover_field = hover_field
         input = input and (not hover_field or self._field_wanted())
         try:
             self._show_blocks(blocks, kind, input, links, older, keep_scroll)
         finally:
             self._hold_after(old)
-        if reveal:
-            self._start_reveal(seen)
-
-    def _start_reveal(self, seen: str):
-        panels = self._geom[0] if self._geom else []
-        if not panels or panels[-1]["role"] == "user":
-            return
-        text = self._doc.toPlainText()
-        first = self._doc.document().findBlockByNumber(sum(len(panel["lines"]) for panel in panels[:-1]))
-        start = max(first.position(), len(os.path.commonprefix((seen, text))))
-        ends = [found.end() for found in re.finditer(r"\S+", text) if found.end() > start]
-        step = max(1, len(ends) // REVEAL_MAX_TICKS)
-        self._reveal = (text, [start] + ends[step - 1::step] + [len(text)])
-        hide_from(self._doc, start)
-        self._revealer.start()
-
-    def _tick_reveal(self):
-        text, stops = self._reveal
-        if self._doc.toPlainText() != text or not self.isVisible():
-            stops.clear()  # other words, or nobody looking: all of it, at once
-        else:
-            stops.pop(0)
-        hide_from(self._doc, stops[0] if stops else len(text))
-        if not stops:
-            self._revealer.stop()
 
     def _show_blocks(self, blocks: list, kind: str, input: bool = False, links: list | None = None,
                      older: bool = False, keep_scroll: bool = False, silent: bool = False):

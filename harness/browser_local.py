@@ -417,8 +417,67 @@ def _listening_urls() -> list:
             for line in out.splitlines() if line.startswith("n127.0.0.1:")]
 
 
+# One attach for the life of the process: a new DevTools websocket asks Chrome for Allow again, so
+# every tool call re-attaching would pop the consent dialog again. _shared_call reconnects a dead socket.
+_attached: Cdp | None = None
+_attached_lock = threading.Lock()
+
+
 def attach(port: int = 9222, port_file: str | None = None) -> Cdp:
     """The user's Chrome. Starts the normal one when no Chrome process is running."""
+    global _attached
+    with _attached_lock:
+        if _attached is not None:
+            try:
+                _attached.call("Target.getTargets")  # probe: a dead socket is re-attached once
+                return _attached
+            except (OSError, RuntimeError, TimeoutError):
+                _attached = None
+        _attached = _attach_fresh(port, port_file)
+        return _attached
+
+
+def _daemon_candidate(port: int = 9222, port_file: str | None = None) -> bool:
+    """A listening Chrome to hand to the daemon. Without one the daemon would only die, so a direct
+    connect (which may start Chrome) is the only route."""
+    if port_file:
+        try:
+            with open(port_file, encoding="utf-8") as fh:
+                port_of = urlparse(websocket_from_port_file(fh.read())).port
+        except (OSError, ValueError):
+            port_of = None
+        if port_of and _port_accepts(port_of):
+            return True
+    return _live_port_url() is not None or bool(_listening_urls()) or devtools_version(port) is not None
+
+
+def _ensure_daemon(port: int = 9222, port_file: str | None = None) -> bool:
+    """Spawn the persistent daemon that holds one approved socket. Returns True when spawned; the caller
+    waits for it instead of opening a second socket (a second socket is a second Allow popup)."""
+    if not hasattr(socket, "AF_UNIX") or _daemon_call() is not None:
+        return False  # a socket file alone is not enough: a stale one must respawn the daemon
+    if not _daemon_candidate(port, port_file):
+        return False
+    # Spawn unconditionally: the daemon itself exits if a socket is already serving, so races are safe.
+    try:
+        subprocess.Popen(
+            [sys.executable, "-m", "harness.browser_daemon"],
+            start_new_session=True, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL,
+        )
+        return True
+    except OSError:
+        return False
+
+
+def _attach_fresh(port: int = 9222, port_file: str | None = None) -> Cdp:
+    spawned = _ensure_daemon(port, port_file)
+    if spawned:
+        # The daemon is blocked on Chrome's Allow popup; wait for it instead of opening a second socket.
+        deadline = time.time() + CONSENT_WAIT_S
+        while time.time() < deadline:
+            if (shared := _daemon_call()) is not None:
+                return Cdp(shared)
+            time.sleep(0.2)
     if (shared := _daemon_call()) is not None:
         return Cdp(shared)
     try:
@@ -438,6 +497,10 @@ def attach(port: int = 9222, port_file: str | None = None) -> Cdp:
 
 
 def _connect(port: int = 9222, port_file: str | None = None) -> Cdp:
+    return Cdp(_shared_call(_resolve_url(port, port_file)))
+
+
+def _resolve_url(port: int = 9222, port_file: str | None = None) -> str:
     """The browser socket for the Chrome that is already showing the consent dialog's result.
 
     The port file is tried first. Chrome's built-in debugging toggle answers /json/version with 404
@@ -469,7 +532,7 @@ def _connect(port: int = 9222, port_file: str | None = None) -> Cdp:
                 # another address of the same Chrome would only show the popup twice.
                 refused.add(port_of)
                 continue
-        return Cdp(_shared_call(url))
+        return url
     raise ConnectionError(
         "Chrome is not listening on 127.0.0.1:%s. Turn on remote debugging in "
         "chrome://inspect and choose Allow." % port)

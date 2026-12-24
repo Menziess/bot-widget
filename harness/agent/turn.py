@@ -276,7 +276,7 @@ class ReadGuard(Guard):
 VISUAL_CLAIM = re.compile(
     r"\b(centred|centered|visible|appears|position|layout|looks|on screen|in the middle|in het midden|"
     r"buiten beeld|pop-?over|midden)\b", re.IGNORECASE)
-# Tools that observe the rendered page, not just its server or source.
+# Tools that observe rendered state, not just a server, source or syntax.
 OBSERVERS = {"browser_read", "browser_errors", "browser_measure"}
 
 
@@ -290,11 +290,29 @@ class EffectGuard(Guard):
     def review(self, turn, step):
         if turn.skill_on or step.text.strip().endswith("?"):
             return None
-        if not turn.called & FILE_WRITERS:
+        if not turn.called & (CHANGERS | {"shell"}):  # shell can change rendered state too
             return None
         if not VISUAL_CLAIM.search(step.text):
             return None
         return None if turn.called & OBSERVERS else Nudge(self.name)
+
+
+class ReceiptGuard(Guard):
+    """A change was made and nothing has read it back or run it since. The closing step needs a checker
+    receipt, not a claim: any wording, Dutch or English, trips this, where ClaimGuard only reads words."""
+
+    name = "receipt"
+    strength = 1  # an obligation: a change only a checker call discharges
+    limit = 1  # one check per turn: a checker that cannot be satisfied must not hold the turn forever
+
+    def review(self, turn, step):
+        if turn.skill_on or step.calls or step.text.strip().endswith("?"):
+            return None
+        if not turn.unchecked:
+            return None
+        tool = next((name for name in ("read_file", "search", "find_files", "list_dir", "shell", "shell_background")
+                    if name in turn.offered), "")
+        return Nudge(self.name, tool=tool)
 
 
 class SkillGuard(Guard):
@@ -317,7 +335,7 @@ class Governor:
 
     def __init__(self, guards=None):
         self.guards = guards or (FailedToolGuard(), RepeatGuard(), NamedToolGuard(), ClaimGuard(), ReadGuard(),
-                                 EffectGuard(), SkillGuard())
+                                 EffectGuard(), ReceiptGuard(), SkillGuard())
         self.used = Counter()
 
     def review(self, turn: Turn, step: Step) -> Nudge | None:

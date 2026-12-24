@@ -1809,11 +1809,11 @@ class FaceWindow(QWidget):
         if self.pinned:
             self._shown_text = text
             if not self.bubble.shows("say", text, True):
-                self.bubble.show_blocks(blocks, "say", input=True, older=older, hover_field=hover_field, reveal=show_now)
+                self.bubble.show_blocks(blocks, "say", input=True, older=older, hover_field=hover_field)
         elif blocks and (force or show_now or text != self._shown_text):
             # A reply opens even when those words were already laid out for a later hover.
             self._shown_text = text
-            self.bubble.show_blocks(blocks, "say", input=True, older=older, hover_field=hover_field, reveal=show_now)
+            self.bubble.show_blocks(blocks, "say", input=True, older=older, hover_field=hover_field)
         elif not blocks and self.bubble.kind and not self.bubble.commands_held():
             # The conversation is gone (a new chat): the bubble goes too, unless the pointer is engaged with it.
             self.bubble.close_bubble("empty")
