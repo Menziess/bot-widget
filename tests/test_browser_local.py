@@ -301,6 +301,70 @@ class OneAllowPopup(unittest.TestCase):
 
 
 @unittest.skipIf(os.name == "nt", "the daemon is an AF_UNIX socket on POSIX")
+class DeadSocketRetry(unittest.TestCase):
+    """A dead socket is closed, then a fresh one is made and the call succeeds."""
+
+    def test_shared_call_closes_dead_socket_before_retry(self):
+        from unittest import mock
+
+        made = []
+
+        class Socket:
+            def __init__(self, url):
+                self.closed = False
+                made.append(self)
+
+            def call(self, method, params=None, session_id=None):
+                if len(made) == 1:
+                    raise ConnectionError("socket closed")
+                return {"targetInfos": []}
+
+            def close(self):
+                self.closed = True
+
+        module = __import__("harness.browser_local", fromlist=["_shared"])
+        module._shared.clear()
+        with mock.patch.object(module, "WebSocketCdp", Socket):
+            module._shared["ws://x"] = Socket("ws://x")  # already-cached, dead socket
+            call = module._shared_call("ws://x")
+            self.assertEqual(call("Target.getTargets"), {"targetInfos": []})
+        self.assertEqual(len(made), 2)
+        self.assertTrue(made[0].closed)
+        self.assertFalse(made[1].closed)
+
+    def test_daemon_call_closes_dead_socket_before_retry(self):
+        import threading
+
+        from harness import browser_daemon, browser_local
+
+        made = []
+
+        class Socket:
+            def __init__(self, url):
+                self.closed = False
+                made.append(self)
+
+            def call(self, method, params=None, session_id=None):
+                if len(made) == 1:
+                    raise ConnectionError("socket closed")
+                return {"targetInfos": []}
+
+            def close(self):
+                self.closed = True
+
+        holder = browser_daemon.SocketHolder.__new__(browser_daemon.SocketHolder)
+        holder.lock = threading.Lock()
+        holder.url = "ws://x"
+        holder.sock = Socket("ws://x")
+        holder.last_activity = 0.0
+        with __import__("unittest.mock", fromlist=["patch"]).patch.object(
+            browser_local, "WebSocketCdp", lambda url: Socket(url)):
+            self.assertEqual(holder.call("Target.getTargets"), {"targetInfos": []})
+        self.assertTrue(made[0].closed)
+        self.assertEqual(len(made), 2)
+
+
+@unittest.skipIf(os.name == "nt", "the daemon is an AF_UNIX socket on POSIX")
 class DaemonProcess(unittest.TestCase):
     """The daemon holds one approved socket; later processes reuse it instead of asking Chrome again."""
 

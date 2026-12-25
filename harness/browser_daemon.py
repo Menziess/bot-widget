@@ -42,9 +42,14 @@ class SocketHolder:
     def call(self, method, params=None, session_id=None):
         try:
             return self.ensure().call(method, params, session_id)
-        except OSError:
+        except (OSError, ConnectionError):
+            # Close the dead socket before retrying, so the stale one is not left open.
             with self.lock:
-                self.sock = None
+                dead, self.sock = self.sock, None
+            try:
+                dead.close()
+            except AttributeError:
+                pass
             return self.ensure().call(method, params, session_id)
 
     def heartbeat(self):
