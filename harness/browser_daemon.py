@@ -9,6 +9,7 @@ resets the idle timer), and a dead socket is reconnected immediately, so one app
 the socket actually dies.
 """
 
+import fcntl
 import json
 import os
 import socket
@@ -61,6 +62,22 @@ class SocketHolder:
                     self.last_activity = time.time()
 
 
+def _claim_socket_path(path: str):
+    """A file lock next to the socket, so two daemons spawning at once serve once.
+
+    The ping check alone races: two daemons can both ping a stale file, both
+    unlink it, and both bind, leaving one holding the socket and the other
+    blocked on Chrome's Allow popup. The lock is held for the daemon's life.
+    """
+    lock_file = open(path + ".lock", "w")
+    try:
+        fcntl.flock(lock_file, fcntl.LOCK_EX | fcntl.LOCK_NB)
+    except OSError:
+        lock_file.close()
+        return None
+    return lock_file
+
+
 def serve():
     if not hasattr(socket, "AF_UNIX"):
         return
@@ -77,6 +94,10 @@ def serve():
         os.unlink(path)
     except OSError:
         pass
+    # Take the lock before binding: the ping check above can race two daemons.
+    lock_file = _claim_socket_path(path)
+    if lock_file is None:
+        return
     server = socket.socket(socket.AF_UNIX, socket.SOCK_STREAM)
     server.bind(path)
     server.listen(1)
