@@ -596,8 +596,13 @@ def _shared_call(url: str):
                 return known.call(method, params, session_id)
             except TimeoutError:
                 raise  # a slow answer is not a dead socket: a new one means a new Allow popup
-            except OSError:
+            except (OSError, ConnectionError):
+                # Close the dead socket before retrying, so the stale one is not left open.
                 _shared.pop(url, None)
+                try:
+                    known.close()
+                except AttributeError:
+                    pass
                 if fresh:
                     raise
                 known = _shared[url] = WebSocketCdp(url)  # the old socket had died
@@ -650,6 +655,13 @@ class WebSocketCdp:
             if "error" in message:
                 raise RuntimeError(str((message["error"] or {}).get("message") or "cdp error"))
             return message.get("result") or {}
+
+    def close(self):
+        """Close the websocket socket; safe to call more than once."""
+        try:
+            self.sock.close()
+        except OSError:
+            pass
 
     def _send(self, data: bytes) -> None:
         mask = os.urandom(4)
