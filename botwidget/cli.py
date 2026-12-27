@@ -35,6 +35,9 @@ def cli_exit(argv: list[str]):
     if not argv:
         return None
     word = argv[0]
+    if word == "task":
+        from botwidget.task_cli import main as task_main
+        return task_main(argv[1:])
     if word in COMMANDS:
         from botwidget.remote import main as remote_main
         remote_main(argv)
