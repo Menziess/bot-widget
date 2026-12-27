@@ -1251,7 +1251,7 @@ def load_context_paths(paths: str) -> str:
 
     A file is read as instructions. A folder gives its AGENTS.md (or CLAUDE.md, .clinerules) as instructions, and
     its own SKILL.md and that of each folder inside it as skills. A skill is only listed by name, description and
-    path; the bot reads the SKILL.md when the task matches, with read_file, which reads in any folder.
+    path; the bot reads the SKILL.md only when it judges the request clearly matches, with read_file, which reads in any folder.
     """
     try:
         limit = int(os.environ.get("HARNESS_RULES_MAX_CHARS") or MAX_RULE_CHARS)
@@ -1275,7 +1275,9 @@ def load_context_paths(paths: str) -> str:
     out = "".join(texts)[:limit]
     skills = [f"- {s['name']}: {s['description']} ({s['path']})" for s in load_skills(paths)]
     if skills:
-        out += "\n# Skills. When the task matches one, read its SKILL.md first:\n" + "\n".join(skills)[:4000]
+        out += ("\n# Skills. Judge from the request itself whether a skill's description clearly matches it; "
+                 "only then read its SKILL.md first. If the match is not clear, do not read any SKILL.md.\n"
+                 + "\n".join(skills)[:4000])
     return out
 
 

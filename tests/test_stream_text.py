@@ -6,16 +6,16 @@ import unittest
 from unittest import mock
 
 from harness import stream_text
-from harness.stream_text import _LEAK, _strip_leak, _tail_cut, collapse_repeats, fold_chunk
+from harness.stream_text import _LEAK, _glued, _strip_leak, _tail_cut, collapse_repeats, fold_chunk
 
 
 def reference(text: str, endings) -> str:
     """What the stage did before it looked only at the end of a text: the same patterns over the whole text."""
     text = _LEAK.sub("", text)
-    if endings:
-        names = "|".join(re.escape(name) for name in sorted(endings, key=len, reverse=True))
-        text = re.sub(rf"(?<=\S)(?:{names}|{_LEAK.pattern[:-1]})+$", "", text)
-    return text
+    names = "|".join(re.escape(name) for name in sorted(endings, key=len, reverse=True))
+    letter = rf"(?<=[a-z0-9])(?:{names + '|' if names else ''}[a-z]+(?:me|user))+$"
+    punct = rf"(?<=[.,;:!?])(?:{names + '|' if names else ''}[a-z]+(?:_[a-z]+)+)$"
+    return re.sub(letter + "|" + punct, "", text, flags=re.I)
 
 
 class SameAnswers(unittest.TestCase):
@@ -36,15 +36,24 @@ class Cost(unittest.TestCase):
         class Spy:
             def search(self, text):
                 seen.append(len(text))
-                return _LEAK.search(text)
+                return _glued(()).search(text)
 
-        text = "word " * 200_000 + "not_for_menot_for_me"
-        self.assertEqual(_tail_cut(Spy(), text), "word " * 200_000)
-        self.assertLessEqual(max(seen), stream_text._WINDOW + 1)
+        text = "word " * 200_000 + ".not_for_menot_for_me"
+        self.assertEqual(_tail_cut(Spy(), text), "word " * 200_000 + ".")
+        # The window may step back one word boundary, still only the end.
+        self.assertLessEqual(max(seen), stream_text._WINDOW + stream_text._EDGE + 1)
 
     def test_a_run_longer_than_the_window_goes_whole(self):
-        text = "Answer. " + "not_for_me" * 100
-        self.assertEqual(_strip_leak(text, ()), "Answer. ")
+        text = "Answer." + "not_for_me" * 100
+        self.assertEqual(_strip_leak(text, ()), "Answer.")
+
+    def test_a_file_name_split_mid_word_keeps_its_underscore(self):
+        # A piece ending inside a backtick-quoted name is not a leak: the
+        # next piece completes the word, so no cut may happen yet.
+        shown = ""
+        for piece in ("- Nieuw: `wip_token", "izer.py`", " klaar"):
+            shown = fold_chunk(shown, piece)
+        self.assertEqual(shown, "- Nieuw: `wip_tokenizer.py` klaar")
 
     def test_a_streamed_answer_folds_to_itself_piece_by_piece(self):
         answer = "".join(f"Paragraph {i} with some words.\n\n" for i in range(300))
