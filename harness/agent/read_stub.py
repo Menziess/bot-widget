@@ -1,6 +1,6 @@
 """Unchanged-read stub (H9): a repeat read_file of an unchanged region costs one short line.
 
-Every read is keyed on (tool, path, offset, limit, mtime). A repeat with the same key returns
+Every read is keyed on (tool, path, offset, limit, mtime, size, ctime). A repeat with the same key returns
 "unchanged since step N" only while the earlier result is still verbatim in the context (kept in
 the store, not yet stubbed by context.build); otherwise the file is read again. Identical reads
 are also capped within one turn: the third and later get a hint to use the text already above.
@@ -13,15 +13,18 @@ REPEAT_LIMIT = 3  # the third identical read in a turn is refused; 0 turns the c
 
 
 def read_key(name: str, arguments: dict) -> str:
-    """The identity of one read: tool name, real path, line window, and the file's mtime."""
+    """The identity of one read: tool name, real path, line window, and the file's mtime, size and ctime.
+    Size and ctime catch a same-size rewrite in the same mtime tick, which a coarse timestamp
+    filesystem (or a rewrite restoring mtime) would otherwise serve as unchanged."""
     path = os.path.realpath(os.path.expanduser(str(arguments.get("path") or "")))
     try:
-        mtime = f"{os.stat(path).st_mtime_ns:x}"
+        stat = os.stat(path)
+        stamp = f"{stat.st_mtime_ns:x}:{stat.st_size:x}:{stat.st_ctime_ns:x}"
     except OSError:
-        mtime = "0"
+        stamp = "0"
     offset = int(arguments.get("offset") or 0)
     limit = int(arguments.get("limit") or 0)
-    parts = [name, path, mtime]
+    parts = [name, path, stamp]
     if offset:
         parts.append(str(offset))
     if limit:

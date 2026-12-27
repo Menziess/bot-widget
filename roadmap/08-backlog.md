@@ -92,15 +92,11 @@ Needs Stefan (does not block the first step): which question or task produced th
 
 ### 7. Browser click, forms and scroll
 
-The lean agent can only list and read already-open Chrome tabs (`browser_tabs`, `browser_read`). Clicking, filling forms and scrolling are not offered as tools.
+The lean agent lists and reads already-open Chrome tabs (`browser_tabs`, `browser_read`) and acts in one through `browser_act`: click a link or button by its visible text, fill a field by its label, scroll, and go to an address (goto).
 
 Source: Stefan, 2026-12-07 (t1351u). He asked whether the bot can already drive the browser; this was the lowest-priority point of the seven.
 
-Status: open, with groundwork. `harness/browser_local.py` already has a CDP layer with `click_text`, `goto_url`, `screenshot` and `page_fetch`; what is missing is exposing them as agent tools — `harness/agent/tools.py` offers only `browser_tabs` and `browser_read`. Already specified, in his earlier order, under "Feature requests, 2026-11-17" in [05-roadmap.md](05-roadmap.md) and in [browser-choice.md](browser-choice.md). Note: the self-launch part of the browser tools landed with `c0f8090` (2026-12-09).
-
-Where in the code: `harness/browser_local.py`, class `Cdp` (`click_text`, `goto_url`, `use_tab`, `read_text`); `harness/agent/tools.py` builds only `browser_tabs` and `browser_read`, and the `browser_tabs` description sends clicking and forms to the browser-use MCP server.
-
-Smallest first step: a `browser_click` tool (part of a tab title plus the visible text to click) that calls `Cdp.click_text` in that tab, behind the same Accept approval as the computer tools, and updates the `browser_tabs` description. Scrolling and filling forms come after that. Tests: with a fake CDP call (as in `tests/test_browser_local.py`): the tool clicks the matching text in the chosen tab; text that is not on the page gives a clear "not found"; Chrome not listening gives the same error as `browser_tabs`; the approval is asked before the click.
+Status: done. `harness/agent/tools.py` offers `browser_act` over CDP (`harness/browser_local.py`, class `Cdp`: `click_text`, `goto_url`, `use_tab`, `read_text`), with `action` click, fill, scroll or goto; `title` picks the tab by part of its title, and the action needs Accept. The `browser_tabs` description points to `browser_act` for clicking, filling, scrolling and going to an address. Note: the self-launch part of the browser tools landed with `c0f8090` (2026-12-09).
 
 - [-] **Browser click tool via CDP** (feature) See this section. _(stale: done: harness/agent/tools.py already offers a browser tool with click, fill, scroll and goto over CDP)_
 
