@@ -8,19 +8,20 @@ import sys
 from harness.agent.tasks import TaskStore, format_list, format_task
 
 
-def _state_dir(explicit: str) -> str:
+def _state_dir(explicit: str, bot: str = "") -> str:
     if explicit:
         return os.path.expanduser(explicit)
     env = (os.environ.get("HARNESS_AGENT_DIR") or "").strip()
     if env:
         return os.path.expanduser(env)
     from harness.agent.store import agent_dir
-    return agent_dir()
+    return agent_dir(bot or os.environ.get("HARNESS_BOT") or "bot")
 
 
 def main(argv: list | None = None) -> int:
     common = argparse.ArgumentParser(add_help=False)
     common.add_argument("--state-dir", default="")
+    common.add_argument("--bot", default="")
     parser = argparse.ArgumentParser(prog="botwidget task")
     sub = parser.add_subparsers(dest="cmd", required=True)
 
@@ -36,7 +37,7 @@ def main(argv: list | None = None) -> int:
     show.add_argument("--json", action="store_true")
 
     args = parser.parse_args(argv)
-    store = TaskStore(_state_dir(args.state_dir))
+    store = TaskStore(_state_dir(args.state_dir, args.bot))
     if args.cmd == "add":
         print(store.add(args.title, args.body)["key"])
         return 0

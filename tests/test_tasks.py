@@ -8,6 +8,7 @@ Once the modules exist, run ruff check --fix on this file: a missing import sort
 import os
 import re
 import shutil
+import sys
 import tempfile
 import unittest
 from unittest import mock
@@ -280,6 +281,50 @@ class Slash(_Folder):
         self.assertEqual(tasks_command("/tasks add --title Next", store, actor="cli"), "added T-2")
         self.assertEqual(store.get("T-2")["title"], "Next")
         self.assertEqual(store.get("T-2")["body"]["goal"], "")
+
+
+class KickTasks(unittest.IsolatedAsyncioTestCase):
+    """Should drain the queue one kick at a time, waking once per done task, with no `ask` involved."""
+
+    async def test_kick_runs_the_oldest_then_the_next_and_wakes_each(self):
+        """Should complete T-1 on the first kick, T-2 on the second, and wake once per done task."""
+        from harness.agent.agent import LeanAgent
+        from harness.agent.tasks import GoalResult, TaskStore
+        from harness.agent.tools import Tools
+        from tests.test_harness_direct import ScriptModel
+
+        folder = tempfile.mkdtemp()
+        workspace = tempfile.mkdtemp()
+        self.addCleanup(shutil.rmtree, folder, True)
+        self.addCleanup(shutil.rmtree, workspace, True)
+        out = os.path.join(folder, "wakes.txt")
+        script = os.path.join(folder, "rec.py")
+        with open(script, "w", encoding="utf-8") as fh:
+            fh.write("import pathlib, sys\n"
+                     "pathlib.Path(sys.argv[1]).open('a', encoding='utf-8').write(sys.argv[2] + '\\n')\n")
+        agent = LeanAgent("Ada", ScriptModel([]), folder=folder,
+                          tools=Tools("", workspace=workspace, permission="ask"))
+        self.addCleanup(agent.shutdown)
+        await agent.new_session(workspace)
+        store = TaskStore(folder)
+        store.add("first", "goal one")
+        store.add("second", "goal two")
+        results = iter([GoalResult(ok=True, result="first ok"), GoalResult(ok=True, result="second ok")])
+
+        async def fake_turn(_agent, task, _session_id):
+            return next(results)
+
+        with mock.patch("harness.agent.tasks.notify_command",
+                        return_value=[sys.executable, script, out]), \
+                mock.patch("harness.agent.tasks.run_task_turn", fake_turn):
+            await agent.kick_tasks()
+            self.assertEqual(store.get("T-1")["status"], "done")
+            self.assertEqual(store.get("T-2")["status"], "queued")
+            await agent.kick_tasks()
+            self.assertEqual(store.get("T-2")["status"], "done")
+        with open(out, encoding="utf-8") as fh:
+            self.assertEqual(fh.read().splitlines(),
+                             ["T-1 done: first ok", "T-2 done: second ok"])
 
 
 class GoalTurn(unittest.IsolatedAsyncioTestCase):

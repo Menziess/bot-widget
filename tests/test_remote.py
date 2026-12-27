@@ -102,6 +102,36 @@ class RemoteTest(unittest.TestCase):
         self.assertIn("cli_exit", source)
 
 
+class TaskRouting(unittest.TestCase):
+    def test_cli_exit_routes_task_before_unknown_rejection(self):
+        """Should run `task add` and `task list` through cli_exit, not reject `task` as unknown."""
+        import io
+        from contextlib import redirect_stdout
+
+        from botwidget.cli import cli_exit
+
+        with tempfile.TemporaryDirectory() as folder:
+            self.assertEqual(cli_exit(["task", "add", "--title", "Fix", "--body", "g",
+                                        "--state-dir", folder]), 0)
+            out = io.StringIO()
+            with redirect_stdout(out):
+                self.assertEqual(cli_exit(["task", "list", "--state-dir", folder]), 0)
+            self.assertEqual(out.getvalue().strip(), "T-1 queued Fix")
+            self.assertEqual(cli_exit(["nosuch"]), 2)
+
+    def test_the_widget_entry_runs_task_before_qt(self):
+        """Should exit through cli_exit on `task`, never creating a QApplication."""
+        from botwidget.qt_ui import app as appmod
+
+        with tempfile.TemporaryDirectory() as folder, \
+                mock.patch.object(sys, "argv", ["botwidget", "task", "list", "--state-dir", folder]), \
+                mock.patch.object(appmod, "QApplication") as application:
+            with self.assertRaises(SystemExit) as stopped:
+                appmod.main()
+        self.assertEqual(stopped.exception.code, 0)
+        application.assert_not_called()
+
+
 class UnknownCommand(unittest.TestCase):
     def test_an_unknown_subcommand_exits_without_starting_a_widget(self):
         import subprocess
