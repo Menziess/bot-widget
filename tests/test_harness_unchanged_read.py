@@ -58,13 +58,15 @@ class ReadKey(unittest.TestCase):
         key = read_stub.read_key("read_file", {"path": path})
         store.set(read_stub.META_KEY, f"{key}|alpha\n")  # an earlier read is still verbatim
         self.assertIsNotNone(read_stub.unchanged(store, key), "the same read stubs")
+        before = os.stat(path)
         with open(path, "w") as fh:
-            fh.write("beta\n")
-        # After the file changes, a new read produces a different key (new mtime), so it doesn't stub.
+            fh.write("bravo\n")  # same size as "alpha\n", so only ctime can tell it apart
+        # A coarse-timestamp filesystem can keep the same mtime for this rewrite; restore it.
+        os.utime(path, ns=(before.st_atime_ns, before.st_mtime_ns))
         new_key = read_stub.read_key("read_file", {"path": path})
-        self.assertNotEqual(key, new_key, "the mtime changed, so the key changed")
+        self.assertNotEqual(key, new_key, "a same-size rewrite in the same mtime tick still changes the key")
         self.assertIsNone(read_stub.unchanged(store, new_key),
-                          "an mtime change must return the file, not the stub")
+                          "a changed file must return the file, not the stub")
 
     def test_a_different_key_is_not_stubbed(self):
         folder = tempfile.mkdtemp()
