@@ -715,7 +715,7 @@ class LeanAgent:
                     turn.unchecked = True
                 ending = [name for name in step.tool_names if name in SKILL_ENDINGS] if skill_on else []
                 if ending:
-                    if silent_nudge(step.tool_names):  # else the skill's closing words come with its closing call
+                    if silent_nudge(step.tool_names, SKILL_ENDINGS):  # else the skill's closing words come with its closing call
                         await answer.back(mark)
                 else:
                     await answer.back(mark)

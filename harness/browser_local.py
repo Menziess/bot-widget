@@ -291,15 +291,21 @@ def _port_file_url() -> str | None:
 
 _BROWSER_COMM = frozenset(name for row in BROWSERS for name in (*row["bins"], row["procs"][-1], row["procs"][-1] + ".exe"))
 PORT_WAIT_S = 15
-_DEBUGGING_OFF = (
-    "Chrome is running but remote debugging is off. Turn on remote debugging in "
-    "chrome://inspect and choose Allow."
-)
-_STARTED_SILENT = (
-    "Chrome was started, but remote debugging did not come up. Turn on remote debugging in "
-    "chrome://inspect and choose Allow."
-)
-_CHROME_MISSING = "Chrome could not be found or failed to start."
+def _browser_label() -> str:
+    """The preferred browser's name, from the BROWSERS table."""
+    return _browsers()[0]["app"]
+
+
+def _debugging_off() -> str:
+    return f"{_browser_label()} is running but remote debugging is off. Turn on remote debugging in chrome://inspect and choose Allow."
+
+
+def _started_silent() -> str:
+    return f"{_browser_label()} was started, but remote debugging did not come up. Turn on remote debugging in chrome://inspect and choose Allow."
+
+
+def _browser_missing() -> str:
+    return f"{_browser_label()} could not be found or failed to start."
 
 
 def _chrome_running() -> bool:
@@ -371,20 +377,20 @@ def _spawn(argv: list[str]) -> subprocess.Popen:
 def _start_chrome() -> str | None:
     argv = _chrome_launch_command()
     if not argv:
-        return _CHROME_MISSING
+        return _browser_missing()
     try:
         proc = _spawn(argv)
     except OSError:
-        return _CHROME_MISSING
+        return _browser_missing()
     if os.path.basename(argv[0]) != "open":
         return None
-    # open returns once it has handed off. A non-zero exit means Chrome never started.
+    # open returns once it has handed off. A non-zero exit means the browser never started.
     try:
         code = proc.wait(timeout=PORT_WAIT_S)
     except subprocess.TimeoutExpired:
-        return _CHROME_MISSING
+        return _browser_missing()
     if code != 0:
-        return _CHROME_MISSING
+        return _browser_missing()
     return None
 
 
@@ -482,12 +488,12 @@ def _attach_fresh(port: int = 9222, port_file: str | None = None) -> Cdp:
             raise
         # Already open with debugging off: starting it again would only open a second window.
         if _chrome_running():
-            raise ConnectionError(_DEBUGGING_OFF) from None
+            raise ConnectionError(_debugging_off()) from None
     missing = _start_chrome()
     if missing:
         raise ConnectionError(missing)
     if _wait_for_live_port() is None:
-        raise ConnectionError(_STARTED_SILENT)
+        raise ConnectionError(_started_silent())
     return _connect(port, port_file)
 
 
