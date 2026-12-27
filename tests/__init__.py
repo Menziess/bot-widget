@@ -7,8 +7,24 @@ import tempfile
 
 os.environ["QT_QPA_PLATFORM"] = "offscreen"
 
+# A host git config leaks into every git a test runs: the loop harness injects GIT_CONFIG_* with a no-push pushurl,
+# so a test pushing to its own bare origin fails with 128, and a hook's GIT_DIR would point it at the real repo.
+# Drop them before anything runs git, the way the pre-push hook does.
+for _name in list(os.environ):
+    if _name.startswith("GIT_CONFIG_") or _name in (
+            "GIT_DIR", "GIT_WORK_TREE", "GIT_INDEX_FILE", "GIT_PREFIX",
+            "GIT_OBJECT_DIRECTORY", "GIT_COMMON_DIR"):
+        os.environ.pop(_name, None)
+
+# uv lives in ~/.local/bin, which a stripped PATH (the loop's /bin/sh) does not carry; without it the wheel test
+# falls back to pip, which a uv venv has none. Capture it before HOME is replaced below.
+_local_bin = os.path.join(os.path.expanduser("~"), ".local", "bin")
+
 # Nor may a test touch the real home of the person running it: it filled ~/.local/share/botwidget with hundreds of
 # folders and wrote to the real approval log. Set before anything reads "~", so no module keeps the real path.
+if os.path.isdir(_local_bin):
+    os.environ["PATH"] = _local_bin + os.pathsep + os.environ.get("PATH", "")
+
 _HOME = tempfile.mkdtemp(prefix="botwidget-test-home-")
 atexit.register(shutil.rmtree, _HOME, True)
 os.environ.update(HOME=_HOME, USERPROFILE=_HOME, XDG_CONFIG_HOME=os.path.join(_HOME, ".config"),
