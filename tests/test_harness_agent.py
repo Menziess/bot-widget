@@ -599,12 +599,21 @@ class Steer(unittest.IsolatedAsyncioTestCase):
         self.addCleanup(store.close)
         agent.stores["s"] = store
         agent._tool_session = "s"
-        agent.conn = None  # _chunk is a no-op without a connection
+
+        class RecordingConn:
+            def __init__(self):
+                self.updates = []
+
+            async def session_update(self, session_id, update):
+                self.updates.append(update)
+
+        agent.conn = RecordingConn()
         self.assertEqual(await agent.ext_method("steer", {"text": "Steer me"}), {"text": "steering"})
         self.assertEqual(await agent.ext_method("steer", {"text": ""}), {"error": "nothing to steer"})
         messages = []
         await agent._drain_steers("s", store, messages)
         self.assertEqual(messages, [{"role": "user", "content": "Steer me"}])
+        self.assertEqual(agent.conn.updates, [], "not chunked back: the widget already shows it, a chunk would show it twice")
         self.assertIn("Steer me", [m["text"] for m in store.messages()])
         await agent._drain_steers("s", store, messages)
         self.assertEqual(messages, [{"role": "user", "content": "Steer me"}], "drained once, not twice")
