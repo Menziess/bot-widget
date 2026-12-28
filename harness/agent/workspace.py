@@ -62,6 +62,7 @@ import time
 from difflib import unified_diff
 
 from harness.agent.procs import CANCEL, group_kwargs, stop
+from harness.agent.spill import spill
 from harness.agent.tools import Tool, ToolError, trash_file, wrote
 
 # ── Defaults ──────────────────────────────────────────────────────────
@@ -675,7 +676,10 @@ def shell_run(workspace: str, command: str, timeout: int = 30, env: dict | None 
                                 "longer belongs in shell_background.") from error
     if proc.returncode != 0:
         msg = stderr.strip() or stdout.strip()
-        raise ToolError(f"shell failed ({proc.returncode}): {msg[:300]}")
+        # Long failures keep the head and the tail (the decisive cause is at the end) with the full
+        # output spilled to a file; short failures stay byte-identical.
+        shown, _path = spill(msg, "shell", head_chars=150, tail_chars=150, threshold=300)
+        raise ToolError(f"shell failed ({proc.returncode}): {shown}")
     return (stdout or "").strip()[:MAX_READ_CHARS]  # a long answer is spilled to a file by the agent
 
 
