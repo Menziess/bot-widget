@@ -46,7 +46,7 @@ from harness.agent import app_task, context
 from harness.agent.models import ModelError
 from harness.agent.procs import CANCEL
 from harness.agent.store import SessionStore, agent_dir
-from harness.agent.tools import TOOL_OUTPUT, Tool, ToolError, Tools
+from harness.agent.tools import TOOL_OUTPUT, Tool, ToolError, Tools, repair_json
 from harness.agent.turn import CHECKERS, FILE_WRITERS, Governor, LoopDetector, Step, Turn, _verdict, call_key
 from harness.agent.workspace import (
     _diff_text,
@@ -1134,7 +1134,7 @@ class LeanAgent:
 
         name = (call.get("function") or {}).get("name") or ""
         try:
-            arguments = json.loads((call.get("function") or {}).get("arguments") or "{}")
+            arguments = json.loads(repair_json((call.get("function") or {}).get("arguments") or "{}"))
         except json.JSONDecodeError:
             return "The arguments were not valid JSON."
         arguments.pop("_env", None)  # only the vault below may set it, never the model

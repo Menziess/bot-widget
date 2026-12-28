@@ -6,6 +6,7 @@ answer text of a tool is data: the agent wraps it before it enters the prompt, s
 """
 
 import fnmatch
+import json
 import os
 import re
 import shutil
@@ -46,6 +47,88 @@ _CORE = {"shell", "read_file", "write_file", "edit", "list_dir", "search", "find
 # Words shorter than this name no tool: "me", "run", "sh" are stopwords and filename fragments,
 # and a match on them once dropped shell from the turn that needed to run a command.
 _MIN_WORD = 4
+
+
+def repair_json(raw: str) -> str:
+    """Repair near-miss tool-call JSON, or return it untouched when it already parses.
+
+    On a JSONDecodeError only: smart quotes become plain ones, single-quoted strings
+    become double-quoted, a comma before a closing brace or bracket is dropped, literal
+    newlines inside strings are escaped, and missing closing braces or brackets are
+    added (extra closers are dropped). Unrepairable input is returned as given, so the
+    caller still raises its usual error."""
+    if not isinstance(raw, str):
+        return raw
+    try:
+        json.loads(raw)
+        return raw
+    except json.JSONDecodeError:
+        pass
+    text = raw.translate(str.maketrans({"“": '"', "”": '"', "‘": "'", "’": "'"}))
+    out: list[str] = []
+    stack: list[str] = []
+    quote = ""
+    index = 0
+    while index < len(text):
+        char = text[index]
+        if quote:
+            if char == "\\":
+                if index + 1 >= len(text):
+                    index += 1  # a trailing backslash would escape the closing quote added below
+                elif text[index + 1] == "'":
+                    out.append("'")
+                    index += 2
+                else:
+                    out.append(char)
+                    out.append(text[index + 1])
+                    index += 2
+                continue
+            if char == quote:
+                out.append('"')
+                quote = ""
+            elif char == '"' and quote == "'":
+                out.append('\\"')
+            elif char == "\n":
+                out.append("\\n")
+            elif char == "\r":
+                out.append("\\r")
+            elif char == "\t":
+                out.append("\\t")
+            elif ord(char) < 0x20:
+                out.append(f"\\u{ord(char):04x}")
+            else:
+                out.append(char)
+            index += 1
+            continue
+        if char in "\"'":
+            out.append('"')
+            quote = char
+        elif char == ",":
+            ahead = index + 1
+            while ahead < len(text) and text[ahead] in " \t\r\n":
+                ahead += 1
+            if ahead < len(text) and text[ahead] not in "}]":
+                out.append(char)
+        elif char in "{[":
+            stack.append(char)
+            out.append(char)
+        elif char in "}]":
+            if stack and ((char == "}" and stack[-1] == "{") or (char == "]" and stack[-1] == "[")):
+                stack.pop()
+                out.append(char)
+        else:
+            out.append(char)
+        index += 1
+    if quote:
+        out.append('"')
+    for opener in reversed(stack):
+        out.append("}" if opener == "{" else "]")
+    repaired = "".join(out)
+    try:
+        json.loads(repaired)
+    except json.JSONDecodeError:
+        return raw
+    return repaired
 
 
 def _family(name: str) -> str:
