@@ -85,7 +85,7 @@ class ScriptModel:
 # ── Helpers ────────────────────────────────────────────────────────────
 
 # The measured columns every benchmark row carries, filled from the agent's usage line.
-_USAGE_COLUMNS = ("first_ms", "input_tokens", "output_tokens", "cached_tokens", "steps")
+_USAGE_COLUMNS = ("first_ms", "first_action_ms", "input_tokens", "output_tokens", "cached_tokens", "steps")
 
 
 def _usage_of(folder: str) -> dict:

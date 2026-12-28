@@ -42,7 +42,7 @@ from acp.schema import (
 )
 
 from harness import RESUME_PROMPT, approvals
-from harness.agent import app_task, context
+from harness.agent import app_task, context, router
 from harness.agent.models import ModelError
 from harness.agent.procs import CANCEL
 from harness.agent.store import SessionStore, agent_dir
@@ -244,6 +244,8 @@ class LeanAgent:
         self._stream_idle = asyncio.Event()
         self._stream_idle.set()  # set while no answer is streaming; a late summary waits on it
         self._instant_last: dict = {}  # per session: the last instant action, for "again"
+        self.router_classifier = None  # a callable text -> route name; None uses router.classify locally
+        self._route = "main"  # the route of the turn in progress, for the usage line
         self._summary_task = None  # compaction from the previous turn, awaited before the next request
         self.conn = None
         self._cancelled: set[str] = set()
@@ -550,6 +552,7 @@ class LeanAgent:
         main.set("skill", "")
         main.set("skill_deny", "")
         text = "".join(block.text for block in prompt if getattr(block, "text", ""))
+        self._route = router.classify(text, self.router_classifier)
         store = main
         if text != RESUME_PROMPT:
             main.add("user", text)
@@ -601,6 +604,7 @@ class LeanAgent:
         import json
 
         from harness.agent import instant
+        started = time.monotonic()
         found = instant.parse(text, self._instant_last.get(session_id))
         if found is None:
             return None
@@ -608,6 +612,7 @@ class LeanAgent:
         name, arguments = found
         call = {"id": uuid.uuid4().hex, "function": {"name": name, "arguments": json.dumps(arguments)}}
         main.add("bot", "", calls=json.dumps([call]))
+        first_action = time.monotonic()
         result = await self._use_tool(session_id, main, call)
         failed = result.startswith(_FAILED_RESULT) or result.startswith("There is no tool")
         if not failed:
@@ -615,6 +620,16 @@ class LeanAgent:
         said = result if failed else "Done."
         await self._chunk(session_id, "agent", said, uuid.uuid4().hex)
         main.add("bot", said)
+        try:
+            model_name = self.model.model  # an instant action may run with no model at all
+        except Exception:
+            model_name = ""
+        main.usage({"at": round(time.time(), 3), "bot": self.bot, "model": model_name,
+                    "ms": round((time.monotonic() - started) * 1000),
+                    "first_ms": round((time.monotonic() - started) * 1000),
+                    "first_action_ms": round((first_action - started) * 1000),
+                    "steps": 1, "input_tokens": 0, "output_tokens": context.estimate(said),
+                    "cached_tokens": 0, "route": self._route, "instant": True})
         return PromptResponse(stop_reason="end_turn")
 
     async def _offer_tools(self, session_id: str, store: SessionStore) -> bool:
@@ -656,12 +671,15 @@ class LeanAgent:
         usage = {"prompt_tokens": 0, "completion_tokens": 0, "cached_tokens": 0}
         cancelled = False
         steps = 0
+        first_action = 0.0  # when the first tool call was decided, for the usage line
         last = {}
         max_steps = max(_env_int("HARNESS_MAX_STEPS", MAX_STEPS), 1)
         progress: list[list[str]] = []
         notice = ""
         retried = False
         answer = LiveAnswer(self, session_id, SKILL_ENDINGS if skill_on else ())
+        if (ack := router.first_reply(self._route)):
+            await self._chunk(session_id, "thought", ack)  # visible at once; the main model still answers
         await self._wait_for_summary()
         self._stream_idle.clear()
         self._streaming = True
@@ -708,6 +726,8 @@ class LeanAgent:
                         required = nudge.tool  # asked for one tool: the next request has to call it
                         continue
                     break
+                if step.calls and not first_action:
+                    first_action = time.monotonic()
                 turn.called |= step.tool_names
                 if step.tool_names & CHECKERS:
                     turn.unchecked = False
@@ -777,7 +797,8 @@ class LeanAgent:
                 store.add("bot", stalled)
                 return PromptResponse(stop_reason="end_turn")
             store.usage({"at": round(time.time(), 3), "bot": self.bot, "model": self.model.model,
-                         "ms": round((time.monotonic() - started) * 1000), "error": str(error)[:300]})
+                         "ms": round((time.monotonic() - started) * 1000), "route": self._route,
+                         "error": str(error)[:300]})
             # The reason travels in _meta: "refusal" alone cannot tell a 401 from a bad prompt.
             return PromptResponse(stop_reason="refusal", field_meta={"error": str(error)[:300]})
         finally:
@@ -792,7 +813,7 @@ class LeanAgent:
         if notice:
             store.add("bot", notice)
         self._record_turn(store, said=said, cancelled=cancelled, started=started, first=answer.first, steps=steps, last=last,
-                          usage=usage, messages=messages)
+                          usage=usage, messages=messages, first_action=first_action, route=self._route)
         return PromptResponse(stop_reason="cancelled" if cancelled else "end_turn")
 
     async def _condense(self, store: SessionStore) -> bool:
@@ -817,12 +838,14 @@ class LeanAgent:
         return True
 
     def _record_turn(self, store: SessionStore, *, said: str, cancelled: bool, started: float, first: float, steps: int,
-                     last: dict, usage: dict, messages: list) -> None:
+                     last: dict, usage: dict, messages: list, first_action: float = 0.0, route: str = "main") -> None:
         """What the turn cost, written down; and the summary of older turns, started once the answer is stored."""
         counted = bool(usage["prompt_tokens"])
         store.usage({"at": round(time.time(), 3), "bot": self.bot, "model": self.model.model,
                      "ms": round((time.monotonic() - started) * 1000),
                      "first_ms": round((first - started) * 1000) if first else 0,
+                     "first_action_ms": round((first_action - started) * 1000) if first_action else 0,
+                     "route": route,
                      "steps": steps, "last_step": last,
                      "input_tokens": usage["prompt_tokens"] or sum(context.estimate(m["content"])
                                                                    for m in messages if m.get("content")),
