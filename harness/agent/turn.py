@@ -182,7 +182,7 @@ def call_key(call: dict) -> str:
 class LoopReason(NamedTuple):
     """Why a step trips a budget: which one, what the loop is on, and the budget's size."""
 
-    kind: str  # "repeat", "stale", "failed", "search" or "max_steps"
+    kind: str  # "repeat", "stale", "failed", "search", "max_steps" or "circling"
     subject: str  # the tool the repeat is on, the kind the failures are of, or "search"
     budget: int
 
@@ -283,6 +283,72 @@ def _max_steps(detector, step, results, limit, step_index=None):
     return None
 
 
+def _call_args(call: dict) -> dict:
+    try:
+        return json.loads(repair_json((call.get("function") or {}).get("arguments") or "{}"))
+    except json.JSONDecodeError:
+        return {}
+
+
+def _written_paths(calls: list) -> set[str]:
+    """Paths a step writes: a write tool's path, or the edited path in a shell command."""
+    paths: set[str] = set()
+    for call in calls:
+        name = (call.get("function") or {}).get("name") or ""
+        args = _call_args(call)
+        if name in FILE_WRITERS:
+            if args.get("path"):
+                paths.add(str(args["path"]))
+        elif name in ("shell", "shell_background"):
+            paths.update(_shell_written_paths(str(args.get("command") or "")))
+    return paths
+
+
+def _shell_written_paths(command: str) -> set[str]:
+    import shlex
+
+    try:
+        tokens = shlex.split(command)
+    except ValueError:
+        tokens = command.split()
+    paths: set[str] = set()
+    for match in re.finditer(r"(?:&>>?|>>?)\s*([^\s;|&]+)", command):
+        target = match.group(1).strip("\"'")
+        if target and target != "/dev/null":
+            paths.add(target)
+    if not tokens:
+        return paths
+    program = tokens[0].rsplit("/", 1)[-1]
+    if program in ("cp", "mv", "install") and len(tokens) >= 3:
+        paths.add(tokens[-1].strip("\"'"))
+    if program in ("sed", "awk") and any(t == "-i" or t.startswith("-i") or t == "--in-place" for t in tokens[1:]):
+        paths.add(tokens[-1].strip("\"'"))
+    for index, token in enumerate(tokens):
+        if token == "tee":
+            for target in tokens[index + 1:]:
+                if not target.startswith("-"):
+                    paths.add(target.strip("\"'"))
+                    break
+    return {path for path in paths if path and not path.startswith("-")}
+
+
+def _circling(detector, step, results, limit, step_index=None):
+    # Fires on calls that succeed: a write, then a failing check, then the same write again is no progress,
+    # however new the arguments. A pass or a different file resets the count; reads never count.
+    written = _written_paths(step.calls)
+    if written:
+        if limit > 1 and written & detector._circle_last and detector._circle_failed:
+            detector.circling += 1
+            if detector.circling >= limit:
+                return LoopReason("circling", next(iter(written & detector._circle_last)), limit)
+        else:
+            detector.circling = 0
+        detector._circle_last = written
+    if results:
+        detector._circle_failed = any(risky_output(result) for result in results)
+    return None
+
+
 # The one stop-rule table, in priority order. Limits here are the defaults; LoopDetector overrides
 # them from its constructor (agent.py reads the env vars and passes the values in).
 STOP_RULES = (
@@ -300,6 +366,9 @@ STOP_RULES = (
              "instead. Search phase used {budget} steps."),
     StopRule("max_steps", _max_steps, 200, "HARNESS_MAX_STEPS",
              "I stopped after {budget} steps in one turn. Say continue and I will carry on from here."),
+    StopRule("circling", _circling, 3, "HARNESS_CIRCLE_STEPS",
+             "I stopped: I kept changing {subject} and it still failed {budget} times in a row, and that is not "
+             "getting anywhere. Tell me what to try instead."),
 )
 
 _KNOWN_RULES = {rule.name for rule in STOP_RULES}
@@ -312,13 +381,14 @@ class LoopDetector:
     max_steps budgets, turns that budget off. A row whose name is not in the table is ignored."""
 
     def __init__(self, repeats: int = 0, search_steps: int = 0, fail_steps: int = 3,
-                 max_steps: int = 0, rules=None):
+                 max_steps: int = 0, circle_steps: int = 3, rules=None):
         self.repeats = repeats
         self.search_steps = search_steps
         self.fail_steps = fail_steps
         self.max_steps = max_steps
+        self.circle_steps = circle_steps
         limits = {"repeat": repeats, "stale": STALE_STEPS, "failed": fail_steps,
-                  "search": search_steps, "max_steps": max_steps}
+                  "search": search_steps, "max_steps": max_steps, "circling": circle_steps}
         self.rules = list(rules) if rules is not None else [
             StopRule(rule.name, rule.predicate, limits[rule.name], rule.env, rule.notice)
             for rule in STOP_RULES]
@@ -330,6 +400,9 @@ class LoopDetector:
         self._check_seq = 0
         self._observed_check = -1
         self._observed_name = ""
+        self.circling = 0  # consecutive rewrites of the last written path, each after a failing result
+        self._circle_last: set[str] = set()  # paths written by the last step that wrote anything
+        self._circle_failed = False  # a failing result since that write
         # Budget kinds already nudged this turn: each kind gets one nudge; the second trip of the same kind stops.
         self.nudged: set[str] = set()
 
