@@ -347,19 +347,23 @@ class AcpLink:
             client = self._client
             if running and client is None:
                 return False, "the agent is not running"
-            if running:
-                self.messages.append({"role": "user", "text": text})
         if not running:
             return self.send(text)
-        asyncio.run_coroutine_threadsafe(self._steer(client, text), self._loop)
+        # Wait for the agent's ack: only then is the message in the chat, so a lost
+        # steer reports False instead of looking delivered.
+        try:
+            result = asyncio.run_coroutine_threadsafe(self._steer(client, text), self._loop).result(30)
+        except Exception as error:
+            return False, f"{type(error).__name__}: {error}"
+        if isinstance(result, dict) and result.get("error"):
+            return False, str(result["error"])
+        with self._lock:
+            self.messages.append({"role": "user", "text": text})
         self._changed()
         return True, ""
 
-    async def _steer(self, client, text: str) -> None:
-        try:
-            await client.ask("steer", {"text": text})
-        except Exception:
-            pass  # the message is already in the chat; a lost steer must not take the turn down
+    async def _steer(self, client, text: str) -> dict:
+        return await client.ask("steer", {"text": text})
 
     def chat(self) -> dict:
         """The conversation so far, one line of activity, and any approval that waits."""
