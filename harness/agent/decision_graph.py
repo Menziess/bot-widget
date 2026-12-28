@@ -1,0 +1,141 @@
+"""Decision graph: repeated tool-result -> next-call patterns, replayed without a model call.
+
+Learned only from stored session messages (bot calls followed by tool results). A transition
+counts when the predecessor's result was a success and the next call is the first call of the
+next model step, so replaying it replaces exactly one model decision. An edge is replayed
+only after it was seen twice, its arguments are fully literal, and the next tool does not
+write; anything else goes back to the model. Replay goes through the normal tool path, so
+permissions and approvals still apply to writing tools (which are never replayed).
+"""
+
+import json
+import os
+import re
+import uuid
+
+MIN_COUNT = 2  # prior sightings before an edge may replace a model call
+_FAILED = ("The tool failed", "The user declined", "The user did not answer",
+           "There is no tool", "Skipping", "Already done earlier")
+_PLACEHOLDER = re.compile(r"\{\{|\$\{|<[^>]+>|\bTODO\b|\bPLACEHOLDER\b", re.IGNORECASE)
+
+
+def _canonical(call: dict):
+    """(name, args) for a call, or None when its arguments are not a JSON object."""
+    function = call.get("function") or {}
+    try:
+        args = json.loads(function.get("arguments") or "{}")
+    except (json.JSONDecodeError, TypeError):
+        return None
+    return function.get("name") or "", args if isinstance(args, dict) else None
+
+
+def _key(name, args):
+    return name, json.dumps(args, sort_keys=True)
+
+
+def _ok(text: str) -> bool:
+    return bool((text or "").strip()) and not text.startswith(_FAILED)
+
+
+def _literal(args: dict) -> bool:
+    stack = list(args.values())
+    while stack:
+        value = stack.pop()
+        if isinstance(value, str) and _PLACEHOLDER.search(value):
+            return False
+        if isinstance(value, dict):
+            stack.extend(value.values())
+        elif isinstance(value, list):
+            stack.extend(value)
+    return True
+
+
+def _steps(messages: list[dict]) -> list[tuple[list[dict], dict[str, str]]]:
+    """Each bot step's calls with the tool results by call id that followed it."""
+    steps = []
+    current = None
+    for message in messages:
+        if message.get("role") == "bot" and message.get("calls"):
+            try:
+                calls = json.loads(message["calls"])
+            except (json.JSONDecodeError, TypeError):
+                calls = []
+            if current is not None:
+                steps.append(current)
+            current = (calls, {})
+        elif current is not None and message.get("role") == "tool" and message.get("call_id"):
+            current[1][message["call_id"]] = message.get("text") or ""
+    if current is not None:
+        steps.append(current)
+    return steps
+
+
+class DecisionGraph:
+    def __init__(self):
+        self.counts: dict[tuple, int] = {}
+
+    def learn(self, messages: list[dict]) -> None:
+        steps = _steps(messages)
+        for (prev_calls, results), (next_calls, _next_results) in zip(steps, steps[1:], strict=False):
+            if not prev_calls or not next_calls:
+                continue
+            prev, nxt = _canonical(prev_calls[-1]), _canonical(next_calls[0])
+            if not prev or not nxt or prev[1] is None or nxt[1] is None:
+                continue
+            if not _ok(results.get(prev_calls[-1].get("id") or "", "")):
+                continue
+            key = (*_key(*prev), *_key(*nxt))
+            self.counts[key] = self.counts.get(key, 0) + 1
+
+    def lookup(self, prev_call: dict, result: str, allowed: set[str]) -> dict | None:
+        """A fresh call for the recorded next step, or None when the guard does not pass."""
+        prev = _canonical(prev_call)
+        if not prev or prev[1] is None or not _ok(result):
+            return None
+        for (prev_name, prev_args, next_name, next_args), count in self.counts.items():
+            if count < MIN_COUNT or (prev_name, prev_args) != _key(*prev):
+                continue
+            args = json.loads(next_args)
+            if next_name not in allowed or not _literal(args) or (next_name, next_args) == _key(*prev):
+                continue
+            return {"id": uuid.uuid4().hex,
+                    "function": {"name": next_name, "arguments": json.dumps(args, sort_keys=True)}}
+        return None
+
+    def to_json(self) -> str:
+        return json.dumps({"edges": [{"prev": [k[0], json.loads(k[1])], "next": [k[2], json.loads(k[3])],
+                                      "count": count} for k, count in sorted(self.counts.items())]})
+
+    @classmethod
+    def from_json(cls, text: str) -> "DecisionGraph":
+        graph = cls()
+        try:
+            data = json.loads(text)
+        except (json.JSONDecodeError, TypeError):
+            return graph
+        for edge in data.get("edges") or []:
+            try:
+                key = (*_key(edge["prev"][0], edge["prev"][1]), *_key(edge["next"][0], edge["next"][1]))
+            except (KeyError, IndexError, TypeError):
+                continue
+            graph.counts[key] = max(graph.counts.get(key, 0), int(edge.get("count") or 0))
+        return graph
+
+    @classmethod
+    def load(cls, path: str) -> "DecisionGraph":
+        try:
+            with open(path) as fh:
+                return cls.from_json(fh.read())
+        except OSError:
+            return cls()
+
+    def save(self, path: str) -> None:
+        try:
+            with open(path, "w") as fh:
+                fh.write(self.to_json())
+        except OSError:
+            pass  # learning is an optimisation; a read-only folder must not fail a turn
+
+
+def graph_path(folder: str) -> str:
+    return os.path.join(folder, "decision-graph.json")

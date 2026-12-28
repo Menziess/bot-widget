@@ -42,7 +42,7 @@ from acp.schema import (
 )
 
 from harness import RESUME_PROMPT, approvals
-from harness.agent import app_task, context, router
+from harness.agent import app_task, context, decision_graph, router
 from harness.agent.models import ModelError, ParseError
 from harness.agent.procs import CANCEL
 from harness.agent.store import SessionStore, agent_dir
@@ -271,6 +271,7 @@ class LeanAgent:
         self._shutting = False
         self._task_session = ""
         self._task_runner = None
+        self._decision_graph = decision_graph.DecisionGraph()
 
     # ── ACP ─────────────────────────────────────────────────────
 
@@ -666,6 +667,10 @@ class LeanAgent:
         return skill_on
 
     async def _answer(self, session_id: str, store: SessionStore) -> PromptResponse:
+        # Learned from earlier turns only: a pattern must already be repeated before it may skip a model call.
+        self._decision_graph = decision_graph.DecisionGraph.load(
+            decision_graph.graph_path(self.folder)) if os.environ.get("HARNESS_DECISION_GRAPH") != "0" \
+            else decision_graph.DecisionGraph()
         skill_on = await self._offer_tools(session_id, store)
         offered = {name for name in self.tools.tools if self.tools.find(name) is not None}
         history = store.messages(limit=12)
@@ -792,6 +797,7 @@ class LeanAgent:
                 if ending:
                     self._skill_ended = ending[0]
                     break
+                await self._replay_decision(session_id, store, step, results, messages, turn)
             else:
                 # The loop ran out of steps with the model still asking for tools.
                 if step.calls and not cancelled:
@@ -864,9 +870,39 @@ class LeanAgent:
             return False
         return True
 
+    async def _replay_decision(self, session_id: str, store: SessionStore, step: Step, results: list,
+                               messages: list, turn: Turn) -> None:
+        """Run a recorded next call without a model call, when its guard passes.
+
+        One single-call step only, through _execute_calls, so the tool's own permission path still
+        runs; lookup() already refused writing tools, placeholders and failed predecessor results.
+        """
+        if turn.skill_on or len(step.calls) != 1 or session_id in self._cancelled:
+            return
+        if os.environ.get("HARNESS_DECISION_GRAPH") == "0":
+            return
+        allowed = {name for name in self.tools.tools
+                   if (tool := self.tools.find(name)) is not None and not tool.writes}
+        call = self._decision_graph.lookup(step.calls[0], str(results[0]), allowed)
+        if call is None:
+            return
+        store.add("bot", "", calls=json.dumps([call]))
+        replayed = await self._execute_calls(session_id, store, [call])
+        messages.append({"role": "assistant", "content": "", "tool_calls": [call]})
+        for result in replayed:
+            messages.append({"role": "tool", "tool_call_id": call["id"],
+                             "content": TOOL_OUTPUT + "\n" + result})
+        turn.called.add(call["function"]["name"])
+        if call["function"]["name"] in CHECKERS:
+            turn.unchecked = False
+
     def _record_turn(self, store: SessionStore, *, said: str, cancelled: bool, started: float, first: float, steps: int,
                      last: dict, usage: dict, messages: list, first_action: float = 0.0, route: str = "main") -> None:
         """What the turn cost, written down; and the summary of older turns, started once the answer is stored."""
+        if os.environ.get("HARNESS_DECISION_GRAPH") != "0":
+            graph = decision_graph.DecisionGraph.load(decision_graph.graph_path(self.folder))
+            graph.learn(store.messages())
+            graph.save(decision_graph.graph_path(self.folder))
         counted = bool(usage["prompt_tokens"])
         store.usage({"at": round(time.time(), 3), "bot": self.bot, "model": self.model.model,
                      "ms": round((time.monotonic() - started) * 1000),
