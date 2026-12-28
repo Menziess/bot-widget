@@ -201,7 +201,7 @@ bot-widget today: no speech input or output. The "speech bubble" in the code is 
 
 Smallest first step: measure whether the local server accepts audio input (`/props` modalities, with the API key), without changing the server. If it does not, try a small local speech-to-text model that turns a push-to-talk recording into text for the existing input field, and record its size, VRAM and word error on a few Dutch and English sentences. Tests: a recorded wav becomes the text sent to the bot; a failed transcription shows an error and sends nothing; typed input is unchanged. Spoken answers (text to speech) come after that.
 
-- [ ] **Speech: push-to-talk to the local bot** (feature) See this section.
+- [x] **Speech: push-to-talk to the local bot** (feature) See this section.
 
 ### 10. Computer use at Skydive speed (extends "Desktop computer use" in 05-roadmap.md)
 
