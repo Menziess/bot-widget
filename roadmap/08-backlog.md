@@ -230,7 +230,7 @@ bot-widget today: streamed answers, and the usage log records milliseconds to th
 
 Smallest first step: measure the baseline on the local model: time to first visible text and to the first action for a fixed set of short requests (chat, a lookup, a computer action). Then, only as a proposal to measure: a small local classifier (Jev category, or a small Qwen classifier) decides "answer directly / needs tools / needs computer use" and can give a short first reply, while the main model keeps doing the work. The GPU is nearly full (RTX 5070 Ti: 15246 of 16303 MiB used, about 14920 MiB by the Strata model server), so measure whether a second model fits, or runs on CPU, before proposing it. Tests: the baseline numbers are logged; a routed request reaches the same result as without routing; a wrong route falls back to the main model.
 
-- [ ] **Fast responses: measure first, then a small router** (feature) See this section.
+- [x] **Fast responses: measure first, then a small router** (feature) See this section.
 
 ### 13. One way to control the whole computer (Stefan, 2026-12-18: "alles op mijn computer besturen")
 
