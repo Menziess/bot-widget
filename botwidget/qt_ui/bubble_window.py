@@ -8,6 +8,8 @@ import html
 import math
 import os
 import sys
+import tempfile
+import threading
 import time
 
 from PySide6.QtCore import (
@@ -49,12 +51,13 @@ from PySide6.QtWidgets import (
     QGraphicsOpacityEffect,
     QLabel,
     QPlainTextEdit,
+    QPushButton,
     QScrollArea,
     QTextBrowser,
     QWidget,
 )
 
-from botwidget import attachments, menu_pages, power
+from botwidget import attachments, menu_pages, power, speech
 from botwidget.acplink import SELF_EDIT_NOTE
 from botwidget.avatar import AVATAR_SIZE, CIRCLE_R, avatar_svg
 from botwidget.bubble import (
@@ -267,8 +270,13 @@ class BubbleEntry(QPlainTextEdit):
         self.slash_button = SlashButton(self)
         self.slash_button.clicked.connect(
             lambda: (self.stop_asked if self.slash_button.stopping else self.slash_asked).emit())
+        # Hold to talk: press starts a recording, release transcribes it into this field and sends it.
+        self.mic_button = QPushButton("🎤", self)
+        self.mic_button.setFixedSize(22, 22)
+        self.mic_button.setFocusPolicy(Qt.NoFocus)
+        self.mic_button.setToolTip("Hold to talk")
         # Before the first resize: margins set later leave the text wrapped to the wider viewport.
-        self.setViewportMargins(0, 0, self.slash_button.width() + 8, 0)
+        self.setViewportMargins(0, 0, self.slash_button.width() + self.mic_button.width() + 14, 0)
         self.history = lambda: []  # earlier prompts, oldest first
         self._recall = None  # index into the history while Up/Down walk through it
         self._draft = ""
@@ -291,8 +299,11 @@ class BubbleEntry(QPlainTextEdit):
         super().resizeEvent(event)
         side = self.slash_button.width()
         self.slash_button.move(self.width() - side - 6, max(0, (self.height() - side) // 2))
-        if self.viewportMargins().right() != side + 8:
-            self.setViewportMargins(0, 0, side + 8, 0)
+        self.mic_button.move(self.slash_button.x() - self.mic_button.width() - 6,
+                             max(0, (self.height() - self.mic_button.height()) // 2))
+        reserved = side + self.mic_button.width() + 14
+        if self.viewportMargins().right() != reserved:
+            self.setViewportMargins(0, 0, reserved, 0)
 
     def mousePressEvent(self, event):
         # A click into the field asks for the keyboard, also where the window manager does not focus on click.
@@ -410,7 +421,8 @@ class BubbleEntry(QPlainTextEdit):
             # Cmd+Backspace: the line up to the cursor, as in any other Mac text field; Qt does not do it itself.
             cursor = self.textCursor()
             if not cursor.hasSelection():
-                cursor.movePosition(cursor.MoveOperation.StartOfLine, cursor.MoveMode.KeepAnchor)
+                # The paragraph start, not the visual line: a wrapped line would stop mid-sentence.
+                cursor.setPosition(cursor.block().position(), cursor.MoveMode.KeepAnchor)
                 if not cursor.hasSelection():
                     cursor.movePosition(cursor.MoveOperation.PreviousCharacter, cursor.MoveMode.KeepAnchor)
             cursor.removeSelectedText()
@@ -850,6 +862,8 @@ class BubbleWindow(QWidget):
     command = Signal(str)
     edit_queued = Signal(str)  # the id of a queued message that was clicked
     stop = Signal()  # the stop square in the field was clicked
+    transcribed = Signal(str)  # a push-to-talk clip became text, from the transcriber thread
+    transcription_failed = Signal(str)  # a clip could not be transcribed: show why, send nothing
 
     def __init__(self, face):
         super().__init__()
@@ -970,6 +984,14 @@ class BubbleWindow(QWidget):
         self._entry.closed.connect(self._close_commands)
         self._entry.slash_asked.connect(self.open_command_list)
         self._entry.stop_asked.connect(self.stop.emit)
+        self._recording = None
+        self._record_path = None
+        self._last_record_path = None
+        self._transcribing = False
+        self._entry.mic_button.pressed.connect(self._start_voice)
+        self._entry.mic_button.released.connect(self._stop_voice)
+        self.transcribed.connect(self._on_transcribed)
+        self.transcription_failed.connect(self._on_transcription_failed)
         # WindowShortcut: Escape still arrives when a line on the page has the cursor.
         self._escape = QShortcut(QKeySequence(Qt.Key_Escape), self)
         self._escape.setContext(Qt.WindowShortcut)
@@ -1030,6 +1052,73 @@ class BubbleWindow(QWidget):
             self._attachments = []
             self._show_attachments()
             self.face.on_user_message(text, files=files)
+
+    # ── Push-to-talk ────────────────────────────────────────────
+
+    def _start_voice(self):
+        if self._transcribing or self._recording is not None:
+            return
+        fd, path = tempfile.mkstemp(prefix="botwidget-voice-", suffix=".wav")
+        os.close(fd)
+        recorder = speech.Recorder()
+        try:
+            recorder.start(path)
+        except speech.SpeechError as error:
+            try:
+                os.remove(path)
+            except OSError:
+                pass
+            self.face.warn(str(error))
+            return
+        self._recording, self._record_path = recorder, path
+        self._entry.mic_button.setText("●")
+        self._entry.mic_button.setToolTip("Release to send")
+
+    def _stop_voice(self):
+        if self._recording is None:
+            return
+        recorder, path = self._recording, self._record_path
+        self._recording, self._record_path = None, None
+        self._last_record_path = path
+        self._entry.mic_button.setText("🎤")
+        self._entry.mic_button.setToolTip("Hold to talk")
+        recorder.stop()
+        self._transcribing = True
+        threading.Thread(target=self._transcribe_now, args=(path,), daemon=True, name="speech").start()
+
+    def _transcribe_now(self, path: str):
+        """The transcriber thread: hand the result back through a signal, so the field updates on the UI thread."""
+        try:
+            text = speech.transcribe_wav(path)
+        except Exception as error:  # any transcriber failure: warn and send nothing
+            self.transcription_failed.emit(str(error) or "Transcription failed.")
+        else:
+            self.transcribed.emit(text)
+
+    def _on_transcribed(self, text: str):
+        self._transcribing = False
+        spoken = text.strip()
+        if not spoken:
+            self._discard_record()
+            return
+        draft_text = self._entry.text().strip()
+        self._entry.setText(f"{draft_text} {spoken}".strip())
+        self._send()
+        self._discard_record()
+
+    def _on_transcription_failed(self, message: str):
+        self._transcribing = False
+        self.face.warn(message)
+        self._discard_record()
+
+    def _discard_record(self):
+        path = getattr(self, "_last_record_path", None)
+        if path:
+            try:
+                os.remove(path)
+            except OSError:
+                pass
+            self._last_record_path = None
 
     def _update_commands(self):
         """A message that starts with a slash gets the commands that fit it, in a list below the field. Once a skill's
