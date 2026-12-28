@@ -2,12 +2,15 @@
 
 Learned only from stored session messages (bot calls followed by tool results). A transition
 counts when the predecessor's result was a success and the next call is the first call of the
-next model step, so replaying it replaces exactly one model decision. An edge is replayed
-only after it was seen twice, its arguments are fully literal, and the next tool does not
-write; anything else goes back to the model. Replay goes through the normal tool path, so
-permissions and approvals still apply to writing tools (which are never replayed).
+next model step, so replaying it replaces exactly one model decision. An edge is keyed by
+the predecessor's result text as well, so a changed result does not replay the old next call.
+An edge is replayed only after it was seen twice, its arguments are fully literal, and the
+next tool does not write; anything else goes back to the model. Replay goes through the
+normal tool path, so permissions and approvals still apply to writing tools (which are never
+replayed).
 """
 
+import hashlib
 import json
 import os
 import re
@@ -31,6 +34,10 @@ def _canonical(call: dict):
 
 def _key(name, args):
     return name, json.dumps(args, sort_keys=True)
+
+
+def _result_key(text: str) -> str:
+    return hashlib.sha256(text.encode()).hexdigest()
 
 
 def _ok(text: str) -> bool:
@@ -73,6 +80,7 @@ def _steps(messages: list[dict]) -> list[tuple[list[dict], dict[str, str]]]:
 class DecisionGraph:
     def __init__(self):
         self.counts: dict[tuple, int] = {}
+        self.seen = 0  # messages already learned by learn_new(), so re-learning history cannot double-count
 
     def learn(self, messages: list[dict]) -> None:
         steps = _steps(messages)
@@ -82,29 +90,50 @@ class DecisionGraph:
             prev, nxt = _canonical(prev_calls[-1]), _canonical(next_calls[0])
             if not prev or not nxt or prev[1] is None or nxt[1] is None:
                 continue
-            if not _ok(results.get(prev_calls[-1].get("id") or "", "")):
+            result = results.get(prev_calls[-1].get("id") or "", "")
+            if not _ok(result):
                 continue
-            key = (*_key(*prev), *_key(*nxt))
+            key = (*_key(*prev), _result_key(result), *_key(*nxt))
             self.counts[key] = self.counts.get(key, 0) + 1
 
+    def learn_new(self, messages: list[dict]) -> None:
+        """Learn only messages after `seen`, keeping the last already-learned step as predecessor."""
+        if len(messages) <= self.seen:
+            return
+        start = 0
+        for index in range(self.seen - 1, -1, -1):
+            if messages[index].get("role") == "bot" and messages[index].get("calls"):
+                start = index
+                break
+        self.learn(messages[start:])
+        self.seen = len(messages)
+
     def lookup(self, prev_call: dict, result: str, allowed: set[str]) -> dict | None:
-        """A fresh call for the recorded next step, or None when the guard does not pass."""
+        """A fresh call for the recorded next step, or None when the guard does not pass.
+
+        Among valid edges for this predecessor and exact result, the most frequent successor wins.
+        """
         prev = _canonical(prev_call)
         if not prev or prev[1] is None or not _ok(result):
             return None
-        for (prev_name, prev_args, next_name, next_args), count in self.counts.items():
-            if count < MIN_COUNT or (prev_name, prev_args) != _key(*prev):
+        best = None
+        for (prev_name, prev_args, result_key, next_name, next_args), count in self.counts.items():
+            if count < MIN_COUNT or (prev_name, prev_args) != _key(*prev) or result_key != _result_key(result):
                 continue
             args = json.loads(next_args)
             if next_name not in allowed or not _literal(args) or (next_name, next_args) == _key(*prev):
                 continue
-            return {"id": uuid.uuid4().hex,
-                    "function": {"name": next_name, "arguments": json.dumps(args, sort_keys=True)}}
-        return None
+            if best is None or count > best[0]:
+                best = (count, next_name, args)
+        if best is None:
+            return None
+        return {"id": uuid.uuid4().hex,
+                "function": {"name": best[1], "arguments": json.dumps(best[2], sort_keys=True)}}
 
     def to_json(self) -> str:
-        return json.dumps({"edges": [{"prev": [k[0], json.loads(k[1])], "next": [k[2], json.loads(k[3])],
-                                      "count": count} for k, count in sorted(self.counts.items())]})
+        return json.dumps({"seen": self.seen, "edges": [
+            {"prev": [k[0], json.loads(k[1])], "result": k[2], "next": [k[3], json.loads(k[4])],
+             "count": count} for k, count in sorted(self.counts.items())]})
 
     @classmethod
     def from_json(cls, text: str) -> "DecisionGraph":
@@ -113,9 +142,14 @@ class DecisionGraph:
             data = json.loads(text)
         except (json.JSONDecodeError, TypeError):
             return graph
+        try:
+            graph.seen = int(data.get("seen") or 0)
+        except (TypeError, ValueError):
+            graph.seen = 0
         for edge in data.get("edges") or []:
             try:
-                key = (*_key(edge["prev"][0], edge["prev"][1]), *_key(edge["next"][0], edge["next"][1]))
+                key = (*_key(edge["prev"][0], edge["prev"][1]), edge.get("result") or "",
+                       *_key(edge["next"][0], edge["next"][1]))
             except (KeyError, IndexError, TypeError):
                 continue
             graph.counts[key] = max(graph.counts.get(key, 0), int(edge.get("count") or 0))
