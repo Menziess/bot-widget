@@ -60,8 +60,9 @@ class ReadKey(unittest.TestCase):
         self.assertIsNotNone(read_stub.unchanged(store, key), "the same read stubs")
         before = os.stat(path)
         with open(path, "w") as fh:
-            fh.write("bravo\n")  # same size as "alpha\n", so only ctime can tell it apart
+            fh.write("bravo\n")  # same size as "alpha\n", so timestamps alone may not tell it apart
         # A coarse-timestamp filesystem can keep the same mtime for this rewrite; restore it.
+        # On Windows ctime is birth time, so it stays put across the rewrite as well.
         os.utime(path, ns=(before.st_atime_ns, before.st_mtime_ns))
         new_key = read_stub.read_key("read_file", {"path": path})
         self.assertNotEqual(key, new_key, "a same-size rewrite in the same mtime tick still changes the key")
