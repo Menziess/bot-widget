@@ -363,12 +363,15 @@ class Governor:
 class LoopReason(NamedTuple):
     """Why a step trips a budget: which one, what the loop is on, and the budget's size."""
 
-    kind: str  # "repeat", "stale", "failed" or "search"
+    kind: str  # "repeat", "stale", "failed", "search" or "circling"
     subject: str  # the tool the repeat is on, the kind the failures are of, or "search"
     budget: int
 
     @property
     def notice(self) -> str:
+        if self.kind == "circling":
+            return (f"I stopped: I kept changing {self.subject} and it still failed {self.budget} times in a row, "
+                    "and that is not getting anywhere. Tell me what to try instead.")
         if self.kind == "repeat":
             return (f"I stopped: I called {self.subject} with the same arguments {self.budget} times in a row "
                     "and that is not getting anywhere. Tell me what to try instead.")
@@ -391,22 +394,29 @@ class LoopDetector:
 
     Each budget has its own size, one env var each: the same call with the same arguments and the same result this many times in a row
     (HARNESS_LOOP_REPEATS, not for desktop input), STALE_STEPS steps without a new call or result (off with the repeat
-    budget), one kind of call failing this many times in a row (HARNESS_FAIL_STEPS), and too many
-    search steps in a row (HARNESS_SEARCH_STEPS). Below 2, or 0 for the search budget, turns that budget off.
+    budget), one kind of call failing this many times in a row (HARNESS_FAIL_STEPS), too many
+    search steps in a row (HARNESS_SEARCH_STEPS), and writing the same file again after a failing check this many times in
+    a row (HARNESS_CIRCLE_STEPS). The last fires on calls that succeed: a write, then a failing test, then the same
+    write again is no progress, however new the arguments. Below 2 turns a budget off, and 0 turns the search budget
+    off.
 
     One entry per step: the same call three times inside one answer is one step, not three in a row. A step in which
     every call failed is one kind of failure: the tool name, and for shell the program that ran; any step with a
     success starts the fail count again."""
 
-    def __init__(self, repeats: int = 0, search_steps: int = 0, fail_steps: int = 3):
+    def __init__(self, repeats: int = 0, search_steps: int = 0, fail_steps: int = 3, circle_steps: int = 3):
         self.repeats = repeats
         self.search_steps = search_steps
         self.fail_steps = fail_steps
+        self.circle_steps = circle_steps
         self.recent: list[str] = []
         self.known: set[str] = set()
         self.stale = 0
         self.kinds: list[str] = []
         self.searching = 0
+        self.circling = 0  # consecutive rewrites of the last written path, each after a failing result
+        self._circle_last: set[str] = set()  # paths written by the last step that wrote anything
+        self._circle_failed = False  # a failing result since that write
         # Budget kinds already nudged this turn: each kind gets one nudge; the second trip of the same kind stops.
         self.nudged: set[str] = set()
 
@@ -438,7 +448,78 @@ class LoopDetector:
         self.searching = self.searching + 1 if only_search else 0
         if self.search_steps > 0 and self.searching >= self.search_steps:
             reasons.append(LoopReason("search", "search", self.search_steps))
+        written = _written_paths(step.calls)
+        failed = any(_failed_result(result) for result in results)
+        if written:
+            if self.circle_steps > 1 and written & self._circle_last and self._circle_failed:
+                self.circling += 1
+                if self.circling >= self.circle_steps:
+                    reasons.append(LoopReason("circling", next(iter(written & self._circle_last)), self.circle_steps))
+            else:
+                self.circling = 0
+            self._circle_last = written
+        if results:
+            # A pass between writes clears the failure that made the next write count; a failure sets it.
+            self._circle_failed = failed
         return reasons
+
+
+_FAILED_RESULT = re.compile(r"\bfailed\b|\bfailure\b|exit code\s*[1-9]\d*|\bexit\s*[=:]\s*[1-9]\d*\b", re.IGNORECASE)
+
+
+def _failed_result(result) -> bool:
+    text = str(result)
+    return text.startswith(("The tool failed", "The user declined", "The user did not answer")) or bool(
+        _FAILED_RESULT.search(text))
+
+
+def _call_args(call: dict) -> dict:
+    try:
+        return json.loads(repair_json((call.get("function") or {}).get("arguments") or "{}"))
+    except json.JSONDecodeError:
+        return {}
+
+
+def _written_paths(calls: list) -> set[str]:
+    """Paths a step writes: a write tool's path, or the edited path in a shell command."""
+    paths: set[str] = set()
+    for call in calls:
+        name = (call.get("function") or {}).get("name") or ""
+        args = _call_args(call)
+        if name in FILE_WRITERS:
+            if args.get("path"):
+                paths.add(str(args["path"]))
+        elif name in ("shell", "shell_background"):
+            paths.update(_shell_written_paths(str(args.get("command") or "")))
+    return paths
+
+
+def _shell_written_paths(command: str) -> set[str]:
+    import shlex
+
+    try:
+        tokens = shlex.split(command)
+    except ValueError:
+        tokens = command.split()
+    paths: set[str] = set()
+    for match in re.finditer(r"(?:&>>?|>>?)\s*([^\s;|&]+)", command):
+        target = match.group(1).strip("\"'")
+        if target and target != "/dev/null":
+            paths.add(target)
+    if not tokens:
+        return paths
+    program = tokens[0].rsplit("/", 1)[-1]
+    if program in ("cp", "mv", "install") and len(tokens) >= 3:
+        paths.add(tokens[-1].strip("\"'"))
+    if program in ("sed", "awk") and any(t == "-i" or t.startswith("-i") or t == "--in-place" for t in tokens[1:]):
+        paths.add(tokens[-1].strip("\"'"))
+    for index, token in enumerate(tokens):
+        if token == "tee":
+            for target in tokens[index + 1:]:
+                if not target.startswith("-"):
+                    paths.add(target.strip("\"'"))
+                    break
+    return {path for path in paths if path and not path.startswith("-")}
 
 
 def _kind(call: dict) -> str:
