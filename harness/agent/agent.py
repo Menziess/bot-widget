@@ -900,9 +900,9 @@ class LeanAgent:
                      last: dict, usage: dict, messages: list, first_action: float = 0.0, route: str = "main") -> None:
         """What the turn cost, written down; and the summary of older turns, started once the answer is stored."""
         if os.environ.get("HARNESS_DECISION_GRAPH") != "0":
-            graph = decision_graph.DecisionGraph.load(decision_graph.graph_path(self.folder))
-            graph.learn(store.messages())
-            graph.save(decision_graph.graph_path(self.folder))
+            # The graph loaded at the start of this turn: learn_new() counts only new messages.
+            self._decision_graph.learn_new(store.messages())
+            self._decision_graph.save(decision_graph.graph_path(self.folder))
         counted = bool(usage["prompt_tokens"])
         store.usage({"at": round(time.time(), 3), "bot": self.bot, "model": self.model.model,
                      "ms": round((time.monotonic() - started) * 1000),

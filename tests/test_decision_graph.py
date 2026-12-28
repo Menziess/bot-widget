@@ -28,6 +28,34 @@ class DecisionGraphUnit(unittest.TestCase):
         self.assertEqual(found["function"]["name"], "read_file")
         self.assertEqual(found["function"]["arguments"], '{"path": "README.md"}')
 
+    def test_changed_predecessor_result_does_not_replay(self):
+        graph = DecisionGraph()
+        graph.learn(self.messages(result="README.md\n"))
+        graph.learn(self.messages(result="README.md\n"))
+        self.assertIsNone(graph.lookup(call("list_dir", {"path": "."}, "9"), "OTHER.md\n", {"read_file"}))
+        self.assertIsNotNone(graph.lookup(call("list_dir", {"path": "."}, "9"), "README.md\n", {"read_file"}))
+
+    def test_lookup_prefers_most_frequent_successor(self):
+        first = (step("list_dir", {"path": "."}, "1", "README.md\n")
+                 + step("read_file", {"path": "A.md"}, "2", "a"))
+        second = (step("list_dir", {"path": "."}, "1", "README.md\n")
+                  + step("read_file", {"path": "B.md"}, "2", "b"))
+        graph = DecisionGraph()
+        graph.learn(first)
+        graph.learn(first)
+        for _ in range(3):
+            graph.learn(second)
+        found = graph.lookup(call("list_dir", {"path": "."}, "9"), "README.md\n", {"read_file"})
+        self.assertEqual(found["function"]["arguments"], '{"path": "B.md"}')
+
+    def test_learn_new_does_not_double_count_history(self):
+        graph = DecisionGraph()
+        graph.learn_new(self.messages())
+        graph.learn_new(self.messages())
+        self.assertIsNone(graph.lookup(call("list_dir", {"path": "."}, "9"), "README.md\n", {"read_file"}))
+        graph.learn_new(self.messages() + self.messages())
+        self.assertIsNotNone(graph.lookup(call("list_dir", {"path": "."}, "9"), "README.md\n", {"read_file"}))
+
     def test_one_sighting_and_failed_predecessor_do_not_replay(self):
         graph = DecisionGraph()
         graph.learn(self.messages())
@@ -60,10 +88,23 @@ class DecisionGraphUnit(unittest.TestCase):
         graph.learn(self.messages())
         graph.save(graph_path(folder))
         loaded = DecisionGraph.load(graph_path(folder))
-        self.assertEqual(loaded.lookup(call("list_dir", {"path": "."}, "9"), "ok", {"read_file"})["function"]["name"],
+        self.assertEqual(loaded.lookup(call("list_dir", {"path": "."}, "9"), "README.md\n", {"read_file"})["function"]["name"],
                           "read_file")
         self.assertIsNone(DecisionGraph.load(os.path.join(folder, "missing.json")).lookup(
-            call("list_dir", {"path": "."}, "9"), "ok", {"read_file"}))
+            call("list_dir", {"path": "."}, "9"), "README.md\n", {"read_file"}))
+
+
+    def test_learn_new_seen_survives_reload(self):
+        folder = tempfile.mkdtemp()
+        self.addCleanup(shutil.rmtree, folder, True)
+        graph = DecisionGraph()
+        graph.learn_new(self.messages())
+        graph.save(graph_path(folder))
+        loaded = DecisionGraph.load(graph_path(folder))
+        loaded.learn_new(self.messages())  # same history again: must not reach MIN_COUNT
+        self.assertIsNone(loaded.lookup(call("list_dir", {"path": "."}, "9"), "README.md\n", {"read_file"}))
+        loaded.learn_new(self.messages() + self.messages())
+        self.assertIsNotNone(loaded.lookup(call("list_dir", {"path": "."}, "9"), "README.md\n", {"read_file"}))
 
 
 class DecisionGraphReplay(unittest.IsolatedAsyncioTestCase):
@@ -80,6 +121,9 @@ class DecisionGraphReplay(unittest.IsolatedAsyncioTestCase):
             [("tool_calls", [call("read_file", {"path": "README.md"}, "r2")])],
             [("text", "Done.")],
             [("tool_calls", [call("list_dir", {"path": "."}, "l3")])],
+            [("tool_calls", [call("read_file", {"path": "README.md"}, "r3")])],
+            [("text", "Done.")],
+            [("tool_calls", [call("list_dir", {"path": "."}, "l4")])],
             [("text", "Done.")],
         ])
         self.agent = LeanAgent("Ada", self.model, folder=self.folder, tools=Tools("", workspace=self.folder))
@@ -87,13 +131,15 @@ class DecisionGraphReplay(unittest.IsolatedAsyncioTestCase):
 
     async def test_repeated_pattern_skips_the_model_call(self):
         session = (await self.agent.new_session(".")).session_id
-        for _ in range(2):
+        # Three warm-up turns: the first listing differs once decision-graph.json exists in the
+        # folder, so only the second listing result repeats exactly and reaches MIN_COUNT.
+        for _ in range(3):
             await self.agent.prompt(session, [Block("list and read")])
         self.assertTrue(os.path.exists(graph_path(self.folder)), "the learned graph is persisted")
         before = len(self.model.scripts)
         await self.agent.prompt(session, [Block("list and read")])
         self.assertEqual(before - len(self.model.scripts), 2,
-                         "the third turn makes only the list_dir and closing model calls")
+                         "the fourth turn makes only the list_dir and closing model calls")
         self.assertTrue(any("hello" in m["text"] for m in self.agent.stores[session].messages()
                             if m["role"] == "tool"))
 
