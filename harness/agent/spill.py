@@ -64,14 +64,18 @@ def save(text: str, name: str = "tool") -> str:
     return path
 
 
-def spill(text: str, name: str = "tool") -> tuple[str, str]:
+def spill(text: str, name: str = "tool", *, head_chars: int | None = None, tail_chars: int | None = None,
+         threshold: int | None = None) -> tuple[str, str]:
     """Return ``(shown, path)``. *shown* is *text* itself when it is small (path is ''), else the head,
-    a note with the path and the tail. When the file cannot be written, the head and tail are still shown."""
-    cap = limit()
+    a note with the path and the tail. When the file cannot be written, the head and tail are still shown.
+    *threshold*, *head_chars* and *tail_chars* override the default limit and head/tail shares."""
+    cap = limit() if threshold is None else threshold
     if cap <= 0 or len(text) <= cap:
         return text, ""
-    head, tail = text[:int(cap * HEAD_SHARE)], text[-int(cap * TAIL_SHARE):]
-    omitted = len(text) - len(head) - len(tail)
+    head_n = head_chars if head_chars is not None else int(cap * HEAD_SHARE)
+    tail_n = tail_chars if tail_chars is not None else int(cap * TAIL_SHARE)
+    head, tail = text[:head_n], text[-tail_n:] if tail_n else ""
+    omitted = max(0, len(text) - len(head) - len(tail))
     path = save(text, name)
     lines = text.count("\n") + 1
     where = (f"The full output ({len(text)} characters, {lines} lines) is in {path}. Read part of it with "
