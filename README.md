@@ -308,6 +308,28 @@ Every answer to a question is logged, whoever gave it.
 - The source is bubble, cli or timeout
 - The widget writes the file, the bot has an approval_log tool that only reads it
 
+## Telegram
+
+Chat with the local bot from your phone. The channel long-polls the Telegram Bot API (`getUpdates`): no public port, no webhook, no inbound listener. It routes allowed users to the same session as `botwidget ask` (the widget needs `"remote_control": true`) and sends the reply back in the same chat, in chunks under Telegram's 4096-character limit.
+
+1. Create a bot with BotFather and note its token and your numeric Telegram user ID (e.g. from `@userinfobot`).
+2. Put both in an env file, never in the repo:
+
+   ```sh
+   mkdir -p ~/.config/botwidget
+   cat > ~/.config/botwidget/telegram.env <<'EOF'
+   TELEGRAM_BOT_TOKEN=...
+   TELEGRAM_ALLOWED_USER_IDS=123456789
+   TELEGRAM_BOT=acp:local
+   EOF
+   chmod 600 ~/.config/botwidget/telegram.env
+   ```
+
+   `TELEGRAM_ALLOWED_USER_IDS` is mandatory and comma-separated. With it empty or missing the channel refuses to start, and messages from any other user ID are dropped silently. `TELEGRAM_BOT` is optional; `acp:local` is the default.
+3. Run it: `botwidget telegram`, or as a user service: `cp packaging/systemd/botwidget-telegram.service ~/.config/systemd/user/` then `systemctl --user daemon-reload && systemctl --user enable --now botwidget-telegram`. Adjust `ExecStart` first if you run from a checkout instead of the installed tool.
+
+Commands for allowed users: `/help`, `/status` (local model plus Software Factory status from `http://127.0.0.1:8765/api`), `/task <repo> <text>` (queues via `POST http://127.0.0.1:8765/act`), `/reset` (fresh chat session). Any other text goes to the bot.
+
 ## Updates
 
 The widget updates itself, and you can switch that off. At each start, and every 6 hours after, it asks GitHub whether a newer release exists.
