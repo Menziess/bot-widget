@@ -71,7 +71,8 @@ class UseTool(unittest.IsolatedAsyncioTestCase):
         """Should run a read_file call whose arguments have a trailing comma."""
         agent, session_id, store = await self._agent()
         path = os.path.join(os.path.dirname(os.path.abspath(__file__)), "..", "README.md")
-        call = {"id": "1", "function": {"name": "read_file", "arguments": '{"path": "%s",}' % os.path.realpath(path)}}
+        raw = json.dumps({"path": os.path.realpath(path)})
+        call = {"id": "1", "function": {"name": "read_file", "arguments": raw[:-1] + ",}"}}
         result = await agent._use_tool(session_id, store, call)
         self.assertNotIn("not valid JSON", result)
         self.assertNotIn("The tool failed", result)
