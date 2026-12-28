@@ -301,6 +301,12 @@ class Loops(unittest.TestCase):
         for n in range(4):
             self.assertEqual([r.kind for r in loop.check(self.read_step(f"/f{n}"), ["text"])], [])
 
+    def test_read_file_paths_differing_only_in_formatting_are_one_loop(self):
+        loop = LoopDetector(3)
+        paths = ("/tmp/my file.txt", r"\tmp\my  file.txt", "/tmp/my file.txt   ")
+        fired = [loop.check(self.read_step(path), ["text"]) for path in paths]
+        self.assertEqual(self.kinds(fired), ["", "", "repeat"])
+
     def test_too_many_search_steps_in_a_row_end_the_turn(self):
         loop = LoopDetector(3, search_steps=3)
         self.assertEqual([bool(loop.check(step("", "search"), ["text"])) for _ in range(3)],
