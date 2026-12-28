@@ -20,8 +20,26 @@ CLOSING_500 = ("The file is written, the tests pass, it is done and executed. " 
 
 
 class SingleScan(unittest.TestCase):
-    def test_a_closing_message_claiming_work_is_nudged(self):
-        self.assertIsNotNone(Governor().review(turn(), step(CLOSING_500)), "the closing message claims work")
+    def test_every_closing_claim_is_read_in_one_scan(self):
+        from harness.agent import turn as turn_module
+
+        class CountingScan:
+            def __init__(self, real):
+                self.real, self.scans = real, 0
+
+            def finditer(self, text):
+                self.scans += 1
+                return self.real.finditer(text)
+
+        original = turn_module.CLOSING
+        counting = CountingScan(original)
+        turn_module.CLOSING = counting
+        try:
+            nudge = Governor().review(turn(), step(CLOSING_500))
+        finally:
+            turn_module.CLOSING = original
+        self.assertIsNotNone(nudge, "the closing message claims work")
+        self.assertEqual(counting.scans, 1, "one scan of the closing text for every claim")
 
 
 class ReviewSpeed(unittest.TestCase):

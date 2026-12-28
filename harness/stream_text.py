@@ -15,14 +15,11 @@ import json
 import os
 import re
 
-# A leaked internal name is structural: an underscore-joined fragment that is
-# incomplete (ends in `_`) or glued onto the word before it, or a glued suffix
-# ending in me/user (waitforuser). No tool name is listed. A complete
-# underscore-joined word standing on its own is kept: it may be a file name
-# (`wip_tokenizer.py`), and cutting it mid-stream amputates the word.
-# One underscore-joined segment: a run is cut one segment at a time by _tail_cut's loop,
-# so no nested repetition (which backtracks exponentially on a long run).
-_LEAK = re.compile(r"[a-z]+(?:_[a-z]+)*_$", re.I)
+# A skill ending the model wrote as words, also twice and glued: not_for_menot_for_me. wait_for_user is the same kind of leak.
+# A name cut short (not_for) is the same leak.
+_LEAK = re.compile(
+    r"(?:not_for(?:_me)?|NOT_FOR(?:_ME)?|notforme|wait_for(?:_user)?|WAIT_FOR(?:_USER)?|waitforuser)+$"
+)
 
 # A short ideograph run glued to a lowercase word: "wacht op jouw指令". A name keeps its
 # CJK ("Python的", "使用Python", "API接口"), and so does CJK set off by a space or a quote.
@@ -40,16 +37,8 @@ _EDGE = 32  # longer than any one leaked name
 
 @functools.lru_cache(maxsize=8)
 def _glued(endings: tuple) -> re.Pattern:
-    # Glued onto the word before it. An underscore run only counts when a
-    # sentence punctuation glues it on ("Booked.not_for_me"); a quote or
-    # backtick delimits a word instead, so a name inside it stays, and a
-    # letter before the run means the run is part of a longer word. Plain
-    # ending names and me/user suffixes also count glued onto a letter
-    # ("noteddone"), where the ending name itself is the leak.
     names = "|".join(re.escape(name) for name in sorted(endings, key=len, reverse=True))
-    letter = r"(?<=[a-z0-9])(?:" + (names + "|" if names else "") + r"[a-z]+(?:me|user))+$"
-    punct = r"(?<=[.,;:!?])(?:" + (names + "|" if names else "") + r"[a-z]+(?:_[a-z]+)+)$"
-    return re.compile(letter + "|" + punct, re.I)
+    return re.compile(rf"(?<=\S)(?:{names}|{_LEAK.pattern[:-1]})+$")
 
 
 def _tail_cut(pattern: re.Pattern, text: str) -> str:
@@ -57,13 +46,6 @@ def _tail_cut(pattern: re.Pattern, text: str) -> str:
     is looked at: the whole text on every piece of a streamed answer made a long answer quadratic."""
     while True:
         start = max(0, len(text) - _WINDOW - 1)  # one character more, for a pattern that looks behind
-        # Back the window start up to a word-run boundary, so a run that
-        # starts before the window is still matched from its first segment,
-        # and keep the one character before it for a lookbehind.
-        while start > 0 and (text[start].isalpha() or text[start] == "_") and (text[start - 1].isalpha() or text[start - 1] == "_"):
-            start -= 1
-        if start > 0:
-            start -= 1
         found = pattern.search(text[start:])
         if not found:
             return text
@@ -76,7 +58,7 @@ def _strip_leak(text: str, endings) -> str:
     """The names a running skill ends with (done, ...) are plain words, so they only count as a leak glued to the text
     before them, and only while a skill runs."""
     text = _tail_cut(_LEAK, text)
-    return _tail_cut(_glued(tuple(sorted(endings))), text)
+    return _tail_cut(_glued(tuple(sorted(endings))), text) if endings else text
 
 
 def collapse_repeats(text: str, similar: float = 0.85) -> str:
@@ -97,10 +79,9 @@ def collapse_repeats(text: str, similar: float = 0.85) -> str:
     return "\n\n".join(kept)
 
 
-def silent_nudge(tool_names: set[str] | None, endings=()) -> bool:
-    """A nudge whose only calls are internal, underscore-joined ending names
-    (not a plain-word ending such as done) has nothing to show."""
-    return bool(tool_names) and all("_" in name and name in endings for name in tool_names)
+def silent_nudge(tool_names: set[str] | None) -> bool:
+    """A skill nudge that only called not_for_me has nothing to show."""
+    return tool_names == {"not_for_me"}
 
 
 def _drop_stray_cjk(text: str) -> str:
@@ -125,7 +106,7 @@ def fold_chunk(current: str, chunk: str, tool_names: set[str] | None = None, end
     `new_step` marks the first piece of another model call, which starts a new paragraph.
     A silent skill nudge (`tool_names` is exactly not_for_me) leaves the answer as it was.
     """
-    if silent_nudge(tool_names, endings) or not chunk:
+    if silent_nudge(tool_names) or not chunk:
         return current
     if not current or chunk.startswith(current):
         merged = chunk
