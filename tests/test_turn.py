@@ -334,6 +334,98 @@ class Loops(unittest.TestCase):
                          "search_steps 0 turns the search budget off; only the repeat budget fires")
 
 
+class Circling(unittest.TestCase):
+    def edit_step(self, path, marker):
+        call = {"id": f"e{marker}", "function": {"name": "edit",
+                                                  "arguments": json.dumps({"path": path, "old_string": f"old{marker}"})}}
+        return Step(chunks=[""], calls=[call])
+
+    def check_step(self, marker, passed=False):
+        call = {"id": f"t{marker}", "function": {"name": "shell",
+                                                  "arguments": json.dumps({"command": f"pytest -q t{marker}"})}}
+        result = ["1 passed"] if passed else ["The tool failed (shell) exit code 1: 1 failed"]
+        return Step(chunks=[""], calls=[call]), result
+
+    def test_editing_the_same_file_after_a_failing_test_trips_at_the_limit(self):
+        loop = LoopDetector(circle_steps=2)
+        self.assertEqual(loop.check(self.edit_step("a.py", 1), ["ok"]), [])
+        step, result = self.check_step(1)
+        self.assertEqual(loop.check(step, result), [])
+        self.assertEqual(loop.check(self.edit_step("a.py", 2), ["ok"]), [], "one rewrite after a failure is one circling step")
+        step, result = self.check_step(2)
+        self.assertEqual(loop.check(step, result), [])
+        reasons = loop.check(self.edit_step("a.py", 3), ["ok"])
+        self.assertEqual([reason.kind for reason in reasons], ["circling"])
+        self.assertEqual(reasons[0].subject, "a.py")
+        self.assertIn("not getting anywhere", reasons[0].notice)
+
+    def test_the_default_limit_is_three_rewrites(self):
+        loop = LoopDetector()
+        for marker in range(1, 4):
+            self.assertEqual(loop.check(self.edit_step("a.py", marker), ["ok"]), [])
+            step, result = self.check_step(marker)
+            self.assertEqual(loop.check(step, result), [])
+        self.assertEqual([r.kind for r in loop.check(self.edit_step("a.py", 4), ["ok"])], ["circling"])
+
+    def test_alternating_files_does_not_trip(self):
+        loop = LoopDetector(circle_steps=2)
+        for marker, path in enumerate(("a.py", "b.py", "a.py", "b.py"), start=1):
+            self.assertEqual(loop.check(self.edit_step(path, marker), ["ok"]), [])
+            step, result = self.check_step(marker)
+            self.assertEqual(loop.check(step, result), [])
+
+    def test_a_pass_between_edits_resets_the_count(self):
+        loop = LoopDetector(circle_steps=2)
+        self.assertEqual(loop.check(self.edit_step("a.py", 1), ["ok"]), [])
+        step, result = self.check_step(1)
+        self.assertEqual(loop.check(step, result), [])
+        self.assertEqual(loop.check(self.edit_step("a.py", 2), ["ok"]), [])
+        step, result = self.check_step(2, passed=True)
+        self.assertEqual(loop.check(step, result), [])
+        self.assertEqual(loop.check(self.edit_step("a.py", 3), ["ok"]), [], "the pass cleared the failing check")
+        step, result = self.check_step(3)
+        self.assertEqual(loop.check(step, result), [])
+        self.assertEqual(loop.check(self.edit_step("a.py", 4), ["ok"]), [], "only one circling step since the pass")
+
+    def test_reads_of_different_files_do_not_trip(self):
+        loop = LoopDetector(circle_steps=2)
+        for path in ("a.py", "b.py", "c.py", "a.py"):
+            call = {"id": path, "function": {"name": "read_file", "arguments": json.dumps({"path": path})}}
+            self.assertEqual(loop.check(Step(chunks=[""], calls=[call]), ["text"]), [])
+
+    def test_a_shell_write_via_redirection_counts(self):
+        loop = LoopDetector(circle_steps=2)
+
+        def write(marker):
+            call = {"id": f"w{marker}", "function": {"name": "shell",
+                                                      "arguments": json.dumps({"command": f"printf 'x{marker}' > a.py"})}}
+            return Step(chunks=[""], calls=[call])
+
+        self.assertEqual(loop.check(write(1), ["ok"]), [])
+        step, result = self.check_step(1)
+        self.assertEqual(loop.check(step, result), [])
+        self.assertEqual(loop.check(write(2), ["ok"]), [])
+        step, result = self.check_step(2)
+        self.assertEqual(loop.check(step, result), [])
+        self.assertEqual([r.kind for r in loop.check(write(3), ["ok"])], ["circling"])
+
+    def test_the_first_trip_nudges_and_the_second_stops(self):
+        loop = LoopDetector(circle_steps=2)
+        governor = Governor()
+        for marker in (1, 2):
+            self.assertEqual(_verdict(turn(), governor, loop, self.edit_step("a.py", marker), ["ok"]).action,
+                             "continue")
+            step, result = self.check_step(marker)
+            self.assertEqual(_verdict(turn(), governor, loop, step, result).action, "continue")
+        self.assertEqual(_verdict(turn(), governor, loop, self.edit_step("a.py", 3), ["ok"]).action, "nudge")
+        step, result = self.check_step(3)
+        self.assertEqual(_verdict(turn(), governor, loop, step, result).action, "continue")
+        stopped = _verdict(turn(), governor, loop, self.edit_step("a.py", 4), ["ok"])
+        self.assertEqual(stopped.action, "stop")
+        self.assertEqual(stopped.reason.kind, "circling")
+        self.assertIn("not getting anywhere", stopped.reason.notice)
+
+
 class Verify(unittest.TestCase):
     """The VERIFY nudge was ablated: a change is no longer sent back for a check."""
 

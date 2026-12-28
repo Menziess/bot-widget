@@ -84,6 +84,7 @@ SEARCH_STEPS = 10  # default for HARNESS_SEARCH_STEPS: this many steps of only s
 OWN_ROOT = os.path.dirname(os.path.dirname(os.path.dirname(os.path.abspath(__file__))))  # the checkout this runs from
 LOOP_REPEATS = 3  # default for HARNESS_LOOP_REPEATS: the same call with the same arguments and result this many times in a row
 FAIL_STEPS = 3  # default for HARNESS_FAIL_STEPS: one kind of call failing this many times in a row ends the turn
+CIRCLE_STEPS = 3  # default for HARNESS_CIRCLE_STEPS: rewriting the same file after a failing check this many times in a row ends the turn
 # A skill is over when the model calls one of these. A message that ends without a call (a bare "let me look") gets
 # the skill guard's nudge code to go on first.
 SKILL_ENDINGS = {"done": "Call this when the skill is finished and you have said the result.",
@@ -773,7 +774,8 @@ class LeanAgent:
         frozen_specs: list[dict] | None = None
         max_steps = max(_env_int("HARNESS_MAX_STEPS", MAX_STEPS), 1)
         loop = LoopDetector(_env_int("HARNESS_LOOP_REPEATS", LOOP_REPEATS), _env_int("HARNESS_SEARCH_STEPS", SEARCH_STEPS),
-                            _env_int("HARNESS_FAIL_STEPS", FAIL_STEPS), max_steps=max_steps)
+                            _env_int("HARNESS_FAIL_STEPS", FAIL_STEPS), max_steps=max_steps,
+                            circle_steps=_env_int("HARNESS_CIRCLE_STEPS", CIRCLE_STEPS))
         started = time.monotonic()
         usage = {"prompt_tokens": 0, "completion_tokens": 0, "cached_tokens": 0, "steps_detail": []}
         cancelled = False
