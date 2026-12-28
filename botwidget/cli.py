@@ -15,6 +15,7 @@ USAGE = (
     "       botwidget doctor\n"
     "       botwidget --instances\n"
     "       botwidget --login-item on|off|status|restart\n"
+    "       botwidget telegram\n"
     "       botwidget task add|list|show ...\n"
     f"       botwidget {'|'.join(COMMANDS)} ...\n"
     "\n"
@@ -38,6 +39,9 @@ def cli_exit(argv: list[str]):
     if word == "task":
         from botwidget.task_cli import main as task_main
         return task_main(argv[1:])
+    if word == "telegram":
+        from botwidget.telegram import main as telegram_main
+        return telegram_main(argv[1:])
     if word in COMMANDS:
         from botwidget.remote import main as remote_main
         remote_main(argv)

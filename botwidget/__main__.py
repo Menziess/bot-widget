@@ -13,6 +13,12 @@ if sys.argv[1:2] == ["task"]:
 
     sys.exit(task_main(sys.argv[2:]))
 
+# The Telegram channel polls the Bot API and must run with no Qt either.
+if sys.argv[1:2] == ["telegram"]:
+    from botwidget.telegram import main as telegram_main
+
+    sys.exit(telegram_main(sys.argv[2:]))
+
 # Before Qt: --help used to fall through and open a widget.
 from botwidget.cli import help_requested, print_help
 

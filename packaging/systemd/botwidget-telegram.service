@@ -1,0 +1,20 @@
+[Unit]
+Description=Telegram channel for the local bot-widget agent (long-polling, no public port)
+After=network-online.target
+
+[Service]
+Type=simple
+# The token and allowlist live only in this env file, never in the repo:
+#   ~/.config/botwidget/telegram.env
+#     TELEGRAM_BOT_TOKEN=...
+#     TELEGRAM_ALLOWED_USER_IDS=123456789
+#     TELEGRAM_BOT=acp:local   (optional)
+EnvironmentFile=%h/.config/botwidget/telegram.env
+# Installed tool: use the botwidget on PATH. From a checkout instead:
+#   ExecStart=%h/Projects/bot-widget/.venv/bin/python -m botwidget telegram
+ExecStart=%h/.local/bin/botwidget telegram
+Restart=on-failure
+RestartSec=5
+
+[Install]
+WantedBy=default.target
