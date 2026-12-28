@@ -682,6 +682,13 @@ class LeanAgent:
                     step = await self._step_or_retry_stall(session_id, store, messages, usage, answer,
                                                            governor.nudged, required)
                 except ModelError as error:
+                    # An over-long prompt has nothing to fold when this turn itself is too big:
+                    # stub its tool results in the request as built and retry once. Rebuilding
+                    # from the store would bring the full results back, so do not rebuild here.
+                    if not retried and "exceed_context_size_error" in str(error).lower() \
+                            and self._stub_tool_results(messages):
+                        retried = True
+                        continue
                     # H8: the API refused the whole prompt: shorten the history and go on, once.
                     refused = str(error).startswith(("HTTP 429:", "HTTP 400:", "HTTP 422:", "HTTP 5"))
                     if retried or not refused or not await self._condense(store):
@@ -776,6 +783,14 @@ class LeanAgent:
                 await self._chunk(session_id, "agent", stalled, uuid.uuid4().hex)
                 store.add("bot", stalled)
                 return PromptResponse(stop_reason="end_turn")
+            if "exceed_context_size_error" in str(error).lower():
+                # The retry after stubbing (or folding older turns) still did not fit: say so
+                # in plain words instead of handing the user the raw HTTP error.
+                message = ("The prompt was too large for the model's context size, even after shortening "
+                           "the tool results. Try a shorter question, or start a new session.")
+                await self._chunk(session_id, "agent", message, uuid.uuid4().hex)
+                store.add("bot", message)
+                return PromptResponse(stop_reason="end_turn")
             store.usage({"at": round(time.time(), 3), "bot": self.bot, "model": self.model.model,
                          "ms": round((time.monotonic() - started) * 1000), "error": str(error)[:300]})
             # The reason travels in _meta: "refusal" alone cannot tell a 401 from a bad prompt.
@@ -794,6 +809,20 @@ class LeanAgent:
         self._record_turn(store, said=said, cancelled=cancelled, started=started, first=answer.first, steps=steps, last=last,
                           usage=usage, messages=messages)
         return PromptResponse(stop_reason="cancelled" if cancelled else "end_turn")
+
+    @staticmethod
+    def _stub_tool_results(messages: list) -> bool:
+        """Stub every tool result longer than RESULT_STUB in this turn's request, in place.
+
+        The full output stays where spill put it, so the model can read it back. False when
+        nothing is long enough to stub, so the caller does not retry the same request."""
+        stubbed = False
+        for message in messages:
+            if message.get("role") == "tool" and len(message.get("content") or "") > context.RESULT_STUB:
+                message["content"] = " ".join(message["content"][:context.RESULT_STUB].split()) \
+                    + "… (shortened to fit)"
+                stubbed = True
+        return stubbed
 
     async def _condense(self, store: SessionStore) -> bool:
         """Fold the oldest two turns (4 messages) into the summary and delete them. False when that is not possible:
