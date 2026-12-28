@@ -1651,9 +1651,11 @@ class FaceWindow(MarkedShow, QWidget):
             blocks.append(status_block(self.link.note()))
         if self._queue:
             blocks.append(status_block("Queued, click one to edit it"))
-            waiting = [{"role": "user", "text": attachments.label_with(item["text"], item["files"]),
-                        "queued": item["id"]} for item in self._queue]
-            blocks += conversation_blocks(waiting, self.bot_name, limit=len(waiting), max_chars=10 ** 9)
+            for item in self._queue:
+                blocks += conversation_blocks(
+                    [{"role": "user", "text": attachments.label_with(item["text"], item["files"]),
+                      "queued": item["id"]}], self.bot_name, limit=1, max_chars=10 ** 9)
+                blocks.append(control_block("button", "▶ Send now", f"send_now/{item['id']}"))
         if not self._has_attention():  # the bot does not think while it waits for you
             blocks += [role_panel("bot"), plain_block("busy")]
         text = block_text(blocks) + "|field"
@@ -1911,6 +1913,9 @@ class FaceWindow(MarkedShow, QWidget):
 
     def _menu_command(self, command: str):
         kind, _, rest = command.partition("/")
+        if kind == "send_now":
+            self._send_now_queued(rest)
+            return
         if kind in ("answer", "approve"):
             self._attention_command(kind, rest)
             return
@@ -2062,6 +2067,26 @@ class FaceWindow(MarkedShow, QWidget):
         item = self._queue.pop(0)
         self._queue_hold, self._queue_hold_until = True, time.monotonic() + QUEUE_HOLD_S
         self.on_user_message(item["text"], files=item["files"])
+
+    def _send_now_queued(self, queued_id: str):
+        """Play on a queued message: it leaves the queue and goes out at once, into the running turn.
+
+        An ACP turn takes it as steering at its next model step; every other backend takes it
+        through the outbox, which sends at once instead of waiting for the turn to end.
+        """
+        item = next((i for i in self._queue if i["id"] == queued_id), None)
+        if item is None:
+            return
+        self._queue.remove(item)
+        text = attachments.message_with(item["text"], item["files"])
+        if self.acp is not None:
+            threading.Thread(target=self.acp.steer, args=(text,), daemon=True).start()
+        else:
+            day = datetime.datetime.now(datetime.timezone.utc).strftime("%Y-%m-%d")
+            cid = hashlib.sha256(f"{self.agent_id}\n{text}\n{day}".encode()).hexdigest()[:32]
+            self._outbox.add(text, cid)
+            self._pump_outbox()
+        self._sync_bubble(self._chat or self._latest(), force=True)
 
     def _edit_queued(self, queued_id: str):
         """Click on a queued message: it leaves the queue and is back in the field to change."""

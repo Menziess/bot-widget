@@ -538,6 +538,36 @@ class AcpTurns(unittest.TestCase):
         self.assertEqual(link.chat()["activity"], "Op November 26", "a tool is not a thought, and a space starts none")
         self.assertEqual(link.chat()["tool"], "shell")
 
+    def test_steer_while_a_turn_runs_goes_to_the_agent_without_a_second_prompt(self):
+        link = self.link()
+        self.assertTrue(wait_for(lambda: not link.active()))
+        asked = []
+
+        class Stub:
+            async def ask(self, method, params):
+                asked.append((method, params))
+                return {}
+
+        link._client = Stub()
+        link._sending = True
+        ok, error = link.steer("Steer me")
+        self.assertTrue(ok, error)
+        self.assertTrue(wait_for(lambda: asked), "the steer reaches the agent at once")
+        self.assertEqual(asked, [("steer", {"text": "Steer me"})])
+        self.assertEqual(link.messages[-1], {"role": "user", "text": "Steer me"})
+        ok, why = link.send("again")
+        self.assertFalse(ok)
+        self.assertIn("still answering", why, "a plain send still waits, only steer goes in")
+        link._sending = False
+        link._client = None
+
+    def test_steer_with_no_turn_running_is_a_plain_send(self):
+        link = self.link()
+        self.assertTrue(wait_for(lambda: not link.active()))
+        with mock.patch.object(link, "send", return_value=(True, "")) as send:
+            self.assertEqual(link.steer("Hello"), (True, ""))
+        send.assert_called_once_with("Hello")
+
     def test_a_second_send_waits_and_a_silent_turn_says_nothing_came_back(self):
         """Should refuse a send while one is running, and say so when a turn ends with no words."""
         import asyncio

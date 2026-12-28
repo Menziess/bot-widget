@@ -587,6 +587,37 @@ if __name__ == "__main__":
 
 
 
+class Steer(unittest.IsolatedAsyncioTestCase):
+    async def test_a_steer_is_held_until_the_next_model_step_and_then_joins_the_request(self):
+        from harness.agent.agent import LeanAgent
+        from harness.agent.store import SessionStore
+
+        folder = tempfile.mkdtemp()
+        self.addCleanup(shutil.rmtree, folder, True)
+        agent = LeanAgent("Test", object(), folder=folder)
+        store = SessionStore(folder)
+        self.addCleanup(store.close)
+        agent.stores["s"] = store
+        agent._tool_session = "s"
+        agent.conn = None  # _chunk is a no-op without a connection
+        self.assertEqual(await agent.ext_method("steer", {"text": "Steer me"}), {"text": "steering"})
+        self.assertEqual(await agent.ext_method("steer", {"text": ""}), {"error": "nothing to steer"})
+        messages = []
+        await agent._drain_steers("s", store, messages)
+        self.assertEqual(messages, [{"role": "user", "content": "Steer me"}])
+        self.assertIn("Steer me", [m["text"] for m in store.messages()])
+        await agent._drain_steers("s", store, messages)
+        self.assertEqual(messages, [{"role": "user", "content": "Steer me"}], "drained once, not twice")
+
+    async def test_a_steer_with_no_conversation_is_refused(self):
+        from harness.agent.agent import LeanAgent
+
+        agent = LeanAgent("Test", object(), folder=tempfile.mkdtemp())
+        agent._tool_session = ""
+        self.assertEqual(await agent.ext_method("steer", {"text": "Steer me"}),
+                         {"error": "no conversation to steer"})
+
+
 class SelfEditFlag(unittest.IsolatedAsyncioTestCase):
     async def test_a_write_to_the_widgets_own_python_marks_the_turn_and_the_end_clears_it(self):
         import tempfile

@@ -2759,6 +2759,37 @@ class BubbleHover(unittest.TestCase):
         self.assertEqual(bubble._entry.text(), "Change me")
         self.assertNotIn("Queued", bubble.full_text)
 
+    def test_play_on_a_queued_message_while_the_bot_works_delivers_it_and_dequeues_it(self):
+        import time
+
+        self.type_while_working("Steer me")
+        self.finish_growth()
+        queued = next(panel for panel in self.window.bubble._geom[0] if panel.get("queued"))
+        commands = [line["command"] for panel in self.window.bubble._geom[0]
+                    for line in panel["lines"] if line["kind"] == "control"]
+        self.assertIn(f"send_now/{queued['queued']}", commands, "a play button sits under the queued message")
+        acp = unittest.mock.Mock()
+        self.window.acp = acp
+        self.window._sync_bubble = lambda *args, **kwargs: None
+        self.window._menu_command(f"send_now/{queued['queued']}")
+        deadline = time.monotonic() + 2
+        while not acp.steer.called and time.monotonic() < deadline:
+            time.sleep(0.01)
+        self.assertEqual(self.window._queue, [])
+        acp.steer.assert_called_once_with("Steer me")
+        self.window.acp = None
+        del self.window._sync_bubble
+
+    def test_a_queued_message_without_play_stays_queued(self):
+        self.type_while_working("Wait for the turn")
+        acp = unittest.mock.Mock()
+        self.window.acp = acp
+        self.assertEqual([item["text"] for item in self.window._queue], ["Wait for the turn"])
+        self.assertEqual(self.window._outbox.items, [])
+        acp.steer.assert_not_called()
+        acp.send.assert_not_called()
+        self.window.acp = None
+
     def test_the_arrow_cursor_turns_into_a_hand_over_a_queued_message_in_the_cloud(self):
         self.type_while_working("Change me")
         self.finish_growth()
