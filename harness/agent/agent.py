@@ -265,6 +265,7 @@ class LeanAgent:
         self._tool_session = ""
         self._workspace = ""
         self._inbox: dict[str, list[str]] = {}
+        self._steers: dict[str, list[str]] = {}  # a message played into a running turn: read at the next model step
         self._locks: dict[str, asyncio.Lock] = {}
         self._aio = None
         self._shutting = False
@@ -431,6 +432,17 @@ class LeanAgent:
                 return {"error": "no conversation to add to"}
             store.add("tool", str(params.get("text") or ""))
             return {"text": "noted"}
+        if method == "steer":
+            # Into the running turn, at its next model step: the turn reads it from _steers, it does not wait
+            # for the turn to end. With no turn running it waits in _steers for the next turn.
+            if not self._tool_session:
+                return {"error": "no conversation to steer"}
+            text = str(params.get("text") or "")
+            if not text:
+                return {"error": "nothing to steer"}
+            # Drained by the running turn at its next model step, or by the next turn as its opener.
+            self._steers.setdefault(self._tool_session, []).append(text)
+            return {"text": "steering"}
         if method != "tool":
             return {"error": f"unknown question {method}"}
         tool = self.tools.find(str(params.get("name") or ""))
@@ -694,6 +706,7 @@ class LeanAgent:
                                      tools=self.tools.specs(turn))
             await self._usage(session_id, store)
             for _step in range(max_steps):
+                await self._drain_steers(session_id, store, messages)
                 steps += 1
                 mark = answer.text  # what stays on screen if this step turns out to be progress
                 try:
@@ -785,6 +798,7 @@ class LeanAgent:
                     notice = (f"I stopped after {max_steps} steps in one turn. Say continue and I will "
                               "carry on from here.")
                     last["step_limit"] = max_steps
+            await self._drain_steers(session_id, store, messages)  # a steer that arrived during the last step
             if not answer.text and progress and not cancelled:
                 for index, value in enumerate(progress[-1]):  # no closing message: the last thing said is all there is
                     await answer.add(value, index == 0)
@@ -864,6 +878,14 @@ class LeanAgent:
             workspace=self._workspace) >= context.FILL_SUMMARISE
         if not cancelled and not self._summarising:
             self._summary_task = asyncio.create_task(self.summarise(store, filled=filled))
+
+    async def _drain_steers(self, session_id: str, store: SessionStore, messages: list) -> None:
+        """Play in what was steered into this turn: stored, shown, and in the next request."""
+        steers = self._steers.pop(session_id, [])
+        for text in steers:
+            store.add("user", text)
+            await self._chunk(session_id, "user", text)
+            messages.append({"role": "user", "content": text})
 
     async def _wait_for_summary(self) -> None:
         """Give the previous turn's compaction SUMMARY_WAIT_S to finish before this request is built.

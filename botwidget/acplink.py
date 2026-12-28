@@ -336,6 +336,31 @@ class AcpLink:
         self._changed()
         return True, ""
 
+    def steer(self, text: str) -> tuple[bool, str]:
+        """Play a queued message into the running turn instead of waiting for it to end.
+
+        Unlike send, this is accepted while a turn runs: the agent reads it at its next
+        model step. With no turn running it is just a send.
+        """
+        with self._lock:
+            running = self._sending or self._followup
+            client = self._client
+            if running and client is None:
+                return False, "the agent is not running"
+            if running:
+                self.messages.append({"role": "user", "text": text})
+        if not running:
+            return self.send(text)
+        asyncio.run_coroutine_threadsafe(self._steer(client, text), self._loop)
+        self._changed()
+        return True, ""
+
+    async def _steer(self, client, text: str) -> None:
+        try:
+            await client.ask("steer", {"text": text})
+        except Exception:
+            pass  # the message is already in the chat; a lost steer must not take the turn down
+
     def chat(self) -> dict:
         """The conversation so far, one line of activity, and any approval that waits."""
         with self._lock:
