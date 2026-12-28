@@ -20,45 +20,18 @@ from typing import NamedTuple
 from harness import RESUME_PROMPT
 from harness.agent.tools import TOOL_OUTPUT, repair_json
 
-# Generic, language-shaped signals instead of word lists: past participles are
-# recognised by their suffix (-ed, -en, -d), promises by a first-person token
-# followed by a verb-shaped token, and negation by a short token ending in t or o
-# (or n't). The model decides the meaning; these shapes only decide whether a
-# closing message looks like a claim or an acknowledgement.
-
-def _words(text: str) -> list[str]:
-    return re.findall(r"[^\W\d_]+(?:['-][^\W\d_]+)*", (text or "").lower())
-
-
-def _participle(text: str) -> bool:
-    # Past-participle suffixes only: -ed, -en, -d. A bare -t or -n is too
-    # common in plain nouns ("mascot", "taken"), so it is not a claim shape.
-    # A claim is a predicate, so the participle needs a preceding word: a
-    # bare token ("SILVER-ORCHID-7") is a value, not a claim about work.
-    words = _words(text)
-    return any(i > 0 and len(w) >= 5 and (w.endswith("ed") or w.endswith("en") or w.endswith("d"))
-              and not words[i - 1].isdigit() for i, w in enumerate(words))
-
-
-def _negated_before(text: str, start: int) -> bool:
-    for w in _words(text[:start])[-3:]:
-        if "n't" in w or (len(w) <= 4 and (w.endswith("t") or w.endswith("o"))):
-            return True
-    return False
-
-
-def _claim_kind(text: str) -> str | None:
-    words = _words(text)
-    if not words or text.strip().endswith("?"):
-        return None
-    if any(w in ("i", "ik", "we", "wij", "me", "mij") or w.startswith("let") for i, w in enumerate(words)
-           if any(x.endswith("y") or x.endswith("ing") or x.endswith("en") for x in words[i + 1:i + 4])):
-        return "promise"
-    if _participle(text):
-        return "participle"
-    if len(words) >= 3 and 4 <= len(words[0]) <= 5 and words[0].endswith("e"):
-        return "status"
-    return None
+# Words that own up to a failure: a closing message with one of them needs no second round.
+FAILURE_WORDS = re.compile(r"\b(fail|failed|error|unable|cannot|can't|could not|couldn't|not found)\b", re.IGNORECASE)
+# Closing words that promise work, or claim it was done. One list for every tool.
+# "ik ga" is also "I'm going" (naar huis) and "I agree" (akkoord). Those are not a promise to use a tool.
+PROMISE = (r"\b(let me|let's|i'll|i will|i'm going to|i am going to|ik zal|laat me|laten we|ik doe het|"
+           r"ik ga(?!\s+(?:naar|akkoord|ervan|weg|uit|mee|terug|samen|niet)\b))\b")
+DONE_CLAIM = r"\b(done|written|created|executed|ran|gedaan|uitgevoerd|geïmplementeerd|geslaagd|slagen|gelukt|verwijderd|toegevoegd)\b"
+WRITE_CLAIM = r"\b(wrote|written|saved|created|now contains|geschreven|opgeslagen|aangemaakt|aangepast|gewijzigd|toegevoegd|bevat nu)\b"
+# One scan reads every closing claim: each claim is an optional named-group lookahead, so every position is
+# checked for all claims and a word two claims share ("written", "toegevoegd") still counts for both.
+CLOSING = re.compile(
+    rf"(?=(?P<promise>{PROMISE}))?(?=(?P<done>{DONE_CLAIM}))?(?=(?P<write>{WRITE_CLAIM}))?")
 WRITERS = {"write_file", "edit", "shell", "delete_file"}
 SEARCHES = {"search", "find_files"}
 READERS = SEARCHES | {"read_file", "list_dir"}
@@ -69,6 +42,8 @@ CHANGERS = {"write_file", "edit", "delete_file", "memory_write", "memory_forget"
 TOOL_NAME = re.compile(
     r"\b[a-z]+(?:_[a-z]+)+\b|\b[a-z]+(?= tool\b)|(?<=\btool )[a-z][a-z0-9_]*\b",
     re.IGNORECASE)
+# A name the user turned down is not a request: "niet run_skill", "not the shell tool".
+_NEGATED = re.compile(r"\b(?:niet|not|never|no|don't|do not)\b(?:\s+\S+){0,3}\s*$", re.IGNORECASE)
 
 
 def named_tools(text: str, offered) -> list[str]:
@@ -81,7 +56,7 @@ def named_tools(text: str, offered) -> list[str]:
         name = name.lower()
         if name not in offered or name in seen:
             return
-        if _negated_before(text or "", start):
+        if _NEGATED.search((text or "")[:start]):
             return
         seen.add(name)
         found.append(name)
@@ -105,7 +80,7 @@ def skill_requested(text: str, name: str) -> bool:
     if f"/{bare.lower()}" in (text or "").lower():
         return True
     for match in re.finditer(rf"\b{re.escape(bare)}\b", text or "", re.IGNORECASE):
-        if not _negated_before(text or "", match.start()):
+        if not _NEGATED.search((text or "")[:match.start()]):
             return True
     return False
 
@@ -184,18 +159,13 @@ class Guard:
 
 
 class FailedToolGuard(Guard):
-    """The last tools all failed and the closing words do not acknowledge it: no
-    past-participle or negation-shaped token in the closing text."""
+    """The last tools all failed and the closing words do not say so."""
 
     name = "failed_tool"
 
     def review(self, turn, step):
         said = step.text.strip()
-        if not turn.tool_failed or not said:
-            return None
-        if _participle(said) or any("n't" in w or (len(w) <= 4 and (w.endswith("t") or w.endswith("o"))) for w in _words(said)):
-            return None  # the model owned up to the failure, in any wording
-        return Nudge(self.name)
+        return Nudge(self.name) if turn.tool_failed and said and not FAILURE_WORDS.search(said) else None
 
 
 def _same_question(left: str, right: str) -> bool:
@@ -239,44 +209,48 @@ class NamedToolGuard(Guard):
         return Nudge(f"{self.name}: {', '.join(hits)}", tool=hits[0] if len(hits) == 1 else "")
 
 
+# The claims a closing message can make, in the order they are read, and what discharges each:
+# frozenset() is never met, None is any tool, a set is those tools.
+CLAIMS = (("promise", frozenset()), ("done", None), ("write", WRITERS))
+
+
 class ClaimGuard(Guard):
-    """A closing message shaped like a promise, a participle claim or a status
-    word, with no tool call of the kind that could back it. Shape only: the
-    model decides what it means."""
+    """A closing promise or claim of work that this turn has no tool call for. One scan reads every claim."""
 
     name = "claim"
-    strength = 1
-    limit = 3  # one nudge per kind, so a turn always ends
+    strength = 1  # an obligation: a promise or claim of work only a call discharges
+    limit = len(CLAIMS)  # one nudge per claim, so a turn always ends
 
     def __init__(self):
         self.used = Counter()
 
     def review(self, turn, step):
-        if turn.skill_on or step.text.strip().endswith("?"):
+        if turn.skill_on:
             return None
-        kind = _claim_kind(step.text)
-        if not kind or self.used[kind]:
+        said = step.text.strip()
+        if said.endswith("?"):
             return None
-        if kind == "participle":
-            # A completion claim of any kind is backed by any tool call this
-            # turn made (and not by an unchecked change): requiring a writer
-            # for every participle nudged read-only turns that already did
-            # the work, costing a whole extra model call each.
-            met = bool(turn.called) and not turn.unchecked
-        elif kind == "status":
-            met = bool(turn.called) and not turn.unchecked
-        else:  # promise: a closing promise is never discharged by a call already made
-            met = False
-        if met:
-            return None
-        self.used[kind] += 1
-        return Nudge(self.name)
+        groups = {name for hit in CLOSING.finditer(said[-200:].lower()) for name, _ in CLAIMS if hit.group(name)}
+        for name, needs in CLAIMS:
+            if name not in groups or self.used[name]:
+                continue
+            if needs is None:
+                met = bool(turn.called) and not turn.unchecked
+            elif needs and not needs & turn.offered:
+                continue  # the tool is not there to ask for
+            else:
+                met = bool(turn.called & needs)
+            if met:
+                continue
+            self.used[name] += 1
+            return Nudge(self.name)
         return None
 
 
-# A path or file name in the user text (structure, not wording), and a quoted
-# or numbered result in the closing text. Short answers are exempt: brevity is
-# an answer, not a paraphrase.
+# The ask for content about something, and the path or file name it names: READ_ASK reads off the user, where
+# WRITE_CLAIM reads the claim off the model. The closing text used the result when it quotes it.
+READ_ASK = re.compile(r"\b(what'?s in|what is in|which|welke|find|zoek|tell me|vertel|how many|hoeveel|"
+                      r"wat (?:staat|zit|steekt|ligt) er in)\b", re.IGNORECASE)
 READ_PATH = re.compile(r"[\w.-]+[/\\][\w./\\-]+|[\w.-]+\.\w{1,6}")
 QUOTED = re.compile(r'"[^"]*"|\'[^\']*\'|`[^`]*`|\d')
 
@@ -291,15 +265,17 @@ class ReadGuard(Guard):
         # A failed read returned nothing to quote; saying it failed closes the turn, and FailedToolGuard owns that.
         if turn.skill_on or turn.tool_failed:
             return None
-        if not READ_PATH.search(turn.user_text) or not turn.called & READERS:
+        if not (READ_ASK.search(turn.user_text) and READ_PATH.search(turn.user_text)):
             return None
-        if len(step.text.strip()) <= 15 or QUOTED.search(step.text):
-            return None  # short or quoted: the answer uses what the read returned
-        return Nudge(self.name)
+        if not turn.called & READERS:
+            return None
+        return Nudge(self.name) if not QUOTED.search(step.text) else None
 
 
-# A rendered-effect claim is structural: a second clause after a separator
-# carrying a participle/state token ("Fixed — it is centred now.").
+# Words that claim a rendered effect: position, visibility or layout of what the user sees.
+VISUAL_CLAIM = re.compile(
+    r"\b(centred|centered|visible|appears|position|layout|looks|on screen|in the middle|in het midden|"
+    r"buiten beeld|pop-?over|midden)\b", re.IGNORECASE)
 # Tools that observe rendered state, not just a server, source or syntax.
 OBSERVERS = {"browser_read", "browser_errors", "browser_measure"}
 
@@ -314,16 +290,10 @@ class EffectGuard(Guard):
     def review(self, turn, step):
         if turn.skill_on or step.text.strip().endswith("?"):
             return None
-        # A rendered-state claim is only possible when a browser tool was in
-        # the turn at all; a participle about a process ("exited 1") is not
-        # a claim about where an element landed.
-        if not turn.called & {"browser_tabs", "browser_read", "browser_act", "browser_errors", "browser_measure"}:
-            return None
         if not turn.called & (CHANGERS | {"shell"}):  # shell can change rendered state too
             return None
-        clauses = re.split(r"\s+[—\-]\s+|\s+,\s+", step.text.strip())
-        if len(clauses) < 2 or not _participle(clauses[-1]):
-            return None  # one clause, or no state token in the second: no rendered claim
+        if not VISUAL_CLAIM.search(step.text):
+            return None
         return None if turn.called & OBSERVERS else Nudge(self.name)
 
 
