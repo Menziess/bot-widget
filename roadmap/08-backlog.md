@@ -88,7 +88,7 @@ Smallest first step: reproduce it with a fake model that answers `HTTP 400: ... 
 
 Needs Stefan (does not block the first step): which question or task produced the error he saw.
 
-- [ ] **exceed_context_size_error inside one turn: stub and retry** (feature) See this section.
+- [x] **exceed_context_size_error inside one turn: stub and retry** (feature) See this section.
 
 ### 7. Browser click, forms and scroll
 
