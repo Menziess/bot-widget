@@ -1951,6 +1951,7 @@ class LeanAgent:
         if self._summarising:
             return
         self._summarising = True
+        older, upto, text = [], None, ""
         try:
             while self._streaming:
                 await self._stream_idle.wait()
@@ -1972,8 +1973,42 @@ class LeanAgent:
                 for session_id in self.stores:
                     await self._usage(session_id, store, compacted=True)
         except ModelError:
-            pass  # the next turn still works; the summary is simply tried again later
+            if older and upto is not None:
+                try:
+                    self._deterministic_fold(store, older, upto, text)
+                except (OSError, sqlite3.OperationalError, sqlite3.ProgrammingError):
+                    pass  # the session folder may already have been removed
         except (OSError, sqlite3.OperationalError, sqlite3.ProgrammingError):
             pass  # the session folder may already have been removed (tests, --live teardown)
         finally:
             self._summarising = False
+
+    @staticmethod
+    def _deterministic_fold(store: SessionStore, older: list[dict], upto: int, text: str) -> None:
+        """Fold *older* without a model: spill the text and leave a one-line marker.
+
+        Advancing summary_upto stops the same batch being retried, and build() shows only the
+        marker. The messages stay in the store; the spill file is the record.
+        """
+        from harness.agent.spill import spill
+
+        try:
+            _, path = spill(text, "fold")
+            if not path and len(text) > 1:
+                # spill() only writes above its limit; a fold must always leave a file.
+                previous = os.environ.get("HARNESS_TOOL_OUTPUT_LIMIT")
+                os.environ["HARNESS_TOOL_OUTPUT_LIMIT"] = "1"
+                try:
+                    _, path = spill(text, "fold")
+                finally:
+                    if previous is None:
+                        os.environ.pop("HARNESS_TOOL_OUTPUT_LIMIT", None)
+                    else:
+                        os.environ["HARNESS_TOOL_OUTPUT_LIMIT"] = previous
+        except OSError:
+            path = ""
+        first = upto - len(older) + 1
+        marker = (f"turns {first}–{upto} folded, full text in {path}" if path
+                  else f"turns {first}–{upto} folded, full text kept in the session store")
+        store.set("folded", f"{store.get('folded')}\n{marker}" if store.get("folded") else marker)
+        store.set("summary_upto", str(upto))
