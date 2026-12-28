@@ -74,7 +74,7 @@ def _claim_socket_path(path: str):
     unlink it, and both bind, leaving one holding the socket and the other
     blocked on Chrome's Allow popup. The lock is held for the daemon's life.
     """
-    lock_file = open(path + ".lock", "w")
+    lock_file = open(path + ".lock", "w")  # noqa: SIM115  (lock held for the daemon's life)
     try:
         fcntl.flock(lock_file, fcntl.LOCK_EX | fcntl.LOCK_NB)
     except OSError:
