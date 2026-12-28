@@ -280,6 +280,7 @@ class FaceWindow(MarkedShow, QWidget):
     # Result of the POST from the sending thread back to the window.
     message_done = Signal(str, bool, bool, str)
     attention_done = Signal(bool, str)  # the answer to a question or approval went through, or why not
+    send_now_done = Signal(str, bool, str)  # a queued message played into the running turn, or why not
     move_widget = Signal(int, int)  # the bot asked this face to go somewhere: on the UI thread
     mark_widget = Signal(dict)  # the bot asked for a note or a circle on the screen: on the UI thread
     start_command = Signal(str)  # the bot asked for a slash command to be run, as if typed: on the UI thread
@@ -341,6 +342,8 @@ class FaceWindow(MarkedShow, QWidget):
         self._answering = set()
         self._attention_note = ""
         self.attention_done.connect(self._on_attention_done)
+        self.send_now_done.connect(self._on_send_now_done)
+        self._send_now_pending = set()  # queued ids with a Send now delivery in flight
         self._queue = []
         self._queue_hold = False
         self._queue_hold_until = 0.0
@@ -1943,7 +1946,7 @@ class FaceWindow(MarkedShow, QWidget):
     def _chat_blocks(self, messages: list, greet: bool) -> list:
         """The conversation, then the busy marker while a message is on its way, then why it is not going out."""
         shown = messages[-self._depth:]
-        blocks = conversation_blocks(shown, self.bot_name, limit=len(shown), max_chars=10 ** 9)
+        blocks = conversation_blocks(shown, self.bot_name, limit=len(shown), max_chars=10 ** 9, send_now=True)
         if blocks and len(messages) > len(shown):
             blocks[:0] = [role_panel("more"), plain_block("more")]
         if not blocks and greet:
@@ -2069,23 +2072,48 @@ class FaceWindow(MarkedShow, QWidget):
         self.on_user_message(item["text"], files=item["files"])
 
     def _send_now_queued(self, queued_id: str):
-        """Play on a queued message: it leaves the queue and goes out at once, into the running turn.
+        """Play on a queued message: it goes out at once, into the running turn.
 
         An ACP turn takes it as steering at its next model step; every other backend takes it
-        through the outbox, which sends at once instead of waiting for the turn to end.
+        through the outbox, which sends at once instead of waiting for the turn to end. The queue
+        item leaves only once delivery succeeds, so a failed steer stays queued, not lost.
         """
         item = next((i for i in self._queue if i["id"] == queued_id), None)
-        if item is None:
+        if item is None or queued_id in self._send_now_pending:
             return
-        self._queue.remove(item)
         text = attachments.message_with(item["text"], item["files"])
         if self.acp is not None:
-            threading.Thread(target=self.acp.steer, args=(text,), daemon=True).start()
+            self._send_now_pending.add(queued_id)
+            threading.Thread(target=self._steer_queued, daemon=True,
+                             args=(queued_id, text)).start()
+            return
+        self._queue.remove(item)
+        day = datetime.datetime.now(datetime.timezone.utc).strftime("%Y-%m-%d")
+        cid = hashlib.sha256(f"{self.agent_id}\n{text}\n{day}".encode()).hexdigest()[:32]
+        self._outbox.add(text, cid)
+        self._pump_outbox()
+        self._sync_bubble(self._chat or self._latest(), force=True)
+
+    def _steer_queued(self, queued_id: str, text: str):
+        """Deliver one queued message as steering from a worker thread; report back on the UI thread."""
+        try:
+            result = self.acp.steer(text)
+        except Exception as error:
+            result = (False, f"{type(error).__name__}: {error}")
+        ok, error = result if isinstance(result, tuple) else (bool(result), "")
+        if self._alive:
+            self.send_now_done.emit(queued_id, ok, error)
+
+    def _on_send_now_done(self, queued_id: str, ok: bool, error: str):
+        self._send_now_pending.discard(queued_id)
+        if ok:
+            item = next((i for i in self._queue if i["id"] == queued_id), None)
+            if item is not None:
+                self._queue.remove(item)
+            self._send_status = ""
         else:
-            day = datetime.datetime.now(datetime.timezone.utc).strftime("%Y-%m-%d")
-            cid = hashlib.sha256(f"{self.agent_id}\n{text}\n{day}".encode()).hexdigest()[:32]
-            self._outbox.add(text, cid)
-            self._pump_outbox()
+            self._send_status = (f"Send now did not go through: {error or 'the agent did not take it'}. "
+                                 "It stays queued.")
         self._sync_bubble(self._chat or self._latest(), force=True)
 
     def _edit_queued(self, queued_id: str):

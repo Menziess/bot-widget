@@ -2769,11 +2769,13 @@ class BubbleHover(unittest.TestCase):
                     for line in panel["lines"] if line["kind"] == "control"]
         self.assertIn(f"send_now/{queued['queued']}", commands, "a play button sits under the queued message")
         acp = unittest.mock.Mock()
+        acp.steer.return_value = (True, "")
         self.window.acp = acp
         self.window._sync_bubble = lambda *args, **kwargs: None
         self.window._menu_command(f"send_now/{queued['queued']}")
         deadline = time.monotonic() + 2
-        while not acp.steer.called and time.monotonic() < deadline:
+        while self.window._queue and time.monotonic() < deadline:
+            self.app.processEvents()
             time.sleep(0.01)
         self.assertEqual(self.window._queue, [])
         acp.steer.assert_called_once_with("Steer me")
@@ -2789,6 +2791,52 @@ class BubbleHover(unittest.TestCase):
         acp.steer.assert_not_called()
         acp.send.assert_not_called()
         self.window.acp = None
+
+    def test_play_on_a_queued_message_whose_steer_fails_stays_queued_and_shows_the_failure(self):
+        import time
+
+        self.type_while_working("Steer me")
+        queued = next(panel for panel in self.window.bubble._geom[0] if panel.get("queued"))
+        acp = unittest.mock.Mock()
+        acp.steer.return_value = (False, "the agent is not running")
+        self.window.acp = acp
+        self.window._sync_bubble = lambda *args, **kwargs: None
+        self.window._menu_command(f"send_now/{queued['queued']}")
+        deadline = time.monotonic() + 2
+        while self.window._send_now_pending and time.monotonic() < deadline:
+            self.app.processEvents()
+            time.sleep(0.01)
+        self.assertEqual([item["text"] for item in self.window._queue], ["Steer me"],
+                          "a failed steer must not drop the queued message")
+        acp.steer.assert_called_once_with("Steer me")
+        self.assertIn("the agent is not running", self.window._send_status)
+        self.window.acp = None
+        del self.window._sync_bubble
+
+    def test_a_pinned_bubble_shows_send_now_on_a_queued_message_and_play_delivers_it(self):
+        import time
+
+        self.window.pinned = True
+        self.type_while_working("Steer me pinned")
+        self.finish_growth()
+        queued = next(panel for panel in self.window.bubble._geom[0] if panel.get("queued"))
+        commands = [line["command"] for panel in self.window.bubble._geom[0]
+                    for line in panel["lines"] if line["kind"] == "control"]
+        self.assertIn(f"send_now/{queued['queued']}", commands,
+                      "the pinned chat view shows the same play button as the thinking cloud")
+        acp = unittest.mock.Mock()
+        acp.steer.return_value = (True, "")
+        self.window.acp = acp
+        self.window._sync_bubble = lambda *args, **kwargs: None
+        self.window._menu_command(f"send_now/{queued['queued']}")
+        deadline = time.monotonic() + 2
+        while self.window._queue and time.monotonic() < deadline:
+            self.app.processEvents()
+            time.sleep(0.01)
+        self.assertEqual(self.window._queue, [])
+        acp.steer.assert_called_once_with("Steer me pinned")
+        self.window.acp = None
+        del self.window._sync_bubble
 
     def test_the_arrow_cursor_turns_into_a_hand_over_a_queued_message_in_the_cloud(self):
         self.type_while_working("Change me")

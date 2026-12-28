@@ -287,7 +287,7 @@ def role_panel(role: str, copy: str = "", queued: str = "", back: str = "") -> d
 
 
 def conversation_blocks(messages: list, bot_name: str, limit: int = 6,
-                        max_chars: int = 800) -> list:
+                        max_chars: int = 800, send_now: bool = False) -> list:
     """The last turns as panels. Several turns get a small role label each; a single message needs none."""
     turns, total = [], 0
     for msg in reversed(messages or []):
@@ -306,6 +306,8 @@ def conversation_blocks(messages: list, bot_name: str, limit: int = 6,
         if len(turns) > 1:
             blocks.append(text_block(11, 0, "", True, [(label, "b")]))
         blocks.extend(md_blocks(text))
+        if queued and send_now:
+            blocks.append(control_block("button", "▶ Send now", f"send_now/{queued}"))
     return blocks
 
 

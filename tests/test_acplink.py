@@ -563,6 +563,24 @@ class AcpTurns(unittest.TestCase):
         link._sending = False
         link._client = None
 
+    def test_steer_reports_a_failed_delivery_instead_of_losing_the_message(self):
+        link = self.link()
+        self.assertTrue(wait_for(lambda: not link.active()))
+
+        class Refusing:
+            async def ask(self, method, params):
+                return {"error": "no conversation to steer"}
+
+        link._client = Refusing()
+        link._sending = True
+        before = len(link.messages)
+        ok, error = link.steer("Steer me")
+        self.assertFalse(ok)
+        self.assertIn("no conversation to steer", error)
+        self.assertEqual(len(link.messages), before, "a refused steer is not shown as sent")
+        link._sending = False
+        link._client = None
+
     def test_steer_with_no_turn_running_is_a_plain_send(self):
         link = self.link()
         self.assertTrue(wait_for(lambda: not link.active()))
