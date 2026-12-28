@@ -355,10 +355,12 @@ class AcpTurns(unittest.TestCase):
 
     def test_a_missing_login_path_is_logged_and_stays_out_of_the_bubble(self):
         """Should log the fallback and leave the bubble's note alone."""
-        link = self.link()
+        # Patch before creating the link: its background boot may open the agent
+        # (and read the login PATH) before a send, so patching after creation races it.
         with mock.patch.object(acplink, "login_path",
                                 return_value=("/usr/bin:/home/me/.local/bin", "no PATH printed (exit 0)")), \
                 mock.patch("botwidget.lifecycle.note") as noted:
+            link = self.link()
             link.send("hello")
             self.assertTrue(wait_for(lambda: not link.active()))
         self.assertNotIn("PATH", link.note())
