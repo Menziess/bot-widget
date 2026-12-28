@@ -48,6 +48,7 @@ restore them within the session.
 
 from __future__ import annotations
 
+import ast
 import fnmatch
 import glob
 import json
@@ -300,6 +301,18 @@ def _ws_list(workspace: str, path: str = ".") -> str:
     return "\n".join(names) or "(empty)"
 
 
+def _syntax_note(real: str, text: str) -> str:
+    """Syntax-error note for a written .py file, or '' when valid or not .py."""
+    if not real.endswith(".py"):
+        return ""
+    try:
+        ast.parse(text, filename=real)
+    except SyntaxError as err:
+        note = f"\nSyntax error in {real}: line {err.lineno}: {err.msg}"
+        return note + (f": {err.text.strip()}" if err.text else "")
+    return ""
+
+
 def _ws_write(workspace: str, path: str, content: str) -> str:
     real = _real_path(workspace, path)
     if _is_secret_path(real):
@@ -311,7 +324,7 @@ def _ws_write(workspace: str, path: str, content: str) -> str:
             fh.write(content)
     except OSError as err:
         raise ToolError(f"cannot write {real}: {err.strerror}") from err
-    return wrote(content, real)
+    return wrote(content, real) + _syntax_note(real, content)
 
 
 def _ws_delete(workspace: str, path: str) -> str:
@@ -445,7 +458,7 @@ def _ws_edit(workspace: str, path: str, old: str, new: str, replace_all: bool = 
             fh.write(after)
     except OSError as err:
         raise ToolError(f"cannot write {real}: {err.strerror}") from err
-    return f"Edited {real}.\n" + _diff_text(path, before, after)
+    return f"Edited {real}.\n" + _diff_text(path, before, after) + _syntax_note(real, after)
 
 
 # ── Git (read-only) ───────────────────────────────────────────────────
@@ -1331,7 +1344,7 @@ def workspace_builtins(workspace: str, edit: EditStore) -> list[Tool]:
              lambda a: find_files(workspace, a["name"], int(a.get("limit") or 50), str(a.get("path") or "")),
              short_description="Find files by name in the working folder. Read-only."),
         Tool("write_file",
-             "Write a text file in any folder; outside the working folder it says so when it asks. Needs user permission. The content is written exactly as given: end it with a newline character when the file should end with a line break.",
+             "Write a text file in any folder; outside the working folder it says so when it asks. Needs user permission. The content is written exactly as given: end it with a newline character when the file should end with a line break. For a .py file, a syntax error is reported in the result.",
              {"type": "object",
               "properties": {
                   "path": {"type": "string"},
@@ -1344,7 +1357,8 @@ def workspace_builtins(workspace: str, edit: EditStore) -> list[Tool]:
         Tool("edit",
              "Replace one exact piece of text in a file, in any folder. old_string must match the "
              "file exactly and once (add surrounding lines to make it unique), or set replace_all. "
-             "Omit new_string to delete old_string. Returns the diff. Needs user permission. Prefer this over write_file for changes to an existing file.",
+             "Omit new_string to delete old_string. Returns the diff. For a .py file, a syntax error is reported in the result. "
+             "Needs user permission. Prefer this over write_file for changes to an existing file.",
              {"type": "object",
               "properties": {
                   "path": {"type": "string"},
