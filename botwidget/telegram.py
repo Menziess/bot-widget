@@ -105,39 +105,51 @@ class LocalHttp:
             return json.load(response)
 
 
+_CHUNK_SEPS = ("\n\n", "\n", " ")
+
+
+def _pack_units(units: list, level: int, limit: int) -> list:
+    """Pack whole units at one level; split a unit only when it alone exceeds the limit."""
+    sep = _CHUNK_SEPS[level]
+    chunks, current = [], None
+    for unit in units:
+        if len(unit) <= limit:
+            if current is None:
+                current = unit
+            elif len(current) + len(sep) + len(unit) <= limit:
+                current += sep + unit
+            else:
+                chunks.append(current)
+                current = unit
+        elif level + 1 < len(_CHUNK_SEPS):
+            if current is not None:
+                chunks.append(current)
+                current = None
+            chunks.extend(_pack_units(unit.split(_CHUNK_SEPS[level + 1]), level + 1, limit))
+        else:
+            if current is not None:
+                chunks.append(current)
+                current = None
+            pieces = [unit[i:i + limit] for i in range(0, len(unit), limit)]
+            if len(pieces[-1]) < limit:
+                chunks.extend(pieces[:-1])
+                current = pieces[-1]
+            else:
+                chunks.extend(pieces)
+    if current is not None:
+        chunks.append(current)
+    return chunks
+
+
 def chunk_text(text: str, limit: int = MAX_MESSAGE) -> list:
     """Split text into chunks under the limit, preferring paragraph, then line, then word boundaries.
 
-    Pieces keep their original separator inside a chunk; a separator is dropped only at a chunk boundary.
+    Whole paragraphs are packed together, then whole lines, then whole words; a separator is
+    dropped only at a chunk boundary, and only a word longer than the limit is hard-cut.
     """
     if not text:
         return []
-    pieces = []  # (piece, separator before it when joined into the same chunk)
-    for para_index, paragraph in enumerate(text.split("\n\n")):
-        for line_index, line in enumerate(paragraph.split("\n")):
-            for word_index, word in enumerate(line.split(" ")):
-                if word_index == 0:
-                    sep = "" if (para_index == 0 and line_index == 0) else ("\n\n" if line_index == 0 else "\n")
-                else:
-                    sep = " "
-                if len(word) <= limit:
-                    pieces.append((word, sep))
-                else:
-                    pieces.append((word[:limit], sep))
-                    for i in range(limit, len(word), limit):
-                        pieces.append((word[i:i + limit], ""))
-    chunks, current = [], ""
-    for piece, sep in pieces:
-        if not current:
-            current = piece
-        elif len(current) + len(sep) + len(piece) <= limit:
-            current += sep + piece
-        else:
-            chunks.append(current)
-            current = piece
-    if current:
-        chunks.append(current)
-    return chunks
+    return _pack_units(text.split("\n\n"), 0, limit)
 
 
 class RemoteAgent:
