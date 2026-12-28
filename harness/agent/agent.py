@@ -857,11 +857,14 @@ class LeanAgent:
             self._summary_task = asyncio.create_task(self.summarise(store, filled=filled))
 
     async def _drain_steers(self, session_id: str, store: SessionStore, messages: list) -> None:
-        """Play in what was steered into this turn: stored, shown, and in the next request."""
+        """Play in what was steered into this turn: stored and in the next request.
+
+        Not chunked back: the widget already shows the message when it is played,
+        so a user chunk here would append it a second time.
+        """
         steers = self._steers.pop(session_id, [])
         for text in steers:
             store.add("user", text)
-            await self._chunk(session_id, "user", text)
             messages.append({"role": "user", "content": text})
 
     async def _wait_for_summary(self) -> None:
