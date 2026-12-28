@@ -466,6 +466,8 @@ def build_prefix(store, bot: str, model=None, workspace: str | None = None,
         _push(_WORKSPACE_RULES)
     if store.summary:
         _push("Earlier in this conversation:\n" + store.summary)
+    if store.get("folded"):
+        _push("Folded turns (full text in the named files):\n" + store.get("folded"))
     facts = store.get("facts")
     if facts:
         _push("Facts to keep:\n" + facts)
@@ -473,11 +475,13 @@ def build_prefix(store, bot: str, model=None, workspace: str | None = None,
     if skill:
         _push(skill)
 
-    # Background extract for older turns (no summary → keep them).
+    # Background extract for older turns (no summary → keep them), starting where the last
+    # fold stopped: turns already folded into a marker are not extracted again.
     keep_turns = _adaptive_keep_turns(model_window)
     all_messages = store.messages()
     cutoff = len(all_messages) - keep_turns * 2
-    older = all_messages[:cutoff] if cutoff > 0 else []
+    folded_upto = int(store.get("summary_upto") or 0)
+    older = all_messages[folded_upto:cutoff] if cutoff > folded_upto else []
 
     if older and not store.summary:
         extract = _build_background(older, budget=min(4000, max(500, _budget_chars(model_window) // 4)))
