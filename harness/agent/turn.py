@@ -168,12 +168,23 @@ def mark_referenced(step: Step, prior: list) -> None:
 
 
 
+def _normalize_args(args):
+    """The same argument in different formatting: trim string values, collapse repeated whitespace, and use one slash."""
+    if isinstance(args, str):
+        return re.sub(r"\s+", " ", args).strip().replace("\\", "/")
+    if isinstance(args, dict):
+        return {key: _normalize_args(value) for key, value in args.items()}
+    if isinstance(args, (list, tuple)):
+        return [_normalize_args(value) for value in args]
+    return args
+
+
 def call_key(call: dict) -> str:
-    """The same call in the same words: tool name plus sorted arguments."""
+    """The same call in the same words: tool name plus sorted, normalised arguments."""
     name = (call.get("function") or {}).get("name") or ""
     raw = (call.get("function") or {}).get("arguments") or "{}"
     try:
-        return json.dumps({"name": name, "args": json.loads(repair_json(raw))}, sort_keys=True)
+        return json.dumps({"name": name, "args": _normalize_args(json.loads(repair_json(raw)))}, sort_keys=True)
     except json.JSONDecodeError:
         return raw
 
