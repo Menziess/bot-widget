@@ -5,19 +5,47 @@ Only the standard library is used, so the agent starts with nothing but python a
 """
 
 import json
+import logging
 import re
 import socket
 import time
 import urllib.error
 import urllib.parse
 import urllib.request
+import uuid
 from contextlib import contextmanager
 
 from harness.agent.netsafe import key_may_travel, open_url, redact
 
+log = logging.getLogger("harness.agent.models")
+
 
 class ModelError(Exception):
     """The provider said no, or answered with something that is not a stream."""
+
+
+# A server-side output-parse failure (llama.cpp's peg-native grammar, say): the request itself is fine,
+# a resend of the same request usually succeeds, so it is retried untouched — never by changing model
+# or sampling. One shared list, matched case-insensitively, for HTTP bodies and in-stream errors alike.
+PARSE_ERROR_MARKERS = ("peg-native", "peg native", "does not match the expected", "does not match",
+                       "failed to parse", "could not parse", "cannot parse", "unable to parse",
+                       "parse error", "parsing failed", "failed parsing")
+
+
+def is_parse_error(text: str) -> bool:
+    """Whether an error text is the server failing to parse its own output, not a refusal of the request."""
+    low = str(text).lower()
+    return any(marker in low for marker in PARSE_ERROR_MARKERS)
+
+
+def _parse_failure() -> ModelError:
+    # Short and clear, and honest: the user message is already stored, so resending loses nothing.
+    return ModelError("The model server could not parse its output. Send your message again — it was not lost.")
+
+
+def _log_parse_error(request_id: str, attempt: int, detail: str, key: str = "") -> None:
+    log.warning("model parse error request_id=%s attempt=%d: %s", request_id, attempt,
+                redact(str(detail), key)[:200])
 
 
 def _guard_key(base_url: str) -> None:
@@ -173,12 +201,18 @@ class ChatCompletions:
         return urllib.request.Request(f"{self.base_url}/chat/completions", data=body,
                                       headers=self._headers({"Content-Type": "application/json"}))
 
-    def _drop_rejected(self, error: urllib.error.HTTPError) -> bool:
-        """A 400 that names reasoning_effort or max_completion_tokens: leave that field off and retry."""
+    @staticmethod
+    def _body_of(error: urllib.error.HTTPError) -> str:
+        """The error body, read once: an HTTPError stream can only be read a single time."""
         detail = getattr(error, "bw_body", None)
         if detail is None:
             detail = error.read().decode(errors="replace")
             error.bw_body = detail
+        return detail
+
+    def _drop_rejected(self, error: urllib.error.HTTPError) -> bool:
+        """A 400 that names reasoning_effort or max_completion_tokens: leave that field off and retry."""
+        detail = self._body_of(error)
         if error.code != 400:
             return False
         low = detail.lower()
@@ -191,14 +225,26 @@ class ChatCompletions:
             dropped = True
         return dropped
 
-    def _open(self, messages: list[dict], stream: bool, tools: list[dict] | None, tool: str):
-        """The response. One retry without a completion field the server refused."""
+    def _open(self, messages: list[dict], stream: bool, tools: list[dict] | None, tool: str,
+             request_id: str = ""):
+        """The response. One retry without a completion field the server refused, and up to two retries
+        of the same request when a 5xx says the server failed to parse its own output (a transient
+        server glitch: resending the identical request, model and sampling untouched, usually works)."""
+        request_id = request_id or uuid.uuid4().hex[:12]
         tried = False
+        parse_retries = 0
         while True:
             request = self._request(messages, stream, tools, tool)
             try:
                 return open_url(request, timeout=self.timeout)
             except urllib.error.HTTPError as error:
+                detail = self._body_of(error)
+                if error.code >= 500 and is_parse_error(detail):
+                    _log_parse_error(request_id, parse_retries + 1, detail, self.api_key)
+                    if parse_retries < 2:
+                        parse_retries += 1
+                        continue
+                    raise _parse_failure() from error
                 if tried or not self._drop_rejected(error):
                     raise http_error(error, self.api_key) from error
                 tried = True
@@ -338,50 +384,76 @@ class ChatCompletions:
         cancelled stops paying for the rest of the answer. opened receives the response, so the
         caller can close the socket from another thread.
         """
-        calls: dict[int, dict] = {}
-        complete: set[int] = set()
-        with _model_errors(self):
-            with self._open(messages, True, tools, tool) as reply:
-                if opened is not None:
-                    opened(reply)
-                for raw in reply:
-                    if stop is not None and stop.is_set():
-                        break
-                    line = raw.decode().strip()
-                    if not line.startswith("data:"):
-                        continue
-                    data = line[5:].strip()
-                    if data == "[DONE]":
-                        break
-                    chunk = json.loads(data)
-                    if failure := chunk.get("error"):
-                        # llama.cpp reports a failure inside the stream, after the 200: dropping it left an empty answer.
-                        raise ModelError(f"The model server failed: {redact(_error_text(failure), self.api_key)[:300]}")
-                    if usage := chunk.get("usage"):
-                        yield "usage", usage
-                    for choice in chunk.get("choices") or []:
-                        delta = choice.get("delta") or {}
-                        if choice.get("finish_reason"):
-                            yield "finish", choice["finish_reason"]
-                        if delta.get("reasoning_content"):
-                            yield "thought", delta["reasoning_content"]
-                        if delta.get("content"):
-                            yield "text", delta["content"]
-                        for part in delta.get("tool_calls") or []:
-                            index = part.get("index", 0)
-                            slot = calls.setdefault(index,
-                                                    {"id": "", "type": "function",
-                                                     "function": {"name": "", "arguments": ""}})
-                            if part.get("id"):
-                                slot["id"] = part["id"]
-                            function = part.get("function") or {}
-                            slot["function"]["name"] += function.get("name") or ""
-                            slot["function"]["arguments"] += function.get("arguments") or ""
-                            if index not in complete and _json_complete(slot["function"]["arguments"]):
-                                complete.add(index)
-                                yield "tool_call", slot
-                if calls:
-                    yield "tool_calls", [calls[index] for index in sorted(calls)]
+        # An in-stream parse failure before anything was yielded is retried like an HTTP 500 one
+        # (same request, model and sampling untouched). After words went out, a restart would
+        # duplicate them, so that case keeps the clear failure instead.
+        request_id = uuid.uuid4().hex[:12]
+        parse_retries = 0
+        while True:
+            calls: dict[int, dict] = {}
+            complete: set[int] = set()
+            yielded = False
+            chunk_parse = False
+            try:
+                with _model_errors(self):
+                    with self._open(messages, True, tools, tool, request_id=request_id) as reply:
+                        if opened is not None:
+                            opened(reply)
+                        for raw in reply:
+                            if stop is not None and stop.is_set():
+                                break
+                            line = raw.decode().strip()
+                            if not line.startswith("data:"):
+                                continue
+                            data = line[5:].strip()
+                            if data == "[DONE]":
+                                break
+                            chunk = json.loads(data)
+                            if failure := chunk.get("error"):
+                                # llama.cpp reports a failure inside the stream, after the 200: dropping it left an empty answer.
+                                detail = redact(_error_text(failure), self.api_key)[:300]
+                                chunk_parse = is_parse_error(detail)
+                                if chunk_parse:
+                                    _log_parse_error(request_id, parse_retries + 1, detail, self.api_key)
+                                raise ModelError(f"The model server failed: {detail}")
+                            if usage := chunk.get("usage"):
+                                yielded = True
+                                yield "usage", usage
+                            for choice in chunk.get("choices") or []:
+                                delta = choice.get("delta") or {}
+                                if choice.get("finish_reason"):
+                                    yielded = True
+                                    yield "finish", choice["finish_reason"]
+                                if delta.get("reasoning_content"):
+                                    yielded = True
+                                    yield "thought", delta["reasoning_content"]
+                                if delta.get("content"):
+                                    yielded = True
+                                    yield "text", delta["content"]
+                                for part in delta.get("tool_calls") or []:
+                                    index = part.get("index", 0)
+                                    slot = calls.setdefault(index,
+                                                            {"id": "", "type": "function",
+                                                             "function": {"name": "", "arguments": ""}})
+                                    if part.get("id"):
+                                        slot["id"] = part["id"]
+                                    function = part.get("function") or {}
+                                    slot["function"]["name"] += function.get("name") or ""
+                                    slot["function"]["arguments"] += function.get("arguments") or ""
+                                    if index not in complete and _json_complete(slot["function"]["arguments"]):
+                                        complete.add(index)
+                                        yielded = True
+                                        yield "tool_call", slot
+                    if calls:
+                        yielded = True
+                        yield "tool_calls", [calls[index] for index in sorted(calls)]
+                return
+            except ModelError as error:
+                if not chunk_parse or yielded or parse_retries >= 2:
+                    if chunk_parse:
+                        raise _parse_failure() from error
+                    raise
+                parse_retries += 1
 
     def complete(self, messages: list[dict]) -> str:
         """The whole answer at once; for a background summary, where streaming buys nothing."""
