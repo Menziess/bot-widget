@@ -29,6 +29,21 @@ class RuntimeFacts(unittest.TestCase):
         stub.vision = None
         self.assertNotIn("cannot see images", context.runtime_facts(stub), "unknown is not the same as no")
 
+    def test_the_server_says_whether_its_model_takes_audio(self):
+        model = ChatCompletions("http://127.0.0.1:9/v1", "local")
+        reply = mock.MagicMock()
+        reply.__enter__.return_value.read.return_value = json.dumps(
+            {"default_generation_settings": {"n_ctx": 4096}, "modalities": {"vision": True, "audio": False}}).encode()
+        with mock.patch("harness.agent.models.open_url", return_value=reply):
+            model._read_props(1.0)
+        self.assertIs(model.audio, False)
+        self.assertIs(model.vision, True)
+        stub = _Stub(base_url="http://127.0.0.1:9/v1", model="local")
+        stub.audio = False
+        self.assertIn("does not accept audio input", context.runtime_facts(stub))
+        stub.audio = True
+        self.assertNotIn("does not accept audio input", context.runtime_facts(stub))
+
     def test_the_server_says_whether_its_model_has_vision(self):
         model = ChatCompletions("http://127.0.0.1:9/v1", "local")
         reply = mock.MagicMock()

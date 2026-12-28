@@ -248,6 +248,10 @@ llama-server -m ~/models/qwen2.5-7b-instruct-q4_k_m.gguf --port 8080 --alias loc
 
 The server then answers on `http://127.0.0.1:8080/v1`, and the model name to ask for is `local`. Without `--api-key` the same URL works with an empty key file. With no `HARNESS_MODEL_BASE_URL` the widget assumes exactly this server and model; when nothing answers there, the turn stops with a line that says the server could not be reached instead of waiting.
 
+### Push-to-talk
+
+Hold the 🎤 button in the message field to record, release to transcribe and send. The widget uses `pw-record` or `arecord` for a mono 16 kHz WAV and an optional `whisper-cli` (whisper.cpp) binary for speech-to-text; no QtMultimedia or extra Python dependency is added, and the model server is unchanged. Point `WHISPER_MODEL` (or `whisper_model` in `widget.json`) at a `ggml-*.bin` file and set `WHISPER_LANGUAGE` to `nl` or `en` to fix the language; without a language, whisper detects it. Without a recorder or transcriber, pressing the button shows why and sends nothing; typed input is unchanged. The harness reads the server's `modalities.audio` from `/props` (with the key, as it already does for the context size) and tells the bot when the model does not take audio directly. Spoken answers are not built yet.
+
 ## The browser
 
 A bot that runs the lean agent can read the tabs of the Chrome that is already open, with your logins. Chrome has to allow it once.

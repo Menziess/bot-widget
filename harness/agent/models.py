@@ -149,6 +149,7 @@ class ChatCompletions:
         self.max_completion_tokens = max(int(max_completion_tokens or 0), 0)
         self.context_size = 0
         self.vision = None  # whether the model reads pictures, when the server says; None when it does not
+        self.audio = None  # whether the model takes audio input, when the server says; None when it does not
         self.reported_model = ""
         self.model_owned_by = ""
 
@@ -319,6 +320,9 @@ class ChatCompletions:
         vision = (props.get("modalities") or {}).get("vision")
         if isinstance(vision, bool):
             self.vision = vision
+        audio = (props.get("modalities") or {}).get("audio")
+        if isinstance(audio, bool):
+            self.audio = audio
 
     def stream(self, messages: list[dict], tools: list[dict] | None = None, stop=None, opened=None, tool: str = ""):
         """Yield events: ("text", str), ("thought", str), ("usage", dict), ("finish", str),

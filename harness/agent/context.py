@@ -152,6 +152,9 @@ def runtime_facts(model=None) -> str:
     if getattr(model, "vision", None) is False:
         facts += ("\n- Images: you cannot see images. When the user attaches a picture, say so and ask for a "
                   "description; never open or view it with the browser or any other tool.")
+    if getattr(model, "audio", None) is False:
+        facts += ("\n- Audio: the server says the model does not accept audio input, so speech is transcribed "
+                  "to text before it reaches you; never claim to hear the user directly.")
     from botwidget.system.a11y import accessibility
     row = accessibility()
     facts += f"\n- Accessibility: {'yes' if row['available'] else 'no'}. {row['reason']}"
