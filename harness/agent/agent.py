@@ -1160,6 +1160,7 @@ class LeanAgent:
         lands_on = ""
         if name.startswith("computer_"):
             from botwidget.system.control import ControlUnavailable, desktop
+            desktop.note_request()  # time from this request to the first computer action
             try:
                 lands_on = desktop.check(arguments, pointer=name in _POINTER_TOOLS)
             except ControlUnavailable as error:

@@ -94,6 +94,61 @@ class FakeBackend(unittest.TestCase):
         self.assertEqual(moved, [(90, 35)])
 
 
+class TimingPerAction(unittest.TestCase):
+    def test_should_log_each_action_and_time_from_request_to_first(self):
+        """Should log duration per action, and request-to-action only for the first after a request."""
+        timings = []
+        desk = control.Desktop(Fake(), timings=timings)
+        desk.dispatch("click", {"x": 1, "y": 2})
+        self.assertEqual(timings[0]["action"], "click")
+        self.assertEqual(timings[0]["outcome"], "ok")
+        self.assertIsNone(timings[0]["request_to_action_ms"])
+        desk.note_request()
+        desk.dispatch("key", {"combo": "a"})
+        self.assertIsInstance(timings[1]["request_to_action_ms"], int)
+        self.assertGreaterEqual(timings[1]["duration_ms"], 0)
+
+    def test_should_log_a_blocked_action_with_the_reason(self):
+        """Should log a failed dispatch with its reason and still raise it."""
+        timings = []
+        backend = Fake()
+        def blocked(x, y, button="left"):
+            raise control.ControlUnavailable("Wayland needs ydotool")
+        backend.click = blocked
+        desk = control.Desktop(backend, timings=timings)
+        with self.assertRaisesRegex(control.ControlUnavailable, "ydotool"):
+            desk.dispatch("click", {"x": 1, "y": 2})
+        self.assertEqual(timings[0]["outcome"], "failed")
+        self.assertIn("ydotool", timings[0]["error"])
+
+    def test_should_report_a_blocked_wayland_backend_and_its_options(self):
+        """Should name ydotool and /dev/uinput as options without installing anything."""
+        backend = control.Linux("wayland", which=lambda _name: None, run=lambda argv: None)
+        with self.assertRaisesRegex(control.ControlUnavailable, r"ydotool.*uinput"):
+            backend.click(1, 2, "left")
+
+    def test_should_probe_linux_read_only(self):
+        """Should report session, tools, accessibility view and blockers without spawning input."""
+        with tempfile.NamedTemporaryFile() as uinput:
+            row = control.measure_linux_input(
+                environ={"XDG_SESSION_TYPE": "wayland"},
+                which=lambda name: "/usr/bin/wtype" if name == "wtype" else None,
+                accessibility=lambda: {"available": True, "reason": "AT-SPI"},
+                uinput_path=uinput.name)
+        self.assertTrue(row["blocked"])
+        self.assertIn("ydotool", row["reason"])
+        self.assertEqual(row["view"], "accessibility tree")
+        self.assertTrue(row["read_only"])
+        self.assertFalse(row["installed"])
+        self.assertTrue(any("uinput" in option for option in row["options"]))
+        row = control.measure_linux_input(
+            environ={"XDG_SESSION_TYPE": "x11"}, which=lambda name: "/usr/bin/xdotool" if name == "xdotool" else None,
+            accessibility=lambda: {"available": False, "reason": "no bus"}, uinput_path="/dev/uinput-missing")
+        self.assertFalse(row["blocked"])
+        self.assertIn("screenshot fallback", row["view"])
+        self.assertFalse(row["uinput"]["exists"])
+
+
 class LockedScreen(unittest.TestCase):
     def test_should_do_nothing_on_a_locked_screen(self):
         backend = Fake()
