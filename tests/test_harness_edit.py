@@ -62,6 +62,44 @@ class EditTool(unittest.TestCase):
         self.assertEqual(Path(os.path.join(self.ws, ".env")).read_text(), "K=v\n")
 
 
+class PySyntaxCheck(unittest.TestCase):
+    def setUp(self):
+        self.ws = os.path.realpath(tempfile.mkdtemp())
+        self.addCleanup(shutil.rmtree, self.ws, True)
+        tools = {t.name: t for t in workspace_builtins(self.ws, EditStore())}
+        self.write = tools["write_file"]
+        self.edit = tools["edit"]
+
+    def test_write_with_syntax_error_reports_line(self):
+        out = self.write.run({"path": "bad.py", "content": "def f(:\n    pass\n"})
+        self.assertIn("Wrote", out)
+        self.assertIn("Syntax error", out)
+        self.assertIn("line 1", out)
+        self.assertIn("def f(:", out)
+        self.assertEqual(Path(os.path.join(self.ws, "bad.py")).read_text(), "def f(:\n    pass\n")
+
+    def test_write_valid_py_is_untouched(self):
+        out = self.write.run({"path": "ok.py", "content": "x = 1\n"})
+        self.assertEqual(out, f"Wrote 6 characters to {os.path.join(self.ws, 'ok.py')} (ends with a newline).")
+
+    def test_write_non_py_is_not_syntax_checked(self):
+        out = self.write.run({"path": "note.txt", "content": "def f(:\n"})
+        self.assertNotIn("Syntax error", out)
+
+    def test_edit_with_syntax_error_reports_line(self):
+        Path(os.path.join(self.ws, "m.py")).write_text("x = 1\n")
+        out = self.edit.run({"path": "m.py", "old_string": "x = 1", "new_string": "def f(:"})
+        self.assertIn("Syntax error", out)
+        self.assertIn("line 1", out)
+        self.assertEqual(Path(os.path.join(self.ws, "m.py")).read_text(), "def f(:\n")
+
+    def test_edit_valid_py_is_untouched(self):
+        Path(os.path.join(self.ws, "m.py")).write_text("x = 1\n")
+        out = self.edit.run({"path": "m.py", "old_string": "x = 1", "new_string": "x = 2"})
+        self.assertNotIn("Syntax error", out)
+        self.assertIn("+x = 2", out)
+
+
 class EditThroughAgent(unittest.IsolatedAsyncioTestCase):
     async def _agent(self, conn):
         self.folder = tempfile.mkdtemp()

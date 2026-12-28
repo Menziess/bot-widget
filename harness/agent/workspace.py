@@ -48,6 +48,7 @@ restore them within the session.
 
 from __future__ import annotations
 
+import ast
 import fnmatch
 import glob
 import json
@@ -323,6 +324,18 @@ def _ws_list(workspace: str, path: str = ".") -> str:
     return "\n".join(names) or "(empty)"
 
 
+def _syntax_note(real: str, text: str) -> str:
+    """Syntax-error note for a written .py file, or '' when valid or not .py."""
+    if not real.endswith(".py"):
+        return ""
+    try:
+        ast.parse(text, filename=real)
+    except SyntaxError as err:
+        note = f"\nSyntax error in {real}: line {err.lineno}: {err.msg}"
+        return note + (f": {err.text.strip()}" if err.text else "")
+    return ""
+
+
 def _ws_write(workspace: str, path: str, content: str) -> str:
     real = _real_path(workspace, path)
     if _is_secret_path(real):
@@ -334,7 +347,7 @@ def _ws_write(workspace: str, path: str, content: str) -> str:
             fh.write(content)
     except OSError as err:
         raise ToolError(f"cannot write {real}: {err.strerror}") from err
-    return wrote(content, real)
+    return wrote(content, real) + _syntax_note(real, content)
 
 
 def _ws_delete(workspace: str, path: str) -> str:
@@ -508,7 +521,7 @@ def _ws_edit(workspace: str, path: str, old: str, new: str, replace_all: bool = 
             fh.write(after)
     except OSError as err:
         raise ToolError(f"cannot write {real}: {err.strerror}") from err
-    return f"Edited {real}.\n" + _diff_text(path, before, after)
+    return f"Edited {real}.\n" + _diff_text(path, before, after) + _syntax_note(real, after)
 
 
 # ── Git (read-only) ───────────────────────────────────────────────────
@@ -1427,7 +1440,7 @@ def workspace_builtins(workspace: str, edit: EditStore, store=None) -> list[Tool
               "properties": {"name": {"type": "string"}, "path": {"type": "string"}, "limit": {"type": "integer"}},
               "required": ["name"]},
              lambda a: find_files(workspace, a["name"], int(a.get("limit") or 50), str(a.get("path") or ""))),
-        Tool("write_file", "Write a text file exactly as given, ending with a newline. Needs permission.",
+        Tool("write_file", "Write exactly as given, newline-ended. .py syntax reported. Needs permission.",
              {"type": "object",
               "properties": {
                   "path": {"type": "string"},
@@ -1436,7 +1449,7 @@ def workspace_builtins(workspace: str, edit: EditStore, store=None) -> list[Tool
               "required": ["path", "content"]},
              lambda a: edit.write(workspace, a["path"], lambda: _ws_write(workspace, a["path"], a["content"])),
              writes=True),
-        Tool("edit", "Edit exact text; returns diff. Stale edits need a re-read.",
+        Tool("edit", "Edit exact text; returns diff. Stale edits need a re-read; .py syntax reported.",
              {"type": "object",
               "properties": {
                   "path": {"type": "string"},
