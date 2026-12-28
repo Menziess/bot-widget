@@ -28,6 +28,11 @@ YIELD_WAIT_S = 15.0
 
 _BUTTONS = {"left": "1", "middle": "2", "right": "3"}
 
+# Per-action timing rows, newest last. One dict per dispatch: action, duration_ms,
+# outcome (ok/failed), error, and request_to_action_ms for the first action after
+# note_request(). Tests pass their own list to Desktop instead.
+TIMINGS: list = []
+
 
 # Apps that hold secrets. The owner replaces this list with "computer_refuse_apps" in widget.json (a list of names,
 # empty to refuse none). The bot cannot change it: it is not one of the settings change_setting may write.
@@ -165,7 +170,10 @@ class Linux:
             path = self.which("ydotool") or (self.which("wtype") if typing else None)
             if path:
                 return path
-            raise ControlUnavailable("Wayland needs ydotool. " + _consent_line())
+            what = "ydotool or wtype for typing" if typing else "ydotool for pointer and keyboard input"
+            raise ControlUnavailable(f"Wayland needs {what}. " + _consent_line()
+                                    + " Or grant write access to /dev/uinput (a udev rule, Stefan's ok needed). "
+                                    "Nothing is installed yet.")
         raise ControlUnavailable("no desktop session to control. " + _consent_line())
 
     def _spawn(self, argv):
@@ -185,6 +193,45 @@ def session_type(environ=None) -> str:
     if environ.get("DISPLAY"):
         return "x11"
     return "unknown"
+
+
+def measure_linux_input(environ=None, which=None, accessibility=None, uinput_path="/dev/uinput") -> dict:
+    """Read-only Linux probe: what view is available and what blocks input. Spawns nothing, installs nothing.
+
+    The accessibility tree is the view; a screenshot is only the fallback, and no capture
+    exists yet, so the fallback is reported as unavailable. `which` and `accessibility`
+    are injectable so tests never touch the real bus or PATH.
+    """
+    which = which or shutil.which
+    session = session_type(environ)
+    tools = {name: bool(which(name)) for name in ("xdotool", "ydotool", "wtype", "wmctrl")}
+    if accessibility is None:
+        try:
+            from botwidget.system.a11y import accessibility as probe
+            accessibility = probe
+        except Exception:
+            accessibility = lambda: {"available": False, "reason": "accessibility probe unavailable"}
+    try:
+        view_row = accessibility()
+    except Exception as error:  # a broken probe still reports, it does not raise
+        view_row = {"available": False, "reason": str(error)}
+    blocked, reason, options = False, "", []
+    if session == "wayland" and not tools["ydotool"]:
+        blocked, reason = True, "Wayland needs ydotool for pointer and keyboard input"
+        options = ["install ydotool (needs Stefan's ok)", "grant write access to /dev/uinput (needs Stefan's ok)"]
+    elif session == "x11" and not tools["xdotool"]:
+        blocked, reason = True, "X11 needs xdotool"
+        options = ["install xdotool (needs Stefan's ok)"]
+    elif session == "unknown":
+        blocked, reason = True, "no desktop session to control"
+        options = ["start an X11 or Wayland session"]
+    uinput = {"path": uinput_path, "exists": os.path.exists(uinput_path),
+              "writable": os.access(uinput_path, os.W_OK) if os.path.exists(uinput_path) else False,
+              "mode": oct(os.stat(uinput_path).st_mode & 0o777) if os.path.exists(uinput_path) else None}
+    return {"platform": "linux", "session": session, "tools": tools, "blocked": blocked,
+            "reason": reason, "options": options, "uinput": uinput,
+            "view": "accessibility tree" if view_row.get("available") else "screenshot fallback (not implemented)",
+            "view_reason": view_row.get("reason", ""), "read_only": True, "installed": False}
 
 
 def make_backend(platform=None, session=None, which=None, run=None):
@@ -213,12 +260,40 @@ def edge_point(edge, screen, size) -> tuple:
 class Desktop:
     """One backend plus the widget window, when one is bound."""
 
-    def __init__(self, backend, mover=None, screen=(1920, 1080), size=(64, 64)):
+    def __init__(self, backend, mover=None, screen=(1920, 1080), size=(64, 64), timings=None):
         self.backend = backend
         self.mover = mover
         self.screen = screen
         self.size = size
+        self.timings = TIMINGS if timings is None else timings
+        self._request_at = None  # set by note_request() when the model asks for a computer action
         self.acted = float("-inf")  # when the bot last did something itself
+
+    def note_request(self) -> None:
+        """Mark the moment a computer action was requested, so the first dispatch can time it."""
+        self._request_at = time.monotonic()
+
+    def _record(self, action, started, outcome, error="", request_to_action_ms=None):
+        row = {"action": action, "duration_ms": round((time.monotonic() - started) * 1000),
+               "outcome": outcome, "error": error,
+               "request_to_action_ms": request_to_action_ms}
+        self.timings.append(row)
+        return row
+
+    def dispatch(self, action, arguments) -> str:
+        """Run one approved action and log its time, blocked or not."""
+        started = time.monotonic()
+        request_to_action_ms = None
+        if self._request_at is not None:
+            request_to_action_ms = round((started - self._request_at) * 1000)
+            self._request_at = None
+        try:
+            result = self._dispatch(action, arguments)
+        except ControlUnavailable as error:
+            self._record(action, started, "failed", str(error), request_to_action_ms)
+            raise
+        self._record(action, started, "ok", "", request_to_action_ms)
+        return result
 
     def yield_to_user(self) -> None:
         """Wait until the user leaves the mouse and keyboard alone. The system counts the bot's own input too, so only
@@ -253,7 +328,7 @@ class Desktop:
             return app
         return ""
 
-    def dispatch(self, action, arguments) -> str:
+    def _dispatch(self, action, arguments) -> str:
         arguments = arguments or {}
         locked = getattr(self.backend, "locked", None)
         if action != "move_window" and locked is not None and locked():
