@@ -211,7 +211,7 @@ bot-widget today: the pointer and keyboard tools exist (`computer_click`, `compu
 
 Smallest first step: a read-only measurement on Linux: time from a request to the first computer action and per action, with the accessibility tree as the view and a screenshot only as fallback (the 2026-11-21 design). Record what blocks input on Wayland and list the options for Stefan (for example installing `ydotool` or a uinput rule, both need his ok) instead of installing anything. Tests: the timing is logged per action; a blocked backend reports the reason; approvals still ask for every pointer or keyboard action.
 
-- [ ] **Computer use: measure the time per action first** (feature) See this section.
+- [x] **Computer use: measure the time per action first** (feature) See this section.
 
 ### 11. Instant widgets on the desktop: the bot draws or shows UI on screen
 
