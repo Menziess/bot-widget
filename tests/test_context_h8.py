@@ -399,5 +399,39 @@ class TestToolsUsedSet(unittest.TestCase):
         self.assertIn("vault_list", {spec["function"]["name"] for spec in tools.specs()})
 
 
+class TestToolSpecOrderStable(unittest.TestCase):
+    """Tool specs come out sorted by name, so registration order cannot move the
+    prompt-cache prefix."""
+
+    def _reversed_tools(self) -> Tools:
+        tools = Tools()
+        tools.tools = dict(reversed(list(tools.tools.items())))
+        return tools
+
+    def test_specs_sorted_regardless_of_registration_order(self):
+        """Should return the same byte-identical spec list from either registration order."""
+        first = Tools().specs()
+        second = self._reversed_tools().specs()
+        names = [spec["function"]["name"] for spec in first]
+        self.assertEqual(names, sorted(names))
+        self.assertEqual(json.dumps(first), json.dumps(second))
+
+    def test_swapping_tools_between_builds_does_not_move_the_prefix(self):
+        """Should build the same prefix when the tools are swapped between two build() calls."""
+        os.environ.pop("HARNESS_CONTEXT_TOKENS", None)
+        folder = tempfile.mkdtemp()
+        self.addCleanup(shutil.rmtree, folder, True)
+        store = SessionStore(folder)
+        store.add("user", "What is 2+2?")
+        store.add("bot", "4.")
+        first = build(store, "Bench", model_window=8192, tools=Tools().specs())
+        second = build(store, "Bench", model_window=8192, tools=self._reversed_tools().specs())
+        self.assertEqual(first, second)
+        self.assertEqual(
+            [message for message in first if message.get("cache")],
+            [message for message in second if message.get("cache")],
+            "the cached prefix must not move when the tool order swaps")
+
+
 if __name__ == "__main__":
     unittest.main()

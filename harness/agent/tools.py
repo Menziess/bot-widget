@@ -678,11 +678,14 @@ class Tools:
         # Within a turn the list only grows: it sits at the front of the prompt, and dropping a tool between two steps
         # makes a local model read the whole conversation again.
         self._offered |= {spec["function"]["name"] for spec in kept or full}
-        self._specs = [spec for spec in full if spec["function"]["name"] in self._offered]
+        # Sort by name so the list is byte-identical regardless of registration order: the order
+        # is the prompt-cache prefix, and a re-registered tool must not move it.
+        self._specs = sorted(
+            (spec for spec in full if spec["function"]["name"] in self._offered),
+            key=lambda spec: spec["function"]["name"])
         return self._specs
 
     def _all_specs(self) -> list[dict]:
-        # Sort by name so the list is byte-identical between turns regardless of registration order.
         visible = []
         for tool in self.tools.values():
             if tool.name in self.hidden or (tool.name in self.used and tool.name not in _CORE and not tool.writes
@@ -691,7 +694,7 @@ class Tools:
             if tool.name == "ask_bot" and not _offer_ask_bot(tool):
                 continue
             visible.append(tool.spec())
-        return sorted(visible, key=lambda spec: spec["function"]["name"])
+        return visible
 
     def mark_used(self, name: str) -> None:
         """A tool ran correctly this turn; the model still sees its shape in the conversation, so the request
