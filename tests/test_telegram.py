@@ -196,6 +196,24 @@ class ChunkTextTest(unittest.TestCase):
         self.assertEqual([len(chunk) for chunk in chunks], [4096, 4096, 808])
         self.assertEqual("".join(chunks), "x" * 9000)
 
+    def test_paragraph_boundary_preferred_over_partial_next_paragraph(self):
+        """Should break at a paragraph boundary even when words of the next paragraph would fit."""
+        para1, para2 = "one two three", "four five six seven"
+        self.assertEqual(chunk_text(f"{para1}\n\n{para2}", limit=20), [para1, para2])
+
+    def test_line_boundary_preferred_over_partial_next_line(self):
+        """Should break at a line boundary even when words of the next line would fit."""
+        line1, line2 = "one two three", "four five six seven"
+        self.assertEqual(chunk_text(f"{line1}\n{line2}", limit=20), [line1, line2])
+
+    def test_small_paragraphs_share_a_chunk(self):
+        """Should pack several whole paragraphs into one chunk while they fit."""
+        self.assertEqual(chunk_text("aaa\n\nbbb\n\nccc", limit=20), ["aaa\n\nbbb\n\nccc"])
+
+    def test_word_boundary_when_no_paragraph_or_line_split(self):
+        """Should break at a word boundary when a single line does not fit."""
+        self.assertEqual(chunk_text("aaa bbb ccc", limit=10), ["aaa bbb", "ccc"])
+
     def test_short_and_empty_text(self):
         """Should return one chunk for short text and none for empty text."""
         self.assertEqual(chunk_text("hi"), ["hi"])
