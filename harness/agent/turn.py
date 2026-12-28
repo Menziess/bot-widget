@@ -18,7 +18,7 @@ from dataclasses import dataclass, field
 from typing import NamedTuple
 
 from harness import RESUME_PROMPT
-from harness.agent.tools import TOOL_OUTPUT
+from harness.agent.tools import TOOL_OUTPUT, repair_json
 
 # Words that own up to a failure: a closing message with one of them needs no second round.
 FAILURE_WORDS = re.compile(r"\b(fail|failed|error|unable|cannot|can't|could not|couldn't|not found)\b", re.IGNORECASE)
@@ -136,7 +136,7 @@ def call_key(call: dict) -> str:
     name = (call.get("function") or {}).get("name") or ""
     raw = (call.get("function") or {}).get("arguments") or "{}"
     try:
-        return json.dumps({"name": name, "args": json.loads(raw)}, sort_keys=True)
+        return json.dumps({"name": name, "args": json.loads(repair_json(raw))}, sort_keys=True)
     except json.JSONDecodeError:
         return raw
 
