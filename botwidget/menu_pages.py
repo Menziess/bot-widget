@@ -19,7 +19,8 @@ SLASH = {"/settings": "settings", "/bots": "bots", "/connections": "connections"
 COMMANDS = (("/settings", "Sound, updates, startup, look"), ("/bots", "Show, hide, add or edit bots"),
             ("/connections", "Apps and models the bots use"), ("/memory", "See, add or remove memories"),
             ("/vault", "Secrets stored in the keychain"), ("/approvals", "What bots may do without asking"),
-            ("/screenshot", "Capture a region, or double-click a face"), ("/feedback", "Report a problem on GitHub"))
+            ("/screenshot", "Capture a region, or double-click a face"), ("/feedback", "Report a problem on GitHub"),
+            ("/pause", "Stop the current turn"))
 
 
 def _slash_name(name: str) -> str:

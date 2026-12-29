@@ -1661,7 +1661,7 @@ class FaceWindow(MarkedShow, QWidget):
                 blocks.append(control_block("button", "▶ Send now", f"send_now/{item['id']}"))
         if not self._has_attention():  # the bot does not think while it waits for you
             blocks += [role_panel("bot"), plain_block("busy")]
-        text = block_text(blocks) + "|field"
+        text = block_text(blocks) + "|field" + ("|busy" if any(block.get("kind") == "busy" for block in blocks) else "")
         if force or text != self._shown_text or self.bubble.kind != "think":
             self._shown_text = text
             self.bubble.show_blocks(blocks, "think", input=True)
@@ -1792,6 +1792,8 @@ class FaceWindow(MarkedShow, QWidget):
             return
         blocks = self._chat_blocks(messages, greet=force or self.pinned)
         text = block_text(blocks)
+        busy = any(block.get("kind") == "busy" for block in blocks)
+        shown_key = text + ("|busy" if busy else "")
         older, self._loading_older = self._loading_older, False
         first, self._seeded = not self._seeded, True
         self._live_shown = self._live_shown or live
@@ -1803,12 +1805,12 @@ class FaceWindow(MarkedShow, QWidget):
         # show_field: back from a page. The field stays even when the pointer is somewhere else.
         hover_field = not show_field
         if self.pinned:
-            self._shown_text = text
-            if not self.bubble.shows("say", text, True):
+            self._shown_text = shown_key
+            if not self.bubble.shows("say", text, True, busy):
                 self.bubble.show_blocks(blocks, "say", input=True, older=older, hover_field=hover_field)
-        elif blocks and (force or show_now or text != self._shown_text):
+        elif blocks and (force or show_now or shown_key != self._shown_text):
             # A reply opens even when those words were already laid out for a later hover.
-            self._shown_text = text
+            self._shown_text = shown_key
             self.bubble.show_blocks(blocks, "say", input=True, older=older, hover_field=hover_field)
         elif not blocks and self.bubble.kind and not self.bubble.commands_held():
             # The conversation is gone (a new chat): the bubble goes too, unless the pointer is engaged with it.
@@ -2004,6 +2006,11 @@ class FaceWindow(MarkedShow, QWidget):
         if not files and text.strip().lower() == "/pin":
             # Toggle pin: pinned keeps the bubble open, unpinned lets it close naturally.
             self.toggle_pin()
+            return
+        if not files and text.strip().lower() == "/pause":
+            # Stop the running turn (the stop square, Escape and a remote interrupt do the same), never queued as text.
+            self._stop_turn()
+            self.bubble.show_blocks([status_block("Paused")], "say")
             return
         self._think_quiet = False
         self._local = [m for m in self._local if not m.get("demo")]

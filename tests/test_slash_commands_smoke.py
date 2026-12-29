@@ -30,6 +30,7 @@ MARKERS = {
     "/approvals": "approvals",
     "/feedback": "browser",
     "/demo": "Demo checklist",
+    "/pause": "Paused",
 }
 REPLY = "Smoke reply."
 

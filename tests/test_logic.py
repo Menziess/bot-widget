@@ -2060,6 +2060,71 @@ class BubbleHover(unittest.TestCase):
         bubble._tick_busy()
         self.assertNotEqual(bubble._busy_phase, phase)
 
+    def test_the_loading_border_starts_and_stops_when_only_the_busy_marker_changes(self):
+        """The same words with and without the busy marker: the light must follow the marker, not the words."""
+        from botwidget.markdown import conversation_blocks, plain_block, role_panel
+        bubble = self.window.bubble
+        plain = conversation_blocks(self.MESSAGES, "Test")
+        busy = plain + [role_panel("bot"), plain_block("busy")]
+        bubble.show_blocks(plain, "say", input=True)
+        self.finish_growth()
+        self.assertFalse(bubble._busy_lines)
+        self.assertFalse(bubble._busy.isActive(), "idle: no loading border")
+        bubble.show_blocks(busy, "say", input=True)
+        self.finish_growth()
+        self.assertTrue(bubble._busy_lines, "a turn starting changes only the busy marker")
+        self.assertTrue(bubble._busy.isActive(), "the loading border animates during the turn")
+        bubble.show_blocks(plain, "say", input=True)
+        self.finish_growth()
+        self.assertFalse(bubble._busy_lines)
+        self.assertFalse(bubble._busy.isActive(), "idle again: the loading border stops")
+        self.assertFalse(bubble._edge.isVisible())
+
+    def _pause_link(self):
+        class Link:
+            def __init__(self):
+                self.cancelled = 0
+            def active(self):
+                return True
+            def cancel(self):
+                self.cancelled += 1
+            def note(self):
+                return ""
+            def resume(self):
+                pass
+            def chat(self):
+                return {"messages": [], "activity": ""}
+            def close(self):
+                pass
+        link = Link()
+        self.window.acp = link
+        return link
+
+    def test_pause_from_the_field_stops_the_turn(self):
+        link = self._pause_link()
+        bubble = self.window.bubble
+        bubble._entry.setText("/pause")
+        bubble._entry.returnPressed.emit()  # Enter in the field, as a tap on send does
+        self.assertEqual(link.cancelled, 1, "/pause stops the running turn")
+        self.assertEqual(self.window._queue, [], "/pause is not queued as a message")
+        self.assertIn("Paused", bubble.full_text)
+
+    def test_pause_from_a_tap_on_the_slash_list_stops_the_turn(self):
+        from PySide6.QtCore import QEvent, QPoint, QPointF, Qt
+        from PySide6.QtGui import QMouseEvent
+
+        from botwidget.markdown import conversation_blocks
+        link = self._pause_link()
+        bubble = self.window.bubble
+        bubble.show_blocks(conversation_blocks(self.MESSAGES, "Test"), "say", input=True)
+        self.finish_growth()
+        bubble._show_commands([("/pause", "Stop the current turn")])
+        bubble._slash.mouseReleaseEvent(QMouseEvent(
+            QEvent.Type.MouseButtonRelease, QPointF(10, 10), QPoint(10, 10),
+            Qt.LeftButton, Qt.LeftButton, Qt.KeyboardModifier.NoModifier))
+        self.assertEqual(link.cancelled, 1, "a tap on /pause in the list stops the turn")
+        self.assertIn("Paused", bubble.full_text)
+
     def test_the_light_follows_the_bubble_while_it_grows(self):
         self.start_working()
         bubble = self.window.bubble
@@ -5272,13 +5337,14 @@ class BubbleHover(unittest.TestCase):
     def test_every_command_in_the_list_opens_a_page(self):
         from botwidget import menu_pages
         for command, _note in menu_pages.commands():
-            if command in ("/feedback", "/debug", "/screenshot"):
+            if command in ("/feedback", "/debug", "/screenshot", "/pause"):
                 continue
             self.assertIn(command, menu_pages.SLASH)
         self.assertNotIn("/home", [command for command, _note in menu_pages.commands()],
                          "gone: the back arrow and a right-click show the list")
         self.assertNotIn("/screenshot", menu_pages.SLASH, "a mode with an overlay, not a menu page")
         self.assertNotIn("/feedback", menu_pages.SLASH, "a browser page, not a menu page")
+        self.assertNotIn("/pause", menu_pages.SLASH, "an action on the current turn, not a menu page")
 
     def second_face(self):
         from botwidget.qt_ui.faces import Faces
