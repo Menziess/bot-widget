@@ -505,6 +505,34 @@ class ShellTools(unittest.TestCase):
         with self.assertRaises(ToolError):
             shell_run("/tmp", "rm -rf /tmp")
 
+    def test_a_long_failure_keeps_head_tail_and_spill_path(self):
+        spills = tempfile.mkdtemp()
+        self.addCleanup(shutil.rmtree, spills, True)
+        os.environ["HARNESS_SPILL_DIR"] = spills
+        self.addCleanup(os.environ.pop, "HARNESS_SPILL_DIR", None)
+        code = ("import sys; [print(f'line {i}', file=sys.stderr) for i in range(2000)]; "
+                "print('FINAL-ERROR-LINE', file=sys.stderr); sys.exit(1)")
+        with self.assertRaises(ToolError) as caught:
+            shell_run(tempfile.gettempdir(), f"{sys.executable} -c \"{code}\"")
+        text = str(caught.exception)
+        self.assertTrue(text.startswith("shell failed (1): line 0"), text[:80])
+        self.assertIn("FINAL-ERROR-LINE", text)
+        self.assertIn("omitted", text)
+        self.assertIn(spills, text)
+        self.assertLess(len(text), 2000)
+        paths = [os.path.join(spills, name) for name in os.listdir(spills)]
+        self.assertEqual(len(paths), 1)
+        with open(paths[0]) as fh:
+            full = fh.read()
+        self.assertIn("line 1999", full)
+        self.assertIn("FINAL-ERROR-LINE", full)
+
+    def test_a_short_failure_is_byte_identical(self):
+        code = "import sys; sys.stderr.write('x' * 50); sys.exit(1)"
+        with self.assertRaises(ToolError) as caught:
+            shell_run(tempfile.gettempdir(), f"{sys.executable} -c \"{code}\"")
+        self.assertEqual(str(caught.exception), "shell failed (1): " + "x" * 50)
+
 
 # ── Context rules ─────────────────────────────────────────────────────
 
