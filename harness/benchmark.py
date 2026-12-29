@@ -500,29 +500,21 @@ async def task_tool_list_cache_share():
 
 
 async def task_tool_search_defer_loading():
-    """I: deferred tools cost a name only until ToolSearch loads their full schema.
+    """J: deferred tools cost a name only until ToolSearch loads their full schema.
 
-    The turn is a hinted one ("Read the Chrome tab"): a computer hint would be delegated to
-    use_app, so the browser family is the hinted family that reaches the model. Trimming
-    keeps only that family and the shared tools, so the first request carries those deferred
-    tools as name-only stubs (defer_loading, no parameters) plus ToolSearch, and its estimated
-    tool tokens are below the full set's. A scripted ToolSearch for browser then promotes
-    browser_read: the next request carries its full schema, with defer_loading cleared,
-    while the first one did not.
+    The turn names tools directly ("Show the browser tabs"): trimming keeps only the named
+    family and the shared tools, so the first request carries those deferred tools as name-only
+    stubs (defer_loading, no parameters) plus ToolSearch, and its estimated tool tokens are
+    below the full set's. A scripted ToolSearch for browser then promotes browser_read: the
+    next request carries its full schema, with defer_loading cleared, while the first one did not.
     """
     folder = tempfile.mkdtemp()
     try:
-        # Without deferral, through the same agent, so both turns carry the same agent tools.
-        baseline_model = ScriptModel([
-            [("text", "The browser tools."),
-             ("usage", {"prompt_tokens": 10, "completion_tokens": 5,
-                        "prompt_tokens_details": {"cached_tokens": 2}})],
-        ])
-        baseline_agent = LeanAgent("Bench", baseline_model, folder=folder,
-                                   tools=Tools("", workspace=folder))
-        baseline_session = (await baseline_agent.new_session(".")).session_id
-        await _run_turn(baseline_agent, baseline_session, "Read the Chrome tab")
-        baseline_tokens = estimate(json.dumps(baseline_model.tool_seen[0]))
+        # The full set without deferral: every builtin, untrimmed, no stubs. A trimmed
+        # baseline would shrink the saving to the few tokens a stub drops, hiding the point.
+        plain = Tools("", workspace=folder)
+        await plain.start()
+        full_tokens = estimate(json.dumps(plain.specs()))
 
         def search_step(stop):
             yield ("tool_calls", [{"id": "s1", "function": {"name": "ToolSearch",
@@ -539,7 +531,7 @@ async def task_tool_search_defer_loading():
         agent = LeanAgent("Bench", model, folder=folder,
                           tools=Tools("", workspace=folder, defer_tools=True))
         session = (await agent.new_session(".")).session_id
-        answer, path_steps = await _run_turn(agent, session, "Read the Chrome tab")
+        answer, path_steps = await _run_turn(agent, session, "Show the browser tabs")
         first = {spec["function"]["name"]: spec for spec in model.tool_seen[0]}
         second = {spec["function"]["name"]: spec for spec in model.tool_seen[1]}
         deferred_tokens = estimate(json.dumps(model.tool_seen[0]))
@@ -550,10 +542,10 @@ async def task_tool_search_defer_loading():
               and "ToolSearch" in second
               and bool(second["browser_read"]["function"]["parameters"].get("properties"))
               and "defer_loading" not in second["browser_read"]["function"]
-              and deferred_tokens < baseline_tokens)
+              and deferred_tokens < full_tokens)
         return {"ok": ok, "answer": answer, "path_steps": path_steps,
                 "reason": "" if ok else f"deferral failed: first={sorted(first)} second={sorted(second)} "
-                                        f"deferred {deferred_tokens} vs baseline {baseline_tokens}",
+                                        f"deferred {deferred_tokens} vs full {full_tokens}",
                 **_usage_of(folder)}
     finally:
         shutil.rmtree(folder, True)
