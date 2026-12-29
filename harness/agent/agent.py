@@ -244,6 +244,7 @@ class LeanAgent:
         self._stream_idle = asyncio.Event()
         self._stream_idle.set()  # set while no answer is streaming; a late summary waits on it
         self._instant_last: dict = {}  # per session: the last instant action, for "again"
+        self._prompt_cache: dict[str, tuple[str, str]] = {}  # per session: (prompt digest, last plain answer)
         self.router_classifier = None  # a callable text -> route name; None uses router.classify locally
         self._route = "main"  # the route of the turn in progress, for the usage line
         self._summary_task = None  # compaction from the previous turn, awaited before the next request
@@ -666,6 +667,27 @@ class LeanAgent:
                 self.tools.discard(name)
         return skill_on
 
+    @staticmethod
+    def _prompt_digest(messages: list[dict]) -> str:
+        """SHA-256 of the JSON-serialised message list, with consecutive duplicate turns folded away.
+
+        A repeated user message would otherwise differ from the previous turn only by the
+        previous turn itself sitting in the history. Dropping those immediately-preceding
+        user/assistant pairs (plain text, no tool calls) makes a repeat hash the same as
+        the turn it repeats, while any other change in the history still changes the hash.
+        """
+        last_user = next((i for i in range(len(messages) - 1, -1, -1) if messages[i].get("role") == "user"), None)
+        if last_user is not None:
+            end = last_user
+            while (end >= 2 and messages[end - 1].get("role") == "assistant"
+                   and not messages[end - 1].get("tool_calls")
+                   and messages[end - 2].get("role") == "user"
+                   and messages[end - 2].get("content") == messages[last_user].get("content")):
+                end -= 2
+            if end != last_user:
+                messages = messages[:end] + messages[last_user:]
+        return hashlib.sha256(json.dumps(messages, sort_keys=True, default=str).encode()).hexdigest()
+
     async def _answer(self, session_id: str, store: SessionStore) -> PromptResponse:
         # Learned from earlier turns only: a pattern must already be repeated before it may skip a model call.
         self._decision_graph = decision_graph.DecisionGraph.load(
@@ -715,6 +737,17 @@ class LeanAgent:
             messages = context.build(store, self.bot, model=self.model, workspace=self._workspace,
                                      tools=self.tools.specs(turn))
             turn.budget_warning = store.get("warning")
+            digest = self._prompt_digest(messages)
+            cached = self._prompt_cache.get(session_id)
+            if cached and cached[0] == digest and cached[1] and session_id not in self._cancelled:
+                # Identical to the previous turn and nothing changed since: replay its answer
+                # without a model call, and store it as this turn's answer.
+                await self._chunk(session_id, "agent", cached[1], uuid.uuid4().hex)
+                store.add("bot", cached[1])
+                self._record_turn(store, said=cached[1], cancelled=False, started=started,
+                                   first=answer.first, steps=0, last={}, usage=usage, messages=messages,
+                                   first_action=0.0, route=self._route)
+                return PromptResponse(stop_reason="end_turn")
             await self._usage(session_id, store)
             for _step in range(max_steps):
                 await self._drain_steers(session_id, store, messages)
@@ -736,6 +769,7 @@ class LeanAgent:
                     messages = context.build(store, self.bot, model=self.model, workspace=self._workspace,
                                             tools=self.tools.specs(turn))
                     turn.budget_warning = store.get("warning")
+                    digest = self._prompt_digest(messages)
                     continue
                 required = ""
                 if prior_results and not step.cancelled:
@@ -852,6 +886,11 @@ class LeanAgent:
         cancelled = cancelled or session_id in self._cancelled
         self._cancelled.discard(session_id)
         said = answer.text
+        if said and steps == 1 and not last.get("calls"):
+            # Only a single plain-text step can be replayed verbatim: a tool turn's
+            # answer depends on what the tools returned, and a multi-step turn's
+            # answer depends on the nudges between steps.
+            self._prompt_cache[session_id] = (digest, said)
         if said:
             store.add("bot", said)
         if notice:
