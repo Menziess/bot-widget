@@ -78,6 +78,38 @@ class StructuredDischarge(unittest.TestCase):
                            "unverified: receipt/claim own it")
         self.assertIsNotNone(ReviewGuard().review(recorded("edit", "shell"), step("Done.")))
 
+    def test_memory_write_after_a_verified_edit_does_not_unverify_it(self):
+        t = recorded("edit", "read_file", "memory_write")
+        self.assertFalse(t.unchecked)
+        self.assertFalse(t.needs_check)
+        self.assertTrue(t.checked_since_change(), "memory_write is not a file change needing a checker")
+        self.assertIsNone(ReceiptGuard().review(t, step("I changed it.")))
+        self.assertEqual(Governor().review(t, step("Done, the bug is fixed.")).code,
+                         "Before ending, confirm the result: say what changed and what you checked, then end.",
+                         "verified edit: review confirmation, not a claim nudge")
+
+    def test_memory_forget_after_a_verified_edit_does_not_unverify_it(self):
+        t = recorded("edit", "shell", "memory_forget")
+        self.assertTrue(t.checked_since_change())
+        self.assertFalse(t.needs_check)
+
+    def test_memory_write_alone_needs_no_checker(self):
+        t = recorded("memory_write")
+        self.assertFalse(t.unchecked)
+        self.assertTrue(t.checked_since_change())
+
+    def test_memory_write_is_not_a_checker_for_an_edit(self):
+        t = recorded("edit", "memory_write")
+        self.assertTrue(t.unchecked)
+        self.assertTrue(t.needs_check)
+        self.assertFalse(t.checked_since_change())
+        self.assertEqual(ReceiptGuard().review(t, step("I changed it.")).code, "receipt")
+
+    def test_memory_write_before_an_edit_does_not_verify_it(self):
+        t = recorded("memory_write", "edit")
+        self.assertTrue(t.unchecked)
+        self.assertFalse(t.checked_since_change())
+
     def test_manual_called_and_unchecked_still_work_without_history(self):
         self.assertTrue(turn(called={"edit"}, unchecked=True).needs_check)
         self.assertFalse(turn(called={"edit"}, unchecked=False).needs_check)
