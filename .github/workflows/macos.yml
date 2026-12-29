@@ -1,0 +1,56 @@
+name: macos
+
+# The macOS checks, run only at release time (and by hand), not on every push or pull request:
+# GitHub often has no hosted Mac runner free, so a run there fails before it tests anything.
+# The release workflow calls this; it can also be started by hand.
+on:
+  workflow_call:
+  workflow_dispatch:
+
+jobs:
+  test:
+    runs-on: macos-latest
+    name: test (macos-latest, all)
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+
+      - name: Install like a user
+        run: python -m pip install .
+
+      - name: Logic tests without a screen
+        shell: bash
+        env:
+          QT_QPA_PLATFORM: offscreen
+        run: |
+          modules=""
+          for file in tests/test_*.py; do
+            module=${file%.py}
+            modules="$modules ${module//\//.}"
+          done
+          # shellcheck disable=SC2086
+          python -m unittest -v $modules
+
+      - name: The Qt layer imports
+        env:
+          QT_QPA_PLATFORM: offscreen
+        run: cd tests && python -c "import botwidget.qt_ui.app"
+
+  # The same install script for real on a Mac, against the latest release, into a throwaway home.
+  install-script-macos:
+    runs-on: macos-latest
+    steps:
+      - uses: actions/checkout@v4
+      - name: Install the latest release
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          home="$(mktemp -d)"
+          # The tag comes from an authenticated call, so the anonymous API limit cannot make this flaky.
+          version="$(gh release view --repo "$GITHUB_REPOSITORY" --json tagName --jq .tagName)"
+          HOME="$home" BOTWIDGET_NO_OPEN=1 BOTWIDGET_VERSION="$version" sh packaging/install-macos.sh
+          test -d "$home/Applications/Bot Widget.app"
+          codesign --verify --deep --strict "$home/Applications/Bot Widget.app"
