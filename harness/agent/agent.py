@@ -678,11 +678,16 @@ class LeanAgent:
         """
         last_user = next((i for i in range(len(messages) - 1, -1, -1) if messages[i].get("role") == "user"), None)
         if last_user is not None:
+            # Only the newest user message carries the date anchor, so compare
+            # the texts without it: an older repeat never had it appended.
+            def plain(message):
+                return str(message.get("content") or "").split("\nDate: ", 1)[0]
+
             end = last_user
             while (end >= 2 and messages[end - 1].get("role") == "assistant"
                    and not messages[end - 1].get("tool_calls")
                    and messages[end - 2].get("role") == "user"
-                   and messages[end - 2].get("content") == messages[last_user].get("content")):
+                   and plain(messages[end - 2]) == plain(messages[last_user])):
                 end -= 2
             if end != last_user:
                 messages = messages[:end] + messages[last_user:]
