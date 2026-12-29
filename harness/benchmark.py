@@ -9,6 +9,8 @@ D  compact_without_summary – long thread without a summary: the unique fact is
 E  compact_with_summary  – same seed but a summary preserves the unique fact.
 F  many_tool_calls       – one turn makes twelve tool calls: the spec cache survives every step.
 G  tool_specs_trim       – a turn that names one tool pays for that schema only.
+H  tool_specs_domain_trim – a file turn after a browser turn pays for neither browser nor
+                             desktop schemas, and build() carries no tool specs at all.
 
 Run
 ---
@@ -389,6 +391,42 @@ async def task_tool_specs_trim():
         shutil.rmtree(folder, True)
 
 
+async def task_tool_specs_domain_trim():
+    """H: a file turn after a browser turn carries no browser or desktop schema.
+
+    The first turn names the browser, the second only a file, so the second request must drop
+    the browser and computer families the first one carried. The built context itself holds no
+    tool specs at all: the schemas travel only in the API request's tools array.
+    """
+    folder = tempfile.mkdtemp()
+    try:
+        model = ScriptModel([
+            [("text", "The tab is open."),
+             ("usage", {"prompt_tokens": 10, "completion_tokens": 5,
+                        "prompt_tokens_details": {"cached_tokens": 2}})],
+            [("text", "The file says hello."),
+             ("usage", {"prompt_tokens": 10, "completion_tokens": 5,
+                        "prompt_tokens_details": {"cached_tokens": 2}})],
+        ])
+        tools = Tools("", workspace=folder)
+        agent = LeanAgent("Bench", model, folder=folder, tools=tools)
+        session = (await agent.new_session(".")).session_id
+        await _run_turn(agent, session, "Read the Chrome tab and tell me its title")
+        answer, path_steps = await _run_turn(agent, session, "What is in the file?")
+        first = {spec["function"]["name"] for spec in model.tool_seen[0]}
+        second = {spec["function"]["name"] for spec in model.tool_seen[-1]}
+        built = build(agent.stores[session], "Bench", tools=tools.specs())
+        spec_text = json.dumps(built)
+        ok = "browser_tabs" in first and "read_file" in second and not any(
+            name.startswith(("browser_", "computer_")) for name in second) and all(
+            spec["function"]["description"] not in spec_text for spec in tools.specs())
+        return {"ok": ok, "answer": answer, "path_steps": path_steps,
+                "reason": "" if ok else f"domain trim failed: first={sorted(first)} second={sorted(second)}",
+                **_usage_of(folder)}
+    finally:
+        shutil.rmtree(folder, True)
+
+
 # ── Summary computation ────────────────────────────────────────────────
 
 def _median(values):
@@ -427,6 +465,7 @@ TASKS = [
     ("compact_with_summary", task_compact_with_summary),
     ("many_tool_calls", task_many_tool_calls),
     ("tool_specs_trim", task_tool_specs_trim),
+    ("tool_specs_domain_trim", task_tool_specs_domain_trim),
 ]
 
 
