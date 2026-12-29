@@ -47,17 +47,7 @@ from harness.agent.models import ModelError, ParseError
 from harness.agent.procs import CANCEL
 from harness.agent.store import SessionStore, agent_dir
 from harness.agent.tools import TOOL_OUTPUT, Tool, ToolError, Tools, repair_json
-from harness.agent.turn import (
-    CHECKERS,
-    FILE_WRITERS,
-    Governor,
-    LoopDetector,
-    Step,
-    Turn,
-    _verdict,
-    call_key,
-    mark_referenced,
-)
+from harness.agent.turn import Governor, LoopDetector, Step, Turn, _verdict, call_key, mark_referenced
 from harness.agent.workspace import (
     _diff_text,
     _real_path,
@@ -771,11 +761,7 @@ class LeanAgent:
                     break
                 if step.calls and not first_action:
                     first_action = time.monotonic()
-                turn.called |= step.tool_names
-                if step.tool_names & CHECKERS:
-                    turn.unchecked = False
-                elif step.tool_names & FILE_WRITERS:
-                    turn.unchecked = True
+                turn.record((call.get("function") or {}).get("name") or "" for call in step.calls)
                 ending = [name for name in step.tool_names if name in SKILL_ENDINGS] if skill_on else []
                 if ending:
                     if silent_nudge(step.tool_names):  # else the skill's closing words come with its closing call
@@ -934,9 +920,7 @@ class LeanAgent:
                     store.add("tool", str(result), call_id=call["id"])
                 messages.append({"role": "tool", "tool_call_id": call["id"],
                                  "content": TOOL_OUTPUT + "\n" + result})
-            turn.called.add(call["function"]["name"])
-            if call["function"]["name"] in CHECKERS:
-                turn.unchecked = False
+            turn.record([call["function"]["name"]])
             replayed_count += 1
             prev_call, prev_result = call, str(replayed[0])
 
