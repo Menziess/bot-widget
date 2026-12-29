@@ -176,6 +176,29 @@ def _completion_limits(env) -> tuple[str, int]:
     return reasoning, max(tokens, 0)
 
 
+class _ToolsStabilizer:
+    """Return the exact tools list already sent when the next one serialises identically.
+
+    A stateless request knows a tool only from its tools array, so the array is never omitted;
+    reusing the previous list object keeps an unchanged set byte-identical even when the caller
+    rebuilt it. A changed set (a hide, a trim) is sent as-is, order included.
+    """
+
+    def __init__(self):
+        self._fingerprint = ""
+        self._tools = None
+
+    def __call__(self, tools):
+        try:
+            fingerprint = json.dumps(tools)
+        except (TypeError, ValueError):
+            return tools
+        if fingerprint == self._fingerprint:
+            return self._tools
+        self._fingerprint, self._tools = fingerprint, tools
+        return tools
+
+
 class ChatCompletions:
     def __init__(self, base_url: str, model: str, api_key: str = "", timeout: float = 300,
                  reasoning: str = "medium", max_completion_tokens: int = 16384):
@@ -190,12 +213,13 @@ class ChatCompletions:
         self.audio = None  # whether the model takes audio input, when the server says; None when it does not
         self.reported_model = ""
         self.model_owned_by = ""
+        self._stable_tools = _ToolsStabilizer()
 
     def _request(self, messages: list[dict], stream: bool, tools: list[dict] | None = None, tool: str = ""):
         # Tools first so the provider sees a stable prefix before the conversation.
         payload: dict = {"model": self.model}
         if tools:
-            payload["tools"] = tools
+            payload["tools"] = self._stable_tools(tools)
             if tool:
                 payload["tool_choice"] = {"type": "function", "function": {"name": tool}}
         payload["messages"] = coalesce_system_messages(messages)
@@ -494,6 +518,7 @@ class AnthropicMessages:
         self.base_url = base_url.rstrip("/")
         self.timeout = timeout
         self.max_tokens = max_tokens
+        self._stable_tools = _ToolsStabilizer()
         self.context_size = 0  # filled from the server's /props, when it has one
 
     def _body(self, messages: list[dict], stream: bool, tools: list[dict] | None, tool: str = "") -> dict:
@@ -516,6 +541,7 @@ class AnthropicMessages:
         body = {"model": self.model, "max_tokens": self.max_tokens, "system": system,
                 "messages": conversation, "stream": stream}
         if tools:
+            tools = self._stable_tools(tools)
             body["tools"] = [{"name": spec["function"]["name"],
                               "description": spec["function"]["description"],
                               "input_schema": spec["function"]["parameters"]} for spec in tools]

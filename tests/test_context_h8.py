@@ -27,6 +27,7 @@ from harness.agent.context import (
     _token_window,
     build,
     cap_schemas,
+    reset_tool_names,
 )
 from harness.agent.context import (
     KEEP_TURNS as ORIG_KEEP_TURNS,
@@ -429,6 +430,47 @@ class TestToolListInStablePrefix(unittest.TestCase):
                          "the cacheable prefix must be byte-identical when the tool set is unchanged")
         self.assertIn(line, "\n".join(m.get("content", "") for m in cached_first))
 
+    def test_actual_request_is_byte_identical_when_tool_set_is_unchanged(self):
+        """Should send byte-identical Chat Completions and Anthropic requests when the tool
+        set is unchanged, even when the caller rebuilds the specs list."""
+        from harness.agent.models import AnthropicMessages, ChatCompletions
+
+        store = self._store()
+        chat = ChatCompletions("http://127.0.0.1:9/v1", "test-model")
+        anthropic = AnthropicMessages("test-model", "fake-key")
+        first = build(store, "Bench", model_window=8192, tools=Tools().specs())
+        second = build(store, "Bench", model_window=8192, tools=Tools().specs())
+        self.assertEqual(chat._request(first, stream=False, tools=Tools().specs()).data,
+                         chat._request(second, stream=False, tools=Tools().specs()).data,
+                         "the Chat Completions request must not move when the tool set is unchanged")
+        self.assertEqual(json.dumps(anthropic._body(first, stream=False, tools=Tools().specs())),
+                         json.dumps(anthropic._body(second, stream=False, tools=Tools().specs())),
+                         "the Anthropic request must not move when the tool set is unchanged")
+
+    def test_actual_request_system_stays_identical_when_tools_change(self):
+        """Should keep the system blocks byte-identical on a hide, with the new tool set
+        only in the tail line and the request's tools array."""
+        from harness.agent.models import AnthropicMessages, ChatCompletions
+
+        store = self._store()
+        chat = ChatCompletions("http://127.0.0.1:9/v1", "test-model")
+        anthropic = AnthropicMessages("test-model", "fake-key")
+        first = build(store, "Bench", model_window=8192, tools=Tools().specs())
+        tools = Tools()
+        tools.hide(["browser_tabs"])
+        second = build(store, "Bench", model_window=8192, tools=tools.specs())
+        first_body = json.loads(chat._request(first, stream=False, tools=Tools().specs()).data)
+        second_body = json.loads(chat._request(second, stream=False, tools=tools.specs()).data)
+        self.assertEqual(first_body["messages"][0], second_body["messages"][0],
+                         "the merged system message must not move on a hide")
+        self.assertNotIn("browser_tabs",
+                         {spec["function"]["name"] for spec in second_body["tools"]})
+        self.assertEqual(json.dumps(anthropic._body(first, stream=False, tools=Tools().specs())["system"]),
+                         json.dumps(anthropic._body(second, stream=False, tools=tools.specs())["system"]),
+                         "the Anthropic system blocks must not move on a hide")
+        self.assertNotIn("browser_tabs",
+                         {tool["name"] for tool in anthropic._body(second, stream=False, tools=tools.specs())["tools"]})
+
     def test_tool_list_moves_to_tail_when_tools_change(self):
         """Hiding a tool puts the new line in the tail; the previous line stays in the cacheable
         prefix, so the cacheable part does not move."""
@@ -446,6 +488,47 @@ class TestToolListInStablePrefix(unittest.TestCase):
         self.assertEqual([m for m in first if m.get("cache")],
                          [m for m in second if m.get("cache")],
                          "the cacheable prefix must not move when the tool set changes")
+
+    def test_tool_state_is_per_bot_and_per_store_object(self):
+        """Should not let one bot's tool set defer another bot's first build, nor a new
+        store object on a reused folder inherit the previous object's set."""
+        store = self._store()
+        build(store, "Ada", model_window=8192, tools=Tools().specs())
+        tools = Tools()
+        tools.hide(["browser_tabs"])
+        line = "Available tools: " + ", ".join(sorted(s["function"]["name"] for s in tools.specs()))
+        bench = build(store, "Bench", model_window=8192, tools=tools.specs())
+        self.assertIn(line, "\n".join(m.get("content", "") for m in bench if m.get("cache")),
+                       "Bench's first build must carry its own set in the prefix, not Ada's")
+        other = SessionStore(store.folder)
+        self.addCleanup(other.close)
+        fresh = build(other, "Bench", model_window=8192, tools=tools.specs())
+        self.assertIn(line, "\n".join(m.get("content", "") for m in fresh if m.get("cache")),
+                       "a new store object on a reused folder must not inherit the old set")
+
+    def test_reset_tool_names_puts_the_next_set_in_the_prefix(self):
+        """Should put the next set in the prefix after reset_tool_names, not defer it."""
+        store = self._store()
+        build(store, "Bench", model_window=8192, tools=Tools().specs())
+        reset_tool_names(store, "Bench")
+        tools = Tools()
+        tools.hide(["browser_tabs"])
+        line = "Available tools: " + ", ".join(sorted(s["function"]["name"] for s in tools.specs()))
+        built = build(store, "Bench", model_window=8192, tools=tools.specs())
+        self.assertIn(line, "\n".join(m.get("content", "") for m in built if m.get("cache")))
+
+    def test_store_reset_clears_the_tool_state(self):
+        """Should put the first set after store.reset() in the prefix, not defer it."""
+        store = self._store()
+        build(store, "Bench", model_window=8192, tools=Tools().specs())
+        store.reset()
+        store.add("user", "What is 2+2?")
+        store.add("bot", "4.")
+        tools = Tools()
+        tools.hide(["browser_tabs"])
+        line = "Available tools: " + ", ".join(sorted(s["function"]["name"] for s in tools.specs()))
+        built = build(store, "Bench", model_window=8192, tools=tools.specs())
+        self.assertIn(line, "\n".join(m.get("content", "") for m in built if m.get("cache")))
 
 
 class TestToolSpecOrderStable(unittest.TestCase):

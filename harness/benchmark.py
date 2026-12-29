@@ -434,11 +434,12 @@ async def task_tool_list_cache_share():
     """I: the cached share stays whole while the tool list is stable, and a change only drops it
     once the new list settles into the prefix.
 
-    Two builds with the same tool set share the whole cacheable prefix, tool-name line included.
+    Two builds with the same tool set share the whole cacheable prefix, tool-name line included,
+    and the actual Chat Completions and Anthropic requests built from them are byte-identical.
     Hiding one tool keeps the old line in the prefix and puts the new line in the tail, so the
-    cached share is still whole; the next build with the hidden set moves the new line into the
-    prefix and the cached share against the first build drops. The cached share is the common
-    prefix of the cache-marked text, over its length.
+    cached share and the system blocks are still whole; the next build with the hidden set moves
+    the new line into the prefix and the cached share against the first build drops. The cached
+    share is the common prefix of the cache-marked text, over its length.
     """
     folder = tempfile.mkdtemp()
     try:
@@ -457,21 +458,35 @@ async def task_tool_list_cache_share():
                 common += 1
             return common / len(first) if first else 0.0
 
+        from harness.agent.models import AnthropicMessages, ChatCompletions
+
         specs = Tools().specs()
         first = build(store, "Bench", model_window=8192, tools=specs)
-        second = build(store, "Bench", model_window=8192, tools=specs)
+        second = build(store, "Bench", model_window=8192, tools=Tools().specs())
         stable = share(cached_text(first), cached_text(second))
+        chat = ChatCompletions("http://127.0.0.1:9/v1", "test-model")
+        anthropic = AnthropicMessages("test-model", "fake-key")
+        stable_request = (
+            chat._request(first, stream=False, tools=Tools().specs()).data
+            == chat._request(second, stream=False, tools=Tools().specs()).data
+            and json.dumps(anthropic._body(first, stream=False, tools=Tools().specs()))
+            == json.dumps(anthropic._body(second, stream=False, tools=Tools().specs())))
         tools = Tools()
         tools.hide(["browser_tabs"])
         changed_build = build(store, "Bench", model_window=8192, tools=tools.specs())
         changed = share(cached_text(first), cached_text(changed_build))
+        system_stable = (
+            json.loads(chat._request(first, stream=False, tools=Tools().specs()).data)["messages"][0]
+            == json.loads(chat._request(changed_build, stream=False, tools=tools.specs()).data)["messages"][0]
+            and json.dumps(anthropic._body(first, stream=False, tools=Tools().specs())["system"])
+            == json.dumps(anthropic._body(changed_build, stream=False, tools=tools.specs())["system"]))
         new_line = "Available tools: " + ", ".join(
             sorted(s["function"]["name"] for s in tools.specs()))
         tail_text = "\n".join(m.get("content", "") for m in changed_build if not m.get("cache"))
         settled = build(store, "Bench", model_window=8192, tools=tools.specs())
         settled_share = share(cached_text(first), cached_text(settled))
-        ok = stable == 1.0 and changed == 1.0 and settled_share < 1.0 \
-            and "Available tools:" in cached_text(second) and new_line in tail_text \
+        ok = stable == 1.0 and changed == 1.0 and settled_share < 1.0 and stable_request \
+            and system_stable and "Available tools:" in cached_text(second) and new_line in tail_text \
             and new_line not in cached_text(changed_build) and new_line in cached_text(settled)
         return {"ok": ok,
                 "answer": f"stable cached share {stable:.2f}, changed {changed:.2f}, "
