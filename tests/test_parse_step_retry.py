@@ -14,7 +14,7 @@ import unittest
 from acp.schema import AgentMessageChunk, TextContentBlock
 
 from harness.agent.agent import LeanAgent
-from harness.agent.models import ParseError
+from harness.agent.models import ModelError, ParseError
 from harness.agent.tools import Tool
 from tests.answers import on_screen
 from tests.test_h7_diffs import ScriptModel, _Conn
@@ -30,6 +30,12 @@ def _fail_after(events):
     def step(stop):
         yield from events
         raise ParseError(PEG, request_id="req-1")
+    return step
+
+
+def _fail_with(error):
+    def step(stop):
+        raise error
     return step
 
 
@@ -92,6 +98,19 @@ class ParseStepRetry(unittest.IsolatedAsyncioTestCase):
         self.assertIn("keep me", [m["text"] for m in store.messages() if m["role"] == "user"])
         self.assertTrue(any("could not parse its output" in m["text"] for m in store.messages()
                             if m["role"] == "bot"))
+
+    async def test_a_parse_retry_and_a_stall_share_one_budget(self):
+        # One retry for the parse failure leaves the silent-model retry spent too: the stall ends the
+        # turn instead of taking a third attempt, and the success script is never reached.
+        agent, model, conn, response = await self._run([
+            _fail_after([("thought", "thinking...")]),
+            _fail_with(ModelError("The model sent no data for 120 s")),
+            [("text", "never reached"), ("finish", "stop")],
+        ])
+        self.assertEqual(response.stop_reason, "end_turn")
+        self.assertEqual(len(model.scripts), 1, "at most two retries in total: the parse retry spent the budget")
+        store = agent.stores[next(iter(agent.stores))]
+        self.assertTrue(any("stopped answering" in m["text"] for m in store.messages() if m["role"] == "bot"))
 
 
 if __name__ == "__main__":
