@@ -13,6 +13,8 @@ The prefix is the same text every turn, which is what makes a cached prefix poss
 that cache (and the Anthropic adapter in phase 4) charge less for a block that never changes.
 """
 
+import weakref
+
 SYSTEM = (
     "You are {bot}, a chat bot in a desktop widget. Answer in the language the user writes in. "
     "Be brief: the answer is read in a small bubble, so a few sentences are usually enough. "
@@ -481,11 +483,46 @@ def meter(store, bot: str, size: int = 0, model=None, workspace: str | None = No
     return used, size or fallback
 
 
-# The tool-name set of the last build per store folder. A repeated set rides in the stable prefix;
-# a changed set keeps the previous line in the prefix (so the cacheable part does not move) and
-# puts only the new line in the per-turn tail. The full specs still travel in the request's tools
-# array on every request: a stateless request knows a tool only from that array.
-_LAST_TOOL_NAMES: dict[str, tuple[str, ...]] = {}
+# The tool-name set of the last build, per store object and bot. A repeated set rides in the
+# stable prefix; a changed set keeps the previous line in the prefix (so the cacheable part does
+# not move) and puts only the new line in the per-turn tail. Keyed by the store object, not its
+# folder or id(), so two bots on one folder and a reused folder with a new store object do not
+# inherit each other's set; a WeakKeyDictionary drops the entry when the store goes away, and
+# reset_tool_names clears it when a session is reset. The full specs still travel in the request's
+# tools array on every request: a stateless request knows a tool only from that array, and the
+# request layer reuses the exact previous array when the set is byte-identical (models.py).
+_LAST_TOOL_NAMES: weakref.WeakKeyDictionary = weakref.WeakKeyDictionary()
+
+
+def _previous_tool_names(store, bot: str) -> tuple[str, ...] | None:
+    try:
+        return _LAST_TOOL_NAMES.get(store, {}).get(bot)
+    except TypeError:  # a store that cannot be weakly referenced remembers nothing
+        return None
+
+
+def _remember_tool_names(store, bot: str, names: tuple[str, ...]) -> None:
+    try:
+        _LAST_TOOL_NAMES.setdefault(store, {})[bot] = names
+    except TypeError:  # as above: no previous set, so the next build puts the line in the prefix
+        pass
+
+
+def reset_tool_names(store, bot: str | None = None) -> None:
+    """Forget the last tool set for *store* (one *bot* when given), so the next build puts its
+    line in the prefix instead of deferring it against a set from before the reset."""
+    try:
+        per_bot = _LAST_TOOL_NAMES.get(store)
+    except TypeError:
+        return
+    if not per_bot:
+        return
+    if bot is None:
+        _LAST_TOOL_NAMES.pop(store, None)
+    else:
+        per_bot.pop(bot, None)
+        if not per_bot:
+            _LAST_TOOL_NAMES.pop(store, None)
 
 
 def _tool_names(tools: list[dict] | None) -> tuple[str, ...]:
@@ -527,8 +564,7 @@ def build(store, bot: str, model_window: int = 0, model=None, workspace: str | N
         pass  # a store without the table must not break the turn, as in add_tail
     budget = _budget_chars(model_window)
     names = _tool_names(tools)
-    key = getattr(store, "folder", "") or str(id(store))
-    previous = _LAST_TOOL_NAMES.get(key)
+    previous = _previous_tool_names(store, bot)
     prefix_names = names if previous is None or previous == names else previous
     tail_names = names if previous is not None and previous != names else ()
     messages = build_prefix(store, bot, model=model, workspace=workspace, model_window=model_window)
@@ -542,7 +578,9 @@ def build(store, bot: str, model_window: int = 0, model=None, workspace: str | N
     if tail_names:
         messages.append({"role": "user", "text": "Available tools: " + ", ".join(tail_names)})
     if names:
-        _LAST_TOOL_NAMES[key] = names
+        # A build without tools (meter) must not clear the set: the next real build still
+        # defers a change against it, as the previous build did.
+        _remember_tool_names(store, bot, names)
 
     # Instructions, summary and pinned facts are system messages; only the stored turns are a
     # conversation. Sent as assistant text they read as the bot contradicting itself.

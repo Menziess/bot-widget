@@ -152,6 +152,7 @@ class SessionStore:
     @_locked
     def reset(self) -> None:
         """Start over: a skill's session is made new for every run."""
+        context.reset_tool_names(self)
         for table in ("messages", "tool_results", "meta"):
             self.db.execute(f"delete from {table}")
         self.db.commit()
