@@ -886,10 +886,11 @@ class LeanAgent:
         cancelled = cancelled or session_id in self._cancelled
         self._cancelled.discard(session_id)
         said = answer.text
-        if said and steps == 1 and not last.get("calls"):
+        if said and steps == 1 and not last.get("calls") and not cancelled:
             # Only a single plain-text step can be replayed verbatim: a tool turn's
-            # answer depends on what the tools returned, and a multi-step turn's
-            # answer depends on the nudges between steps.
+            # answer depends on what the tools returned, a multi-step turn's answer
+            # depends on the nudges between steps, and a stopped turn's partial
+            # answer is not an answer to replay.
             self._prompt_cache[session_id] = (digest, said)
         if said:
             store.add("bot", said)
