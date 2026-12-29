@@ -8,7 +8,7 @@ in `Turn.history`: a checker only counts when it ran after the last change.
 import json
 import unittest
 
-from harness.agent.obligations import ClaimGuard, Governor, ReceiptGuard, ReviewGuard
+from harness.agent.obligations import ClaimGuard, EffectGuard, Governor, ReceiptGuard, ReviewGuard
 from harness.agent.turn import Step, Turn
 
 OFFERED = {"write_file", "shell", "edit", "read_file", "search", "browser_measure"}
@@ -82,6 +82,17 @@ class StructuredDischarge(unittest.TestCase):
         self.assertTrue(turn(called={"edit"}, unchecked=True).needs_check)
         self.assertFalse(turn(called={"edit"}, unchecked=False).needs_check)
         self.assertTrue(turn(called={"edit"}, unchecked=False).checked_since_change())
+
+
+class EffectGuardVisualClaims(unittest.TestCase):
+    def test_in_the_middle_without_a_browser_measurement_triggers_the_nudge(self):
+        nudge = EffectGuard().review(recorded("edit"), step("The button is now in the middle."))
+        self.assertIsNotNone(nudge)
+        self.assertEqual(nudge.code, "effect")
+
+    def test_in_the_middle_after_a_browser_measurement_is_discharged(self):
+        self.assertIsNone(EffectGuard().review(recorded("edit", "browser_measure"),
+                                               step("The button is now in the middle.")))
 
 
 class WholeTextClaims(unittest.TestCase):

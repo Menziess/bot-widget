@@ -228,7 +228,7 @@ class ReadGuard(Guard):
 
 # Words that claim a rendered effect: position, visibility or layout of what the user sees.
 VISUAL_CLAIM = re.compile(
-    r"\b(centred|centered|visible|appears|position|layout|looks|on screen|in het midden|"
+    r"\b(centred|centered|visible|appears|position|layout|looks|on screen|in the middle|in het midden|"
     r"buiten beeld|pop-?over|midden)\b", re.IGNORECASE)
 # Tools that observe rendered state, not just a server, source or syntax.
 OBSERVERS = {"browser_read", "browser_errors", "browser_measure"}
