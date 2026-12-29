@@ -1105,9 +1105,9 @@ class LeanAgent:
             {"type": "object", "properties": {}}, self._list_jobs))
         self.tools.add(Tool(
             "job_cancel",
-            "Stop one background shell job by id. Its result still arrives as a new message.",
+            "Stop one background shell job by id. Its result still arrives as a new message. Needs user permission.",
             {"type": "object", "properties": {"job_id": {"type": "string"}}, "required": ["job_id"]},
-            self._cancel_job))
+            self._cancel_job, writes=True))
         self._job_tools_ready = True
 
     def _note_adopted_jobs(self) -> None:
