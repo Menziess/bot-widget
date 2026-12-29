@@ -236,10 +236,11 @@ OBSERVERS = {"browser_read", "browser_errors", "browser_measure"}
 
 class EffectGuard(Guard):
     """A change was made and the closing text claims a visual effect, but no browser tool measured the
-    rendered page in this turn. Syntax checks, tests and restarts are not evidence of where an element landed."""
+    rendered page since that change. Syntax checks, tests and restarts are not evidence of where an
+    element landed, and a measurement before a later change says nothing about the current state."""
 
     name = "effect"
-    strength = 1  # an obligation: a visual claim only a measurement discharges
+    strength = 1  # an obligation: a visual claim only a measurement after the last change discharges
 
     def review(self, turn, step):
         if turn.skill_on or step.text.strip().endswith("?"):
@@ -248,6 +249,14 @@ class EffectGuard(Guard):
             return None
         if not VISUAL_CLAIM.search(step.text):
             return None
+        # The latest decisive tool in order decides: an observer after the last change
+        # discharges, a change after the last observer does not. With no recorded order,
+        # fall back to whether an observer ran at all.
+        for name in reversed(turn.history):
+            if name in OBSERVERS:
+                return None
+            if name in CHANGERS or name == "shell":
+                return Nudge(self.name)
         return None if turn.called & OBSERVERS else Nudge(self.name)
 
 

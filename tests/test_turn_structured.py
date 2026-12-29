@@ -126,6 +126,22 @@ class EffectGuardVisualClaims(unittest.TestCase):
         self.assertIsNone(EffectGuard().review(recorded("edit", "browser_measure"),
                                                step("The button is now in the middle.")))
 
+    def test_a_browser_measurement_before_a_later_edit_does_not_discharge(self):
+        self.assertIsNotNone(EffectGuard().review(recorded("browser_measure", "edit"),
+                                                  step("The button is now in the middle.")))
+
+    def test_a_browser_measurement_before_a_second_edit_does_not_discharge(self):
+        self.assertIsNotNone(EffectGuard().review(recorded("edit", "browser_measure", "edit"),
+                                                  step("The button is now in the middle.")))
+
+    def test_a_browser_measurement_before_a_shell_change_does_not_discharge(self):
+        self.assertIsNotNone(EffectGuard().review(recorded("edit", "browser_measure", "shell"),
+                                                  step("The button is now in the middle.")))
+
+    def test_a_browser_measurement_after_a_shell_change_discharges(self):
+        self.assertIsNone(EffectGuard().review(recorded("edit", "shell", "browser_measure"),
+                                               step("The button is now in the middle.")))
+
 
 class WholeTextClaims(unittest.TestCase):
     def test_a_done_claim_buried_before_the_last_200_chars_is_still_caught(self):
