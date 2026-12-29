@@ -215,7 +215,7 @@ def _append_message(messages: list, role: str, text: str, fold: bool, message_id
     elif previous and previous["role"] == role:
         previous["text"] += text
         return
-    messages.append({"role": role, "text": text, **({"id": message_id} if message_id else {})})
+    messages.append({"role": role, "text": text, "ts": time.time(), **({"id": message_id} if message_id else {})})
 
 
 def _bubble_line(text: str) -> str:
@@ -318,7 +318,7 @@ class AcpLink:
         with self._lock:
             # H8: 👍 is the user approving the last answer — no model call.
             if text.strip() == "\U0001f44d":
-                self.messages.append({"role": "user", "text": text})
+                self.messages.append({"role": "user", "text": text, "ts": time.time()})
                 self._changed()
                 return True, ""
             if self._sending:
@@ -328,7 +328,7 @@ class AcpLink:
             self._halted = self._live = False
             self._note = ""
             self.failed = ""
-            self.messages.append({"role": "user", "text": text})
+            self.messages.append({"role": "user", "text": text, "ts": time.time()})
             self._said = False
             # Off by default: the raw launch command stays out of the bubble unless asked for.
             # Only a cold start wakes the agent; an agent that is up just starts thinking.
@@ -360,7 +360,7 @@ class AcpLink:
         if isinstance(result, dict) and result.get("error"):
             return False, str(result["error"])
         with self._lock:
-            self.messages.append({"role": "user", "text": text})
+            self.messages.append({"role": "user", "text": text, "ts": time.time()})
         self._changed()
         return True, ""
 
@@ -864,7 +864,7 @@ class AcpLink:
                     else:
                         self._context = ""
             elif update.kind == "user" and update.text and not is_background_notice(update.text):
-                self.messages.append({"role": "user", "text": update.text})
+                self.messages.append({"role": "user", "text": update.text, "ts": time.time()})
                 wake = True
             elif update.kind == "text" and update.extra.get("replace"):
                 if running:

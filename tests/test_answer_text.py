@@ -29,7 +29,9 @@ class FoldedBubble(unittest.TestCase):
         _append_message(messages, "bot", "available in this chat.", fold=True)
         _append_message(messages, "bot", "not_for_me", fold=True)
         _append_message(messages, "bot", "not_for_me", fold=True)
-        self.assertEqual(messages, [{"role": "bot", "text": "available in this chat."}])
+        self.assertEqual(len(messages), 1)
+        self.assertEqual((messages[0]["role"], messages[0]["text"]), ("bot", "available in this chat."))
+        self.assertIsInstance(messages[0]["ts"], (int, float))
         self.assertNotIn("notforme", plain_text(messages[0]["text"]))
 
     def test_a_repeated_final_chunk_is_the_answer_once(self):

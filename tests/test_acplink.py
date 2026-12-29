@@ -122,6 +122,15 @@ class AcpTurns(unittest.TestCase):
         self.assertEqual([message["role"] for message in chat["messages"]], ["user", "bot"])
         self.assertIn("part 0", chat["messages"][-1]["text"])
 
+    def test_new_user_and_bot_messages_carry_a_numeric_ts(self):
+        link = self.link()
+        link.send("hello")
+        self.assertTrue(wait_for(lambda: not link.active()))
+        messages = link.chat()["messages"]
+        self.assertEqual([message["role"] for message in messages], ["user", "bot"])
+        for message in messages:
+            self.assertIsInstance(message["ts"], (int, float), message)
+
     def test_a_reset_forgets_the_conversation_and_the_next_message_starts_a_fresh_session(self):
         link = self.link()
         link.send("hello")
@@ -504,13 +513,16 @@ class AcpTurns(unittest.TestCase):
         link._updated(Update("user", notice))
         self.assertFalse(any("BOOM-ERR" in message["text"] for message in link.messages))
         link._updated(Update("user", "a real message"))
-        self.assertEqual(link.messages[-1], {"role": "user", "text": "a real message"})
+        self.assertEqual((link.messages[-1]["role"], link.messages[-1]["text"]), ("user", "a real message"))
+        self.assertIsInstance(link.messages[-1]["ts"], (int, float))
         link._loading = True
         link._history = []
         link._updated(Update("user", notice))
         self.assertEqual(link._history, [])
         link._updated(Update("user", "loaded"))
-        self.assertEqual(link._history, [{"role": "user", "text": "loaded"}])
+        self.assertEqual(len(link._history), 1)
+        self.assertEqual((link._history[0]["role"], link._history[0]["text"]), ("user", "loaded"))
+        self.assertIsInstance(link._history[0]["ts"], (int, float))
         blocks = conversation_blocks(
             [{"role": "user", "text": notice}, {"role": "notice", "text": notice},
              {"role": "bot", "text": "The job failed."}], "Bot")
@@ -556,7 +568,8 @@ class AcpTurns(unittest.TestCase):
         self.assertTrue(ok, error)
         self.assertTrue(wait_for(lambda: asked), "the steer reaches the agent at once")
         self.assertEqual(asked, [("steer", {"text": "Steer me"})])
-        self.assertEqual(link.messages[-1], {"role": "user", "text": "Steer me"})
+        self.assertEqual((link.messages[-1]["role"], link.messages[-1]["text"]), ("user", "Steer me"))
+        self.assertIsInstance(link.messages[-1]["ts"], (int, float))
         ok, why = link.send("again")
         self.assertFalse(ok)
         self.assertIn("still answering", why, "a plain send still waits, only steer goes in")
@@ -739,6 +752,7 @@ class ThumbsUp(unittest.TestCase):
         # The user message should still be recorded
         messages = link.chat()["messages"]
         self.assertEqual(messages[-1]["text"], "\U0001f44d")
+        self.assertIsInstance(messages[-1]["ts"], (int, float))
 
 
 class AcpFace(unittest.TestCase):
