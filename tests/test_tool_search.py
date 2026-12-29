@@ -1,9 +1,12 @@
 """Deferred tool loading: non-essential tools are names only until ToolSearch loads them."""
 
+import asyncio
+import tempfile
 import unittest
 
 from harness.agent.models import AnthropicMessages
 from harness.agent.tools import Tool, Tools
+from harness.agent.turn import Turn
 
 
 class DeferLoading(unittest.TestCase):
@@ -34,6 +37,31 @@ class DeferLoading(unittest.TestCase):
         self.assertTrue(by_name["browser_read"]["function"]["parameters"].get("properties"))
         self.assertNotIn("defer_loading", by_name["browser_read"]["function"])
         self.assertIs(by_name["computer_click"]["function"].get("defer_loading"), True)
+
+    def test_trimmed_turn_keeps_tool_search_with_deferred_stubs(self):
+        # Should keep ToolSearch whenever a deferred stub survives trimming,
+        # on a hinted turn and on a named turn alike, so a stub is never offered
+        # without the way to load its full schema.
+        by_name = {spec["function"]["name"]: spec for spec in
+                    Tools(defer_tools=True).specs(Turn(user_text="Click the button", offered=set()))}
+        self.assertIn("ToolSearch", by_name)
+        self.assertIs(by_name["computer_click"]["function"].get("defer_loading"), True)
+        self.assertEqual(by_name["computer_click"]["function"]["parameters"],
+                         {"type": "object", "properties": {}})
+
+        with tempfile.TemporaryDirectory() as folder:
+            tools = Tools("", workspace=folder, defer_tools=True)
+            asyncio.run(tools.start())
+            by_name = {spec["function"]["name"]: spec for spec in
+                       tools.specs(Turn(user_text="Show git status", offered=set()))}
+            self.assertIn("ToolSearch", by_name)
+            self.assertIs(by_name["git_status"]["function"].get("defer_loading"), True)
+            self.assertEqual(by_name["git_status"]["function"]["parameters"],
+                             {"type": "object", "properties": {}})
+            tools._tool_search({"query": "git"})
+            by_name = {spec["function"]["name"]: spec for spec in tools.specs()}
+            self.assertNotIn("defer_loading", by_name["git_status"]["function"])
+            self.assertTrue(by_name["git_status"]["function"]["parameters"].get("properties"))
 
     def test_deferral_off_by_default(self):
         specs = Tools().specs()
