@@ -442,7 +442,8 @@ class TestPreBuildStubbing(unittest.TestCase):
 
         rows = store.tool_results(None)
         for row, original in zip(rows[:2], before[:2], strict=True):
-            self.assertEqual(len(row["shown"]), RESULT_STUB)
+            self.assertIn(f"[{row['name']}] (shortened) [{len(original['shown'])} chars]", row["shown"])
+            self.assertLess(len(row["shown"]), len(original["shown"]))
             self.assertNotIn("TAIL", row["shown"])
             self.assertEqual(row["full"], original["full"], "the complete answer stays in full")
         for row, original in zip(rows[2:], before[2:], strict=True):
@@ -460,10 +461,9 @@ class TestPreBuildStubbing(unittest.TestCase):
         used, _size = meter(store, "Test", 32000)
         self.assertGreater(used, 0)
         # meter() builds, and that build stubs the DB: the tail now reports the
-        # stub length, not the original length, for the oldest results.
+        # original length in a token-aware stub, not the cut length.
         text = "\n".join(message["content"] for message in build(store, "Test", model_window=32000))
-        self.assertIn(f"[tool0] (shortened) [{RESULT_STUB} chars]", text)
-        self.assertNotIn(f"[{original_len} chars]", text)
+        self.assertIn(f"[tool0] (shortened) [{original_len} chars]", text)
         self.assertNotIn("TAIL0", text)
         self.assertIn(f"TAIL{RESULT_KEEP + 1}", text, "the newest result stays verbatim")
 

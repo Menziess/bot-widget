@@ -172,5 +172,47 @@ class ResultStubTokenBudget(unittest.TestCase):
         self.assertTrue(stub.endswith("…"))
 
 
+class ResultStubThroughBuild(unittest.TestCase):
+    """build() stubs old results through store.stub_old_results, so _short_result
+    sees the original text instead of a 160-char pre-cut."""
+
+    def setUp(self):
+        self.dir = tempfile.mkdtemp()
+        self.addCleanup(shutil.rmtree, self.dir, True)
+        self.store = SessionStore(self.dir)
+        self.addCleanup(self.store.close)
+
+    def _build_with_oldest(self, shown: str, name: str = "read_file"):
+        self.store.add_tool_result(name, shown, shown)
+        for i in range(context.RESULT_KEEP):
+            self.store.add_tool_result(f"new{i}", f"new{i} ok.", f"new{i} ok.")
+        return context.build(self.store, "b", model_window=32000)
+
+    def test_build_keeps_a_300_char_old_result_whole(self):
+        """Should keep the full text and true length of a 300-char old result through build()."""
+        shown = ("Short answer. " * 22)[:300]
+        self.assertEqual(len(shown), 300)
+        built = self._build_with_oldest(shown)
+        text = "\n".join(message["content"] for message in built)
+        self.assertIn("[read_file] (shortened) [300 chars]", text)
+        self.assertIn(shown, text)
+        self.assertIn(shown, self.store.tool_results(None)[0]["shown"])
+        self.assertEqual(built, context.build(self.store, "b", model_window=32000),
+                          "a second build must not re-stub the stub")
+
+    def test_build_stubs_a_5000_char_old_result_with_first_sentence(self):
+        """Should keep name, first sentence and true length of a 5000-char old result through build()."""
+        first = "The first sentence says hello."
+        shown = first + " " + ("filler " * 900)[:5000 - len(first) - 1]
+        self.assertEqual(len(shown), 5000)
+        text = "\n".join(message["content"] for message in self._build_with_oldest(shown))
+        self.assertIn("[read_file] (shortened) [5000 chars]", text)
+        self.assertIn(first, text)
+        self.assertNotIn("filler", text)
+        stub = self.store.tool_results(None)[0]["shown"]
+        self.assertIn(first, stub)
+        self.assertLessEqual(context.estimate(stub), context.RESULT_STUB_TOKENS)
+
+
 if __name__ == "__main__":
     unittest.main()
