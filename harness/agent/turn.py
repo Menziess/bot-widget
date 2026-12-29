@@ -107,6 +107,7 @@ class Step:
     finish: str = ""
     thought_chars: int = 0
     cancelled: bool = False
+    referenced: set[str] = field(default_factory=set)  # ids of prior tool results this step quotes
 
     @property
     def text(self) -> str:
@@ -146,6 +147,27 @@ def risky_output(result) -> bool:
     return any(int(match.group(1)) != 0
                for match in re.finditer(r"(?:failed \(|exit code[: ]+|exit_code[: ]+|exit[: ]+|returncode[: ]+)(\d+)",
                                        text, re.IGNORECASE))
+
+
+def mark_referenced(step: Step, prior: list) -> None:
+    """Record which prior tool results *step* quotes, by id, in ``step.referenced``.
+
+    A result counts as referenced when the step's text carries its first
+    sentence (or its first line when it has no sentence mark), so a paraphrase
+    does not count: only reusing what the result said does. Results that
+    existed before the step are judged here, never the ones the step itself
+    produced, which the model has not seen yet.
+    """
+    text = step.text
+    if not text.strip() or not prior:
+        return
+    for item in prior:
+        if "id" not in item:
+            continue
+        body = item.get("shown") or item.get("full") or ""
+        first = re.split(r"[.!?\n]", " ".join(body.split()), maxsplit=1)[0].strip()
+        if len(first) >= 12 and first.lower() in text.lower():
+            step.referenced.add(str(item["id"]))
 
 
 def call_key(call: dict) -> str:

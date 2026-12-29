@@ -1,9 +1,22 @@
 """A turn as data: the guards that may send a step back to work, the loop detector, and where messages begin and end."""
 
 import json
+import shutil
+import tempfile
 import unittest
 
-from harness.agent.turn import LOOP_NUDGE, REVIEW_NUDGE, Governor, LoopDetector, Step, Turn, _verdict
+from harness.agent import context
+from harness.agent.store import SessionStore
+from harness.agent.turn import (
+    LOOP_NUDGE,
+    REVIEW_NUDGE,
+    Governor,
+    LoopDetector,
+    Step,
+    Turn,
+    _verdict,
+    mark_referenced,
+)
 
 OFFERED = {"accessibility", "browser_tabs", "write_file", "shell", "edit"}
 
@@ -418,6 +431,52 @@ class LoopNudge(unittest.TestCase):
         # Search is a different budget; when it trips it gets its own nudge, not a stop.
         self.assertEqual(_verdict(turn(), governor, loop, step("", "search"), ["x"]).action, "continue")
         self.assertEqual(_verdict(turn(), governor, loop, step("", "search"), ["y"]).action, "nudge")
+
+
+class ConsumedResults(unittest.TestCase):
+    """A step that completes without quoting a prior result marks it unconsumed,
+    and the next build stubs it at the top of the pool, inside RESULT_KEEP."""
+
+    RESULT = "The port is 8081 and the widget listens on it. " + "filler " * 400 + "TAILMARKER"
+
+    def _store_with_first_result(self):
+        folder = tempfile.mkdtemp()
+        self.addCleanup(shutil.rmtree, folder, True)
+        store = SessionStore(folder)
+        self.addCleanup(store.close)
+        store.add_tool_result("read_file", self.RESULT, self.RESULT)
+        return store
+
+    def test_two_step_turn_without_a_quote_stubs_the_first_result(self):
+        store = self._store_with_first_result()
+        first = step("Looking.", "read_file")  # step 1: the call, its result is stored above
+        self.assertEqual(first.referenced, set())
+        prior = store.tool_results(None)
+        second = Step(chunks=["I looked."])  # step 2: no quote of the result
+        mark_referenced(second, prior)
+        self.assertEqual(second.referenced, set())
+        store.mark_unconsumed([item["id"] for item in prior if str(item["id"]) not in second.referenced])
+        self.assertFalse(store.tool_results(None)[0]["consumed"])
+        built = context.build(store, "Test", model_window=32000)
+        tail = next(message["content"] for message in built
+                    if message.get("role") == "system" and "Earlier tool results" in message["content"])
+        self.assertIn("[read_file] (shortened)", tail)
+        self.assertNotIn("TAILMARKER", tail)
+        self.assertTrue(store.tool_results(None)[0]["shown"].startswith("[read_file] (shortened)"),
+                        "the build stubbed the unconsumed row in the DB, not only in the tail")
+
+    def test_a_step_quoting_the_result_keeps_it_consumed(self):
+        store = self._store_with_first_result()
+        prior = store.tool_results(None)
+        second = Step(chunks=["The port is 8081 and the widget listens on it."])
+        mark_referenced(second, prior)
+        self.assertEqual(second.referenced, {str(prior[0]["id"])})
+        store.mark_unconsumed([item["id"] for item in prior if str(item["id"]) not in second.referenced])
+        self.assertTrue(store.tool_results(None)[0]["consumed"])
+        built = context.build(store, "Test", model_window=32000)
+        tail = next(message["content"] for message in built
+                    if message.get("role") == "system" and "Earlier tool results" in message["content"])
+        self.assertIn("TAILMARKER", tail, "a referenced result stays full inside RESULT_KEEP")
 
 
 if __name__ == "__main__":

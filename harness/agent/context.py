@@ -783,7 +783,21 @@ def add_tail(store, messages: list[dict], budget: int, model_window: int = 0) ->
                     - SYSTEM_TOKENS * 4)
         pool = int(max(budget - used, 0) * RESULT_SHARE)
         lines: list[str] = []
-        for position, item in enumerate(reversed(results)):  # newest first: they get the room
+        newest_first = list(reversed(results))
+        # Unconsumed results go first, as stubs, before RESULT_KEEP room is
+        # calculated: a step already completed without referencing them, so
+        # they get no keep slot and do not eat the pool for consumed ones.
+        # build() already stubbed them in the DB, so _short_result returns
+        # the stub unchanged; this pass keeps the rule even when build()
+        # did not run first.
+        for item in newest_first:
+            if item.get("consumed", True):
+                continue
+            stub = _short_result(item)
+            if len(stub) <= pool:
+                pool -= len(stub)
+            lines.append(stub)
+        for position, item in enumerate(item for item in newest_first if item.get("consumed", True)):
             shown = item["shown"]
             if position < result_keep:
                 if len(shown) <= pool:

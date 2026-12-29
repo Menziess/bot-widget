@@ -30,7 +30,8 @@ create table if not exists tool_results (
     shown text not null,
     full text not null,
     path text not null,
-    ts real not null
+    ts real not null,
+    consumed integer not null default 1
 );
 create table if not exists meta (key text primary key, value text not null);
 """
@@ -89,6 +90,9 @@ class SessionStore:
             self.db.execute("alter table messages add column calls text not null default ''")
         if "call_id" not in cols:
             self.db.execute("alter table messages add column call_id text not null default ''")
+        result_cols = {row[1] for row in self.db.execute("pragma table_info(tool_results)")}
+        if "consumed" not in result_cols:
+            self.db.execute("alter table tool_results add column consumed integer not null default 1")
 
     @_locked
     def add(self, role: str, text: str, calls: str = "", call_id: str = "") -> None:
@@ -99,21 +103,41 @@ class SessionStore:
         self.db.commit()
 
     @_locked
-    def add_tool_result(self, name: str, shown: str, full: str, path: str = "") -> None:
+    def add_tool_result(self, name: str, shown: str, full: str, path: str = "", consumed: bool = True) -> None:
         """One tool's answer kept in the session: *shown* is what the next turn replays; *full* is what
-        the store keeps for it — a stub with the spill path when the whole answer spilled to *path*."""
-        self.db.execute("insert into tool_results (name, shown, full, path, ts) values (?, ?, ?, ?, ?)",
-                        (name, shown, full[:MAX_STORED_RESULT], path, time.time()))
+        the store keeps for it — a stub with the spill path when the whole answer spilled to *path*.
+
+        A new result starts consumed (still full): only a later step that
+        completes without referencing it marks it unconsumed, and the next
+        build then stubs it first."""
+        self.db.execute("insert into tool_results (name, shown, full, path, ts, consumed) "
+                        "values (?, ?, ?, ?, ?, ?)",
+                        (name, shown, full[:MAX_STORED_RESULT], path, time.time(), int(bool(consumed))))
+        self.db.commit()
+
+    @_locked
+    def mark_unconsumed(self, ids) -> None:
+        """Mark tool results by id as not used by the step that followed them.
+
+        The next build stubs unconsumed results before the RESULT_KEEP room
+        is calculated, so an unused result stops eating the keep pool."""
+        for row_id in ids:
+            try:
+                row_id = int(row_id)
+            except (TypeError, ValueError):
+                continue
+            self.db.execute("update tool_results set consumed = 0 where id = ?", (row_id,))
         self.db.commit()
 
     @_locked
     def tool_results(self, limit: int | None = 8) -> list[dict]:
         """The newest tool results, oldest first. `full` is the complete answer; `limit` None takes
-        every stored result."""
-        sql = "select name, shown, full, path from tool_results order by id desc"
+        every stored result. Each row carries its `id` and its `consumed` flag."""
+        sql = "select id, name, shown, full, path, consumed from tool_results order by id desc"
         rows = self.db.execute(sql).fetchall() if limit is None else \
             self.db.execute(sql + " limit ?", (limit,)).fetchall()
-        return [{"name": n, "shown": sh, "full": fl, "path": pa} for n, sh, fl, pa in rows[::-1]]
+        return [{"id": row_id, "name": n, "shown": sh, "full": fl, "path": pa, "consumed": bool(consumed)}
+                for row_id, n, sh, fl, pa, consumed in rows[::-1]]
 
     @_locked
     def stub_old_results(self, keep: int) -> int:
@@ -121,11 +145,27 @@ class SessionStore:
         token-aware stub from `context._short_result`, so a later build sees the tool
         name, return type, original length and first sentence instead of a raw cut.
         Returns how many were rewritten. The complete answer stays in *full*, and
-        the spill path stays as it is. A row already stubbed is left alone."""
+        the spill path stays as it is. A row already stubbed is left alone.
+
+        Unconsumed results are stubbed first, whatever their age: a step that
+        completed without referencing them has already had its chance, so they
+        do not eat the *keep* room. Then the older-than-keep pass runs."""
+        rows = self.db.execute(
+            "select id, name, shown, path, consumed from tool_results order by id desc").fetchall()
+        stubbed = 0
+        for row_id, name, shown, path, consumed in rows:
+            if consumed:
+                continue
+            if len(shown) <= context.RESULT_STUB:
+                continue
+            stub = context._short_result({"name": name, "shown": shown, "path": path})
+            if stub != shown:
+                self.db.execute("update tool_results set shown = ? where id = ?",
+                                (stub, row_id))
+                stubbed += 1
         rows = self.db.execute(
             "select id, name, shown, path from tool_results order by id desc limit -1 offset ?",
             (keep,)).fetchall()
-        stubbed = 0
         for row_id, name, shown, path in rows:
             if len(shown) <= context.RESULT_STUB:
                 continue

@@ -47,7 +47,8 @@ from harness.agent.models import ModelError, ParseError
 from harness.agent.procs import CANCEL
 from harness.agent.store import SessionStore, agent_dir
 from harness.agent.tools import TOOL_OUTPUT, Tool, ToolError, Tools, repair_json
-from harness.agent.turn import CHECKERS, FILE_WRITERS, Governor, LoopDetector, Step, Turn, _verdict, call_key
+from harness.agent.turn import (CHECKERS, FILE_WRITERS, Governor, LoopDetector, Step, Turn, _verdict,
+                               call_key, mark_referenced)
 from harness.agent.workspace import (
     _diff_text,
     _real_path,
@@ -720,6 +721,10 @@ class LeanAgent:
                 steps += 1
                 mark = answer.text  # what stays on screen if this step turns out to be progress
                 try:
+                    prior_results = store.tool_results(None)
+                except Exception:
+                    prior_results = []
+                try:
                     step = await self._step_or_retry_stall(session_id, store, messages, usage, answer,
                                                            governor.nudged, required)
                 except ModelError as error:
@@ -732,6 +737,10 @@ class LeanAgent:
                                              tools=self.tools.specs(turn))
                     continue
                 required = ""
+                if prior_results and not step.cancelled:
+                    mark_referenced(step, prior_results)
+                    store.mark_unconsumed([item["id"] for item in prior_results
+                                          if str(item["id"]) not in step.referenced])
                 cancelled = cancelled or step.cancelled
                 last = {"finish": step.finish, "calls": len(step.calls), "thought_chars": step.thought_chars,
                         "text_tail": step.text[-200:], **({"condensed": True} if retried else {})}
