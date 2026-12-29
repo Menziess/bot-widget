@@ -1679,6 +1679,11 @@ class FaceWindow(MarkedShow, QWidget):
             # The turn for the message that went out ended in failure: no answer is coming, so no more thinking.
             self._asked = False
             self.react("error")
+        if chat.get("resend") and not self._working and chat["resend"] != getattr(self, "_resend_shown", ""):
+            # A parse failure kept the message: put it back in the field to resend without retyping.
+            self._resend_shown = chat["resend"]
+            if not self.bubble._entry.text():
+                self.bubble.type_text(chat["resend"])
         self._place_thinking()
         if getattr(self, "_screenshot_active", False):
             # The screen is dark and the pointer is on the overlay: a bubble would only stay behind, empty.
@@ -2024,6 +2029,7 @@ class FaceWindow(MarkedShow, QWidget):
         # Mark asked synchronously so the Thinking indicator shows right away,
         # before the network call finishes and _on_message_done sets it again.
         self._asked = True
+        self._resend_shown = ""
         text = attachments.message_with(text, files)
         day = datetime.datetime.now(datetime.timezone.utc).strftime("%Y-%m-%d")
         cid = hashlib.sha256(f"{self.agent_id}\n{text}\n{day}".encode()).hexdigest()[:32]

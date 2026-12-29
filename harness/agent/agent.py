@@ -43,7 +43,7 @@ from acp.schema import (
 
 from harness import RESUME_PROMPT, approvals
 from harness.agent import app_task, context, router
-from harness.agent.models import ModelError
+from harness.agent.models import ModelError, ParseError
 from harness.agent.procs import CANCEL
 from harness.agent.store import SessionStore, agent_dir
 from harness.agent.tools import TOOL_OUTPUT, Tool, ToolError, Tools, repair_json
@@ -804,6 +804,19 @@ class LeanAgent:
                     await answer.add(value, index == 0)
             if notice:
                 await self._chunk(session_id, "agent", notice, uuid.uuid4().hex)
+        except ParseError as error:
+            # Retries are spent. Say it plainly, and carry the message that was answered so the
+            # widget can offer it for resend; completed steps stay done and are not re-run.
+            failed = "The model server could not parse its output. Your message is still available to send again."
+            await self._chunk(session_id, "agent", failed, uuid.uuid4().hex)
+            store.add("bot", failed)
+            store.usage({"at": round(time.time(), 3), "bot": self.bot, "model": self.model.model,
+                         "ms": round((time.monotonic() - started) * 1000), "route": self._route,
+                         "error": str(error)[:300]})
+            meta = {"error": failed, "parse_failure": True}
+            if turn.user_text:
+                meta["resend"] = turn.user_text
+            return PromptResponse(stop_reason="refusal", field_meta=meta)
         except ModelError as error:
             if str(error).startswith("The model sent no data"):
                 stalled = f"The model stopped answering ({error}). I stopped this turn; say continue to try again."
@@ -1894,20 +1907,30 @@ class LeanAgent:
     async def _step_or_retry_stall(self, session_id: str, store: SessionStore, messages: list, usage: dict,
                                    answer: "LiveAnswer",
                                    nudged: bool, tool: str = "") -> Step:
-        """One step; a silent model gets exactly one more try before the error goes on. So does a failure while the
-        background summary is still asking the same server: both share its memory, so the retry waits for the summary."""
-        try:
-            return await self._step(session_id, store, messages, usage, answer, nudged, tool)
-        except ModelError as error:
-            # No wait for the summary task: summarise waits on _stream_idle, which this answer only
-            # sets in its finally, so a pending summary can never finish while this answer runs.
-            # Waiting here deadlocked the turn (2026-12-23); retry at once and let the summary
-            # finish once the answer ends.
-            if str(error).startswith("The model sent no data"):
-                pass
-            elif self._summary_task is None or self._summary_task.done():
-                raise
-        return await self._step(session_id, store, messages, usage, answer, nudged, tool)
+        """One step; a parse failure gets up to two more tries of the same step, and a silent model one more try
+        before the error goes on. So does a failure while the background summary is still asking the same server:
+        both share its memory. A retry re-runs only this step: _step rolled the partial answer back and cancelled
+        pending reads, and writes wait for the end of the step, so earlier steps are untouched."""
+        parse_retries = 0
+        retried_other = False
+        while True:
+            try:
+                return await self._step(session_id, store, messages, usage, answer, nudged, tool)
+            except ParseError:
+                if session_id in self._cancelled or parse_retries >= 2:
+                    raise
+                parse_retries += 1
+            except ModelError as error:
+                # No wait for the summary task: summarise waits on _stream_idle, which this answer only
+                # sets in its finally, so a pending summary can never finish while this answer runs.
+                # Waiting here deadlocked the turn (2026-12-23); retry at once and let the summary
+                # finish once the answer ends.
+                if session_id in self._cancelled or retried_other:
+                    raise
+                if not str(error).startswith("The model sent no data") and (
+                        self._summary_task is None or self._summary_task.done()):
+                    raise
+                retried_other = True
 
     async def _step(self, session_id: str, store: SessionStore, messages: list, usage: dict,
                     answer: "LiveAnswer", nudged: bool, tool: str = "") -> Step:

@@ -1,7 +1,9 @@
 """A llama-server output-parse error is transient: the same request, retried, succeeds.
 
-The server can say it as HTTP 500, or as an error chunk inside a 200 stream. Both are retried
-up to two times with the model and sampling untouched, then a short clear error is shown.
+The server can say it as HTTP 500, or as an error chunk inside a 200 stream. The streamed
+step raises a typed ParseError at once (even after reasoning streamed), so the agent can retry
+the step and roll the partial answer back; complete() retries in place. Model and sampling
+are never changed to avoid it.
 """
 
 import json
@@ -9,7 +11,7 @@ import threading
 import unittest
 from http.server import BaseHTTPRequestHandler, HTTPServer
 
-from harness.agent.models import ChatCompletions, ModelError, is_parse_error
+from harness.agent.models import ChatCompletions, ModelError, ParseError, is_parse_error
 
 PEG = "The model produced output that does not match the expected peg-native format"
 
@@ -38,6 +40,11 @@ def make_server(actions):
             self.send_response(200)
             self.send_header("Content-Type", "text/event-stream")
             self.end_headers()
+            if action[0] == "stream_thought_error":
+                self.wfile.write(f'data: {json.dumps({"choices": [{"delta": {"reasoning_content": "thinking"}}]})}\n\n'.encode())
+                self.wfile.write(f'data: {json.dumps({"error": {"code": 500, "message": action[1]}})}\n\n'.encode())
+                self.wfile.write(b"data: [DONE]\n\n")
+                return
             if action[0] == "stream_error":
                 self.wfile.write(f'data: {json.dumps({"error": {"code": 500, "message": action[1]}})}\n\n'.encode())
                 self.wfile.write(b"data: [DONE]\n\n")
@@ -64,40 +71,42 @@ class ParseRetry(unittest.TestCase):
         client = ChatCompletions(f"http://127.0.0.1:{server.server_address[1]}", "m", timeout=5)
         return client, state
 
-    def test_should_retry_an_http_500_parse_error_with_the_same_request(self):
+    def test_should_raise_a_typed_parse_error_on_an_http_500_parse_error(self):
         client, state = self.client([("http", 500, PEG), ("stream_ok", "hi there")])
         with self.assertLogs("harness.agent.models", level="WARNING") as logs:
-            events = list(client.stream([{"role": "user", "content": "hi"}]))
-        self.assertEqual("".join(value for kind, value in events if kind == "text"), "hi there ")
-        self.assertEqual(state["count"], 2)
+            with self.assertRaises(ParseError) as caught:
+                list(client.stream([{"role": "user", "content": "hi"}]))
+        self.assertEqual(state["count"], 1)
+        self.assertIn("peg-native", str(caught.exception))
+        self.assertTrue(caught.exception.request_id)
         self.assertIn("request_id=", logs.output[0])
         self.assertIn("peg-native", logs.output[0])
 
-    def test_should_retry_a_parse_error_inside_the_stream(self):
+    def test_should_raise_a_typed_parse_error_inside_the_stream(self):
         client, state = self.client([("stream_error", PEG), ("stream_ok", "ok")])
-        events = list(client.stream([{"role": "user", "content": "hi"}]))
-        self.assertEqual("".join(value for kind, value in events if kind == "text"), "ok ")
-        self.assertEqual(state["count"], 2)
+        with self.assertRaises(ParseError) as caught:
+            list(client.stream([{"role": "user", "content": "hi"}]))
+        self.assertEqual(state["count"], 1)
+        self.assertIn("peg-native", str(caught.exception))
+
+    def test_should_raise_a_typed_parse_error_after_reasoning_streamed(self):
+        client, state = self.client([("stream_thought_error", PEG), ("stream_ok", "ok")])
+        with self.assertRaises(ParseError):
+            list(client.stream([{"role": "user", "content": "hi"}]))
+        self.assertEqual(state["count"], 1)
 
     def test_should_retry_a_parse_error_in_complete(self):
         client, state = self.client([("http", 500, "Failed to parse tool call arguments"), ("once_ok", "done")])
         self.assertEqual(client.complete([{"role": "user", "content": "hi"}]), "done")
         self.assertEqual(state["count"], 2)
 
-    def test_should_fail_clearly_after_two_retries(self):
+    def test_should_fail_clearly_after_two_retries_in_complete(self):
         client, state = self.client([("http", 500, PEG)] * 3)
-        with self.assertRaises(ModelError) as caught:
-            list(client.stream([{"role": "user", "content": "hi"}]))
+        with self.assertRaises(ParseError) as caught:
+            client.complete([{"role": "user", "content": "hi"}])
         self.assertEqual(state["count"], 3)
         self.assertIn("could not parse its output", str(caught.exception))
         self.assertIn("Send your message again", str(caught.exception))
-
-    def test_should_fail_clearly_after_two_retries_inside_the_stream(self):
-        client, state = self.client([("stream_error", PEG)] * 3)
-        with self.assertRaises(ModelError) as caught:
-            list(client.stream([{"role": "user", "content": "hi"}]))
-        self.assertEqual(state["count"], 3)
-        self.assertIn("could not parse its output", str(caught.exception))
 
     def test_should_not_retry_a_non_parse_500(self):
         client, state = self.client([("http", 500, "Context size has been exceeded.")])

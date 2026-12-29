@@ -142,6 +142,8 @@ def main(args: list) -> None:
             print(f"[waiting for approval: {approval['reason']} -- botwidget approve|decline {bot} {approval['requestId']} --as NAME]")
         if chat.get("failed") or chat.get("note"):
             print(f"[{chat.get('failed') or chat['note']}]", file=sys.stderr)
+        if chat.get("resend"):
+            print(f"[kept for resend: {chat['resend']}]", file=sys.stderr)
     elif command in ("approve", "decline") and len(rest) == 4 and rest[2] == "--as":
         bot, request_id, _, by = rest
         done = _call("decide", {"bot": bot, "id": request_id, "accept": command == "approve", "by": by})

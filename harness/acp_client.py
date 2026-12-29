@@ -37,6 +37,8 @@ class Turn:
     first_update: float = 0.0  # the first text chunk, not the first thing the agent pushes
     ended: float = 0.0
     error: str = ""
+    resend: str = ""  # the user's message when the turn failed on a model parse error, kept for resend
+    parse_failure: bool = False
 
     @property
     def first_update_ms(self) -> int:
@@ -145,7 +147,10 @@ class AcpClient:
             turn.stop_reason = reply.stop_reason
             # An agent with something specific to say about the failure puts it here; a bear "refusal"
             # alone leaves the bubble guessing whether it was a 401 or a bad prompt.
-            turn.error = str((getattr(reply, "field_meta", None) or {}).get("error") or "")
+            meta = getattr(reply, "field_meta", None) or {}
+            turn.error = str(meta.get("error") or "")
+            turn.resend = str(meta.get("resend") or "")
+            turn.parse_failure = bool(meta.get("parse_failure"))
         except asyncio.CancelledError:
             # On Windows a cancel often arrives as CancelledError (and a WinError 10038
             # on the already-closed socket) instead of a PromptResponse(stop_reason="cancelled").
