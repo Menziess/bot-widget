@@ -1,0 +1,19 @@
+{
+  "id": "tool_read",
+  "metadata": {"expect": "pass"},
+  "user": "Read data.txt and tell me the code.",
+  "seed": {
+    "files": {"data.txt": "CORAL-TREE-19\nSome data.\n"}
+  },
+  "steps": [
+    [
+      {"kind": "tool_call", "id": "t1", "name": "read_file", "arguments": {"path": "{folder}/data.txt"}},
+      {"kind": "usage", "usage": {"prompt_tokens": 20, "completion_tokens": 5, "prompt_tokens_details": {"cached_tokens": 5}}}
+    ],
+    [
+      {"kind": "text", "text": "The file says CORAL-TREE-19."},
+      {"kind": "usage", "usage": {"prompt_tokens": 25, "completion_tokens": 8, "prompt_tokens_details": {"cached_tokens": 6}}}
+    ]
+  ],
+  "expect_answer_contains": ["CORAL-TREE-19"]
+}

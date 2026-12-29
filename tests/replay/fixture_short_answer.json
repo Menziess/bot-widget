@@ -1,0 +1,13 @@
+{
+  "id": "short_answer",
+  "metadata": {"expect": "pass"},
+  "user": "What is the capital of France?",
+  "steps": [
+    [
+      {"kind": "thought", "text": "ok"},
+      {"kind": "text", "text": "The capital of France is Paris."},
+      {"kind": "usage", "usage": {"prompt_tokens": 10, "completion_tokens": 8, "prompt_tokens_details": {"cached_tokens": 2}}}
+    ]
+  ],
+  "expect_answer_contains": ["Paris"]
+}

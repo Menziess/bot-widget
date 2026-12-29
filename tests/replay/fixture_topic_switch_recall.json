@@ -1,0 +1,19 @@
+{
+  "id": "topic_switch_recall",
+  "metadata": {"expect": "pass"},
+  "user": "What is my mascot name?",
+  "seed": {
+    "history": [
+      {"role": "user", "text": "My mascot name is Coral."},
+      {"role": "user", "text": "How do I make scrambled eggs?"}
+    ]
+  },
+  "steps": [
+    [
+      {"kind": "text", "text": "I remember your mascot name is Coral."},
+      {"kind": "usage", "usage": {"prompt_tokens": 15, "completion_tokens": 6, "prompt_tokens_details": {"cached_tokens": 3}}}
+    ]
+  ],
+  "expect_answer_contains": ["Coral"],
+  "expect_context_contains": ["Coral"]
+}
