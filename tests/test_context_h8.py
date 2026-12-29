@@ -88,7 +88,8 @@ class TestFallbackUnknownWindow(unittest.TestCase):
     def test_budget_fallback(self):
         """No model window → BUDGET_CHARS is derived from CONTEXT_TOKENS (32000)."""
         os.environ.pop("HARNESS_CONTEXT_TOKENS", None)
-        self.assertEqual(BUDGET_CHARS, (32000 - 2048) * 4)
+        from harness.agent.context import SYSTEM_TOKENS
+        self.assertEqual(BUDGET_CHARS, (32000 - 2048 - SYSTEM_TOKENS) * 4)
 
 
 # ── Test: small window gives smaller limits ──────────────────────────────

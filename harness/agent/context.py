@@ -182,8 +182,13 @@ SCHEMA_TOKEN_BUDGET = 1500
 COMPRESS_AFTER_TURNS = 2  # tool results newer than this stay verbatim in the kept conversation
 COMPRESS_HEAD = 80  # characters of an older result the stub keeps verbatim
 _COMPLETION_MARGIN = 2048  # reserve space so the prompt cannot fill the whole window
+# Reserve for the pinned static block (SYSTEM + OBLIGATIONS + JOB_RULES, at 4 chars/token).
+# _budget_chars subtracts this first, so the turn budget is what is left after the pinned
+# text; a pinned block larger than this (facts, skill, workspace rules) still counts in
+# fill_conversation and add_tail through the part beyond this reserve.
+SYSTEM_TOKENS = (len(SYSTEM) + len(OBLIGATIONS) + len(JOB_RULES) + 3) // 4
 # Default character budget when the model window is unknown (tests still import this).
-BUDGET_CHARS = (CONTEXT_TOKENS - _COMPLETION_MARGIN) * 4
+BUDGET_CHARS = (CONTEXT_TOKENS - _COMPLETION_MARGIN - SYSTEM_TOKENS) * 4
 
 
 _ENCODINGS: dict[str, object] = {}
@@ -323,9 +328,9 @@ def _token_window(model_window: int = 0) -> int:
 
 
 def _budget_chars(model_window: int = 0) -> int:
-    """Character budget derived from the model's token budget, leaving completion room."""
+    """Character budget for turns, after reserving completion room and the pinned SYSTEM_TOKENS block."""
     window = _token_window(model_window)
-    return max(1024, (window - _COMPLETION_MARGIN) * 4)
+    return max(1024, (window - _COMPLETION_MARGIN - SYSTEM_TOKENS) * 4)
 
 
 _FIT_CHARS_PER_TOKEN = 3  # code and JSON tokenize worse than prose; this errs on the safe side
@@ -630,7 +635,9 @@ def fill_conversation(store, messages: list[dict], budget: int, model_window: in
     if tools:
         tools = cap_schemas(tools, model_window)
         schema_reserve = len(json.dumps(tools))
-    used = sum(len(message["text"]) for message in messages)
+    # _budget_chars already reserved SYSTEM_TOKENS for the pinned prefix; only the part
+    # beyond that reserve (facts, skill, workspace rules) eats turn room.
+    used = max(0, sum(len(message["text"]) for message in messages) - SYSTEM_TOKENS * 4)
     recent = list(reversed(store.messages(limit=keep_turns * 2)))
     recent = _compress(recent)
     remaining = budget - used
@@ -677,7 +684,9 @@ def add_tail(store, messages: list[dict], budget: int, model_window: int = 0) ->
     except Exception:
         results = []  # a store without the table must not break the turn
     if isinstance(results, list) and results:
-        used = sum(len(message["text"]) for message in messages if message["role"] == "system")
+        # As in fill_conversation, budget already reserves SYSTEM_TOKENS for the pinned block.
+        used = max(0, sum(len(message["text"]) for message in messages if message["role"] == "system")
+                    - SYSTEM_TOKENS * 4)
         pool = int(max(budget - used, 0) * RESULT_SHARE)
         lines: list[str] = []
         for position, item in enumerate(reversed(results)):  # newest first: they get the room

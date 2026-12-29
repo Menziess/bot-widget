@@ -13,7 +13,18 @@ import unittest
 
 sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 
-from harness.agent.context import RESULT_KEEP, RESULT_STUB, _budget_chars, _build_background, build, meter
+from harness.agent.context import (
+    JOB_RULES,
+    OBLIGATIONS,
+    RESULT_KEEP,
+    RESULT_STUB,
+    SYSTEM,
+    SYSTEM_TOKENS,
+    _budget_chars,
+    _build_background,
+    build,
+    meter,
+)
 from harness.agent.store import SessionStore
 
 
@@ -21,16 +32,16 @@ class TestBudgetChars(unittest.TestCase):
     """BUDGET_CHARS is derived from the model window, not a second independent cap."""
 
     def test_default_window_gives_standard_budget(self):
-        """No model window → falls back to CONTEXT_TOKENS (32000) minus margin."""
+        """No model window → falls back to CONTEXT_TOKENS (32000) minus margin and system reserve."""
         chars = _budget_chars(0)
         self.assertGreater(chars, 0)
-        # 32000 - 2048 = 29952 tokens * 4 = 119808 chars
-        self.assertEqual(chars, (32000 - 2048) * 4)
+        # (32000 - 2048 - SYSTEM_TOKENS) tokens * 4 chars
+        self.assertEqual(chars, (32000 - 2048 - SYSTEM_TOKENS) * 4)
 
     def test_model_window_scales_budget(self):
         """The model's own window drives the budget, even when it is smaller than the default."""
-        self.assertEqual(_budget_chars(8192), (8192 - 2048) * 4)
-        self.assertEqual(_budget_chars(128000), (128000 - 2048) * 4)
+        self.assertEqual(_budget_chars(8192), (8192 - 2048 - SYSTEM_TOKENS) * 4)
+        self.assertEqual(_budget_chars(128000), (128000 - 2048 - SYSTEM_TOKENS) * 4)
         self.assertLess(_budget_chars(8192), _budget_chars(0),
                         "a smaller model window must shrink the budget")
 
@@ -51,6 +62,35 @@ class TestBudgetChars(unittest.TestCase):
             os.environ.pop("HARNESS_CONTEXT_TOKENS", None)
             if had_key:
                 os.environ["HARNESS_CONTEXT_TOKENS"] = original
+
+
+class TestSystemTokenBudget(unittest.TestCase):
+    """_budget_chars reserves SYSTEM_TOKENS for the pinned block before the turn budget."""
+
+    def test_system_tokens_cover_the_pinned_static_block(self):
+        """Should reserve at least the static SYSTEM, OBLIGATIONS and JOB_RULES text."""
+        self.assertEqual(SYSTEM_TOKENS, (len(SYSTEM) + len(OBLIGATIONS) + len(JOB_RULES) + 3) // 4)
+        self.assertEqual(_budget_chars(8192), (8192 - 2048 - SYSTEM_TOKENS) * 4)
+
+    def test_context_drops_what_does_not_fit_and_folds_a_tool_line(self):
+        """Should keep the system block and newest turns on an 8k window, drop an oversized
+        older turn, and keep a tool result as its own message."""
+        folder = tempfile.mkdtemp()
+        self.addCleanup(shutil.rmtree, folder, True)
+        store = SessionStore(folder)
+        store.add("user", "x" * (_budget_chars(8192) + 300))  # beyond the turn budget and the +200 barely-fits slack
+        store.add("bot", "", calls='[{"id": "c1", "type": "function", "function": {"name": "read_file", "arguments": "{}"}}]')
+        store.add("tool", "ok", call_id="c1")
+        store.add("user", "recent question")
+        store.add("bot", "recent answer")
+        context = build(store, "Ada", model_window=8192)
+        self.assertIn("You are Ada", " ".join(m.get("content", "") for m in context))
+        self.assertTrue(any(m["role"] == "tool" and m["content"] == "ok" for m in context))
+        texts = [m.get("content", "") for m in context]
+        self.assertIn("recent question", texts)
+        self.assertIn("recent answer", texts)
+        self.assertFalse(any("x" * 100 in text for text in texts),
+                         "the oversized older turn must be dropped, not kept by the system block")
 
 
 class TestBuildPinnedPrefix(unittest.TestCase):
