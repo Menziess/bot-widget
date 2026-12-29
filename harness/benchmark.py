@@ -505,7 +505,7 @@ async def task_tool_search_defer_loading():
     The first request of a deferred turn carries core tools in full, the non-essential tools as
     name-only stubs (defer_loading, no parameters) plus ToolSearch, so its estimated tool tokens
     are below the full set's. A scripted ToolSearch for git then promotes git_status: the next
-    request carries its full schema, while the first one did not.
+    request carries its full schema, with defer_loading cleared, while the first one did not.
     """
     folder = tempfile.mkdtemp()
     try:
@@ -545,6 +545,7 @@ async def task_tool_search_defer_loading():
               and not first["git_status"]["function"]["parameters"].get("properties")
               and "defer_loading" not in first["read_file"]["function"]
               and bool(second["git_status"]["function"]["parameters"].get("properties"))
+              and "defer_loading" not in second["git_status"]["function"]
               and deferred_tokens < baseline_tokens)
         return {"ok": ok, "answer": answer, "path_steps": path_steps,
                 "reason": "" if ok else f"deferral failed: first={sorted(first)} second={sorted(second)} "

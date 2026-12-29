@@ -30,14 +30,33 @@ class DeferLoading(unittest.TestCase):
         self.assertIn("browser_tabs", answer)
         self.assertNotIn("computer_click", answer)
         by_name = {spec["function"]["name"]: spec for spec in tools.specs()}
-        # Full schema again (parameters present), where the stub had none.
+        # Full schema again (parameters present, defer_loading cleared), where the stub had none.
         self.assertTrue(by_name["browser_read"]["function"]["parameters"].get("properties"))
+        self.assertNotIn("defer_loading", by_name["browser_read"]["function"])
         self.assertIs(by_name["computer_click"]["function"].get("defer_loading"), True)
 
     def test_deferral_off_by_default(self):
-        by_name = {spec["function"]["name"]: spec for spec in Tools().specs()}
+        specs = Tools().specs()
+        by_name = {spec["function"]["name"]: spec for spec in specs}
         self.assertNotIn("ToolSearch", by_name)
         self.assertTrue(by_name["browser_read"]["function"]["parameters"].get("properties"))
+        # No request without a ToolSearch tool carries defer_loading, on any tool.
+        self.assertFalse(any("defer_loading" in spec["function"] for spec in specs))
+
+    def test_workspace_tools_carry_no_defer_loading_without_deferral(self):
+        from harness.agent.workspace import EditStore, workspace_builtins
+        specs = [tool.spec() for tool in workspace_builtins("/tmp", EditStore())]
+        self.assertFalse(any("defer_loading" in spec["function"] for spec in specs))
+        self.assertTrue(next(spec for spec in specs
+                             if spec["function"]["name"] == "git_status")["function"]["parameters"].get("properties"))
+
+    def test_flagged_tool_is_stripped_when_deferral_is_off(self):
+        tools = Tools()
+        tools.add(Tool("custom_tool", "Do it.", {"type": "object", "properties": {"x": {"type": "string"}}},
+                      lambda _: "ok", defer_loading=True))
+        by_name = {spec["function"]["name"]: spec for spec in tools.specs()}
+        self.assertNotIn("defer_loading", by_name["custom_tool"]["function"])
+        self.assertTrue(by_name["custom_tool"]["function"]["parameters"].get("properties"))
 
     def test_anthropic_body_keeps_defer_loading(self):
         model = AnthropicMessages("claude-test", "sk-test", "http://127.0.0.1:9")

@@ -37,6 +37,12 @@ _TRIMMED = {
        for action in ("click", "scroll", "type", "key", "drag", "window", "press", "open", "menu")},
 }
 
+# Non-essential tools ToolSearch loads on demand: the trimmed families plus vault, ask_bot and
+# the workspace git/diff/undo tools. MCP tools join via mcp_names. One set, so specs() stubs
+# exactly these and nothing else when defer_tools is on.
+_DEFERRED = _TRIMMED.keys() | {"vault_list", "ask_bot", "undo_edit", "diff", "undo_last",
+                                "git_status", "git_log", "git_diff"}
+
 # The last tools used keep their spec across turns, so a follow-up does not lose them.
 _RECENT_KEEP = 4
 
@@ -502,7 +508,7 @@ def _computer_tools() -> list[Tool]:
     """Pointer, keyboard and moving the widget. Each one asks in the approval bubble."""
     point = {"x": {"type": "integer"}, "y": {"type": "integer"}}
     target = {"app": {"type": "string", "description": "The app it is meant for; refused when another is in front."}}
-    tools = [
+    return [
         Tool("computer_click", "Click at a screen position. Needs Accept. One click only.",
              {"type": "object", "properties": {**point, "button": {"type": "string"}, **target},
               "required": ["x", "y", "app"]},
@@ -560,9 +566,6 @@ def _computer_tools() -> list[Tool]:
                  arguments), writes=True,
              short_description="Move, minimize, restore, or maximize an app window. Needs Accept."),
     ]
-    for tool in tools:  # desktop control is non-essential: a name until ToolSearch loads it
-        tool.defer_loading = True
-    return tools
 
 
 def _ask_bot(bot: str, text: str) -> str:
@@ -585,7 +588,7 @@ def _offer_ask_bot(tool: Tool) -> bool:
 
 
 def builtins() -> list[Tool]:
-    tools = [
+    return [
         Tool("read_file", "Read a text file. Read-only.", {
             "type": "object", "properties": {"path": {"type": "string"}}, "required": ["path"]},
             lambda arguments: read_file(arguments["path"]),
@@ -670,10 +673,6 @@ def builtins() -> list[Tool]:
              writes=True,
              short_description="Ask another bot. The reply arrives in this chat. Needs permission."),
     ]
-    for tool in tools:  # browser, accessibility, vault and ask_bot are non-essential: names until ToolSearch loads them
-        if tool.name in _TRIMMED or tool.name in ("vault_list", "ask_bot"):
-            tool.defer_loading = True
-    return tools
 
 
 class Tools:
@@ -727,7 +726,7 @@ class Tools:
     def _is_deferred(self, name: str, tool: Tool | None = None) -> bool:
         """Whether a tool is sent as a name-only stub while defer_tools is on."""
         tool = tool if tool is not None else self.tools.get(name)
-        return bool((tool and tool.defer_loading) or name in _TRIMMED or name in self.mcp_names)
+        return bool((tool and tool.defer_loading) or name in _DEFERRED or name in self.mcp_names)
 
     def _tool_search(self, arguments: dict) -> str:
         """Load the full specs of deferred tools matching query, for the next request of this turn."""
@@ -802,7 +801,7 @@ class Tools:
             self.add(Tool(
                 published.name, published.description or "", published.input_schema or {"type": "object"},
                 self._caller(published.name, self._session),
-                writes=published.name not in self.read_only, defer_loading=True))
+                writes=published.name not in self.read_only))
 
     async def _list_mcp_tools(self, _arguments: dict) -> str:
         """What list_tools reports: the server's tools, or why it did not start."""
@@ -900,10 +899,22 @@ class Tools:
         self._specs = sorted(
             (spec for spec in full if spec["function"]["name"] in self._offered),
             key=lambda spec: (spec["function"]["name"] not in _SHARED, spec["function"]["name"]))
-        if self.defer_tools:
-            self._specs = [self._stub(spec) if self._is_deferred(spec["function"]["name"]) and \
-                spec["function"]["name"] not in self._loaded else spec for spec in self._specs]
+        self._specs = [self._send(spec) for spec in self._specs]
         return self._specs
+
+    def _send(self, spec: dict) -> dict:
+        """The spec as sent: a name-only stub for a deferred tool until ToolSearch loads it.
+
+        A promoted tool, and every tool when defer_tools is off, carries its full spec with
+        defer_loading cleared, so the flag never reaches a request without a ToolSearch tool
+        or re-defers a loaded tool. The cached spec dict is copied, never mutated."""
+        name = spec["function"]["name"]
+        if self.defer_tools and self._is_deferred(name) and name not in self._loaded:
+            return self._stub(spec)
+        if "defer_loading" in spec["function"]:
+            function = {key: value for key, value in spec["function"].items() if key != "defer_loading"}
+            return {"type": spec.get("type", "function"), "function": function}
+        return spec
 
     def _stub(self, spec: dict) -> dict:
         """A deferred tool as a name only: one-line description, no parameters, defer_loading true.

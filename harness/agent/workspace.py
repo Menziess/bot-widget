@@ -1291,7 +1291,7 @@ def workspace_builtins(workspace: str, edit: EditStore) -> list[Tool]:
     if workspace is None:
         return []
 
-    tools = [
+    return [
         # ── read ──
         Tool("list_dir",
              "List directory contents. Relative paths start in the workspace; an absolute path elsewhere works too. Read-only.",
@@ -1421,10 +1421,6 @@ def workspace_builtins(workspace: str, edit: EditStore) -> list[Tool]:
              writes=True,
              short_description="Run a shell command. This is the shell tool, not run_skill and not a slash command."),
     ]
-    for tool in tools:  # git, diff and undo are non-essential: names until ToolSearch loads them
-        if tool.name in ("undo_edit", "diff", "undo_last", "git_status", "git_log", "git_diff"):
-            tool.defer_loading = True
-    return tools
 
 
 def _ws_diff(workspace: str, path: str, content: str) -> str:
