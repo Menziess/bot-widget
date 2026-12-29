@@ -542,9 +542,14 @@ class AnthropicMessages:
                 "messages": conversation, "stream": stream}
         if tools:
             tools = self._stable_tools(tools)
-            body["tools"] = [{"name": spec["function"]["name"],
-                              "description": spec["function"]["description"],
-                              "input_schema": spec["function"]["parameters"]} for spec in tools]
+            body["tools"] = []
+            for spec in tools:
+                function = spec["function"]
+                converted = {"name": function["name"], "description": function["description"],
+                             "input_schema": function["parameters"]}
+                if function.get("defer_loading"):
+                    converted["defer_loading"] = True
+                body["tools"].append(converted)
             # One mark on the last tool caches the whole tools array; the API caps breakpoints at four.
             body["tools"][-1]["cache_control"] = {"type": "ephemeral"}
             if tool:

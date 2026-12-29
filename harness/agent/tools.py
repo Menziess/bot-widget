@@ -158,17 +158,21 @@ class Tool:
     """
 
     def __init__(self, name: str, description: str, parameters: dict, run, writes: bool = False,
-                 short_description: str = ""):
+                 short_description: str = "", defer_loading: bool = False):
         self.name = name
         self.description = description
         self.parameters = parameters
         self.run = run
         self.writes = writes
         self.short_description = short_description or description
+        self.defer_loading = defer_loading
 
     def spec(self) -> dict:
-        return {"type": "function", "function": {"name": self.name, "description": self.short_description,
-                                                 "parameters": self.parameters}}
+        function = {"name": self.name, "description": self.short_description,
+                    "parameters": self.parameters}
+        if self.defer_loading:
+            function["defer_loading"] = True
+        return {"type": "function", "function": function}
 
 
 class ToolRegistry:
@@ -498,7 +502,7 @@ def _computer_tools() -> list[Tool]:
     """Pointer, keyboard and moving the widget. Each one asks in the approval bubble."""
     point = {"x": {"type": "integer"}, "y": {"type": "integer"}}
     target = {"app": {"type": "string", "description": "The app it is meant for; refused when another is in front."}}
-    return [
+    tools = [
         Tool("computer_click", "Click at a screen position. Needs Accept. One click only.",
              {"type": "object", "properties": {**point, "button": {"type": "string"}, **target},
               "required": ["x", "y", "app"]},
@@ -556,6 +560,9 @@ def _computer_tools() -> list[Tool]:
                  arguments), writes=True,
              short_description="Move, minimize, restore, or maximize an app window. Needs Accept."),
     ]
+    for tool in tools:  # desktop control is non-essential: a name until ToolSearch loads it
+        tool.defer_loading = True
+    return tools
 
 
 def _ask_bot(bot: str, text: str) -> str:
@@ -578,7 +585,7 @@ def _offer_ask_bot(tool: Tool) -> bool:
 
 
 def builtins() -> list[Tool]:
-    return [
+    tools = [
         Tool("read_file", "Read a text file. Read-only.", {
             "type": "object", "properties": {"path": {"type": "string"}}, "required": ["path"]},
             lambda arguments: read_file(arguments["path"]),
@@ -663,6 +670,10 @@ def builtins() -> list[Tool]:
              writes=True,
              short_description="Ask another bot. The reply arrives in this chat. Needs permission."),
     ]
+    for tool in tools:  # browser, accessibility, vault and ask_bot are non-essential: names until ToolSearch loads them
+        if tool.name in _TRIMMED or tool.name in ("vault_list", "ask_bot"):
+            tool.defer_loading = True
+    return tools
 
 
 class Tools:
@@ -674,7 +685,11 @@ class Tools:
     """
 
     def __init__(self, mcp_command: str = "", read_only: set[str] | None = None,
-                 workspace: str = "", permission: str = "ask"):
+                 workspace: str = "", permission: str = "ask", defer_tools: bool | None = None):
+        if defer_tools is None:  # HARNESS_DEFER_TOOLS=1 turns deferral on for the agent's own Tools
+            defer_tools = os.environ.get("HARNESS_DEFER_TOOLS", "").strip().lower() in ("1", "true", "yes", "on")
+        self.defer_tools = defer_tools
+        self._loaded: set[str] = set()  # deferred tools ToolSearch promoted this turn: full specs again
         self.mcp_command = mcp_command
         self.read_only = read_only or set()
         self.tools: dict[str, Tool] = {}
@@ -697,6 +712,40 @@ class Tools:
         # can always suggest file operations even when no workspace is configured.
         for tool in builtins():
             self.add(tool)
+        if defer_tools:
+            self.add(Tool(
+                "ToolSearch",
+                "Search the deferred tools by name or words. Deferred tools are sent as names only, with no "
+                "parameters, until this loads their full schemas for the next request. Call it before using a "
+                "deferred tool; the answer lists every match and its one-line description.",
+                {"type": "object", "properties": {"query": {"type": "string",
+                                                            "description": "Tool name or words to match, e.g. git or browser."}},
+                 "required": ["query"]},
+                self._tool_search,
+                short_description="Search deferred tools by name or words; loads their full schemas."))
+
+    def _is_deferred(self, name: str, tool: Tool | None = None) -> bool:
+        """Whether a tool is sent as a name-only stub while defer_tools is on."""
+        tool = tool if tool is not None else self.tools.get(name)
+        return bool((tool and tool.defer_loading) or name in _TRIMMED or name in self.mcp_names)
+
+    def _tool_search(self, arguments: dict) -> str:
+        """Load the full specs of deferred tools matching query, for the next request of this turn."""
+        query = str(arguments.get("query") or "").strip().lower()
+        words = _words(query)
+        matches = []
+        for name in sorted(self.tools):
+            if name == "ToolSearch" or name in _CORE or name in _SHARED or not self._is_deferred(name):
+                continue
+            if not query or query in name.lower() or words & _words(name) \
+                    or query in self.tools[name].short_description.lower():
+                matches.append(name)
+        if not matches:
+            return f"No deferred tool matches '{query}'."
+        self._loaded.update(matches)
+        self._specs = None  # the next request carries the promoted full specs
+        return "Full schemas loaded for the next request:\n" + "\n".join(
+            f"- {name}: {self.tools[name].short_description}" for name in matches)
 
     def _add_workspace_tools(self) -> None:
         """Add workspace-scoped tools if a workspace is set; they override the builtins."""
@@ -753,7 +802,7 @@ class Tools:
             self.add(Tool(
                 published.name, published.description or "", published.input_schema or {"type": "object"},
                 self._caller(published.name, self._session),
-                writes=published.name not in self.read_only))
+                writes=published.name not in self.read_only, defer_loading=True))
 
     async def _list_mcp_tools(self, _arguments: dict) -> str:
         """What list_tools reports: the server's tools, or why it did not start."""
@@ -818,6 +867,7 @@ class Tools:
             text = turn.user_text or ""
             self.query = "" if turn.skill_on or text.startswith(TOOL_OUTPUT) else text
             self._offered = set()
+            self._loaded = set()  # a new turn starts with every deferred tool unloaded again
             self._specs = None  # the turn changed: rebuild the trimmed list
         if self._specs is not None:
             return self._specs
@@ -839,6 +889,9 @@ class Tools:
             families = {_family(name) for name in self.recent}
             kept = [spec for spec in full if spec in named or _family(spec["function"]["name"]) in families
                     or spec["function"]["name"] in hinted or spec["function"]["name"] in _SHARED]
+        if self.defer_tools and self._loaded:
+            kept_names = {spec["function"]["name"] for spec in kept} | self._loaded
+            kept = [spec for spec in full if spec["function"]["name"] in kept_names]
         # Within a turn the list only grows: it sits at the front of the prompt, and dropping a tool between two steps
         # makes a local model read the whole conversation again.
         self._offered |= {spec["function"]["name"] for spec in kept}
@@ -847,13 +900,24 @@ class Tools:
         self._specs = sorted(
             (spec for spec in full if spec["function"]["name"] in self._offered),
             key=lambda spec: (spec["function"]["name"] not in _SHARED, spec["function"]["name"]))
+        if self.defer_tools:
+            self._specs = [self._stub(spec) if self._is_deferred(spec["function"]["name"]) and \
+                spec["function"]["name"] not in self._loaded else spec for spec in self._specs]
         return self._specs
+
+    def _stub(self, spec: dict) -> dict:
+        """A deferred tool as a name only: one-line description, no parameters, defer_loading true.
+        The full spec returns when ToolSearch promotes the tool."""
+        function = spec["function"]
+        return {"type": spec.get("type", "function"),
+                "function": {"name": function["name"], "description": function["description"],
+                             "parameters": {"type": "object", "properties": {}}, "defer_loading": True}}
 
     def _all_specs(self) -> list[dict]:
         visible = []
         for tool in self.tools.values():
             if tool.name in self.hidden or (tool.name in self.used and tool.name not in _CORE and not tool.writes
-                                            and tool.name not in _TRIMMED):
+                                            and tool.name not in _TRIMMED and tool.name != "ToolSearch"):
                 continue
             if tool.name == "ask_bot" and not _offer_ask_bot(tool):
                 continue
@@ -876,6 +940,7 @@ class Tools:
     def reset_used(self) -> None:
         """A new turn offers every tool again."""
         self.used.clear()
+        self._loaded.clear()
         self._specs = None
 
     def hide(self, patterns: list[str]) -> None:
