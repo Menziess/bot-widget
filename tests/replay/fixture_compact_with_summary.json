@@ -1,0 +1,24 @@
+{
+  "id": "compact_with_summary",
+  "metadata": {"expect": "pass"},
+  "user": "What is the special token I asked you to remember?",
+  "seed": {
+    "history": [
+      {"role": "user", "text": "Remember: SILVER-ORCHID-7 is the special token."}
+    ],
+    "history_repeat": {
+      "count": 50,
+      "user": "Filler question {index}?",
+      "bot": "Filler answer {index}."
+    },
+    "summary": "The user said SILVER-ORCHID-7 is the special token."
+  },
+  "steps": [
+    [
+      {"kind": "text", "text": "SILVER-ORCHID-7."},
+      {"kind": "usage", "usage": {"prompt_tokens": 15, "completion_tokens": 6, "prompt_tokens_details": {"cached_tokens": 3}}}
+    ]
+  ],
+  "expect_answer_contains": ["SILVER-ORCHID-7"],
+  "expect_sent_contains": ["SILVER-ORCHID-7"]
+}

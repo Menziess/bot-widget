@@ -1,0 +1,29 @@
+{
+  "id": "many_tool_calls",
+  "metadata": {"expect": "pass"},
+  "user": "Read all twelve notes.",
+  "seed": {
+    "files_repeat": {
+      "count": 12,
+      "name": "note{index}.txt",
+      "content": "TOKEN-{index}\n"
+    }
+  },
+  "steps": [
+    {
+      "repeat": {
+        "count": 12,
+        "step": [
+          {"kind": "tool_call", "id": "t{index}", "name": "read_file", "arguments": {"path": "{folder}/note{index}.txt"}},
+          {"kind": "usage", "usage": {"prompt_tokens": 20, "completion_tokens": 5, "prompt_tokens_details": {"cached_tokens": 5}}}
+        ]
+      }
+    },
+    [
+      {"kind": "text", "text": "All twelve notes read: TOKEN-0 through TOKEN-11."},
+      {"kind": "usage", "usage": {"prompt_tokens": 25, "completion_tokens": 8, "prompt_tokens_details": {"cached_tokens": 6}}}
+    ]
+  ],
+  "expect_answer_contains": ["TOKEN-0", "TOKEN-11"],
+  "expect_tool_count_min": 12
+}

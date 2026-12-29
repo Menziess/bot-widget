@@ -1,0 +1,15 @@
+{
+  "id": "tool_specs_trim",
+  "metadata": {"expect": "pass"},
+  "user": "Read note.txt and tell me what is in it",
+  "steps": [
+    [
+      {"kind": "text", "text": "The note says hello."},
+      {"kind": "usage", "usage": {"prompt_tokens": 10, "completion_tokens": 5, "prompt_tokens_details": {"cached_tokens": 2}}}
+    ]
+  ],
+  "expect_answer_contains": ["hello"],
+  "expect_tool_offered": ["read_file"],
+  "expect_tool_not_offered": ["browser_tabs"],
+  "expect_tool_trimmed": true
+}
