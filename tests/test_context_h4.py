@@ -13,7 +13,7 @@ import unittest
 
 sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 
-from harness.agent.context import _budget_chars, _build_background, build, meter
+from harness.agent.context import RESULT_KEEP, RESULT_STUB, _budget_chars, _build_background, build, meter
 from harness.agent.store import SessionStore
 
 
@@ -417,6 +417,55 @@ class TestWriteTimeStub(unittest.TestCase):
         kept = store.tool_results()
         self.assertEqual(kept[0]["shown"], "fine")
         self.assertEqual(kept[0]["full"], "fine")
+
+
+class TestPreBuildStubbing(unittest.TestCase):
+    """build() trims old tool_results in the DB before building, so meter() counts stubs."""
+
+    def _seed(self, folder, count):
+        store = SessionStore(folder)
+        self.addCleanup(store.close)
+        for i in range(count):
+            text = f"head{i} " + "x" * 1000 + f" TAIL{i}"
+            store.add_tool_result(f"tool{i}", text, text)
+        return store
+
+    def test_build_mutates_db_oldest_to_stub_newest_kept(self):
+        """Should stub the oldest shown values in the DB and keep the newest RESULT_KEEP verbatim."""
+        folder = tempfile.mkdtemp()
+        self.addCleanup(shutil.rmtree, folder, True)
+        store = self._seed(folder, RESULT_KEEP + 2)
+        before = store.tool_results(None)
+        self.assertTrue(all(len(row["shown"]) > RESULT_STUB for row in before))
+
+        build(store, "Test", model_window=32000)  # adaptive keep == RESULT_KEEP
+
+        rows = store.tool_results(None)
+        for row, original in zip(rows[:2], before[:2], strict=True):
+            self.assertEqual(len(row["shown"]), RESULT_STUB)
+            self.assertNotIn("TAIL", row["shown"])
+            self.assertEqual(row["full"], original["full"], "the complete answer stays in full")
+        for row, original in zip(rows[2:], before[2:], strict=True):
+            self.assertEqual(row["shown"], original["shown"], "newest keep must stay verbatim")
+        self.assertEqual(store.tool_results(None), rows, "a second build must not change the DB again")
+
+    def test_meter_reflects_stub_size(self):
+        """Should count stub sizes in meter(), not the original lengths of old results."""
+        folder = tempfile.mkdtemp()
+        self.addCleanup(shutil.rmtree, folder, True)
+        store = self._seed(folder, RESULT_KEEP + 2)
+        original_len = len(store.tool_results(None)[0]["shown"])
+        self.assertGreater(original_len, RESULT_STUB)
+
+        used, _size = meter(store, "Test", 32000)
+        self.assertGreater(used, 0)
+        # meter() builds, and that build stubs the DB: the tail now reports the
+        # stub length, not the original length, for the oldest results.
+        text = "\n".join(message["content"] for message in build(store, "Test", model_window=32000))
+        self.assertIn(f"[tool0] (shortened) [{RESULT_STUB} chars]", text)
+        self.assertNotIn(f"[{original_len} chars]", text)
+        self.assertNotIn("TAIL0", text)
+        self.assertIn(f"TAIL{RESULT_KEEP + 1}", text, "the newest result stays verbatim")
 
 
 class TestObligationsBlock(unittest.TestCase):
