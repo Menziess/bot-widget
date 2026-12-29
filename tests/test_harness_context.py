@@ -49,6 +49,20 @@ class BudgetHardCap(unittest.TestCase):
         self.assertTrue(self.store.get("warning"))
         self.assertIn("LAST-QUESTION-123", "\n".join(message["content"] for message in built))
 
+    def test_budget_hard_cap_short_tool_result_terminates(self):
+        """Should terminate and warn when only a short tool result can be shortened under a pinned prefix."""
+        messages = [
+            {"role": "system", "text": "word " * 2000},
+            {"role": "user", "text": "LAST-QUESTION-123"},
+            {"role": "tool", "text": "result " + "y " * 27},
+        ]
+        context._enforce_hard_cap(messages, len(messages), 1000, None, self.store)
+        self.assertEqual(messages[1]["text"], "LAST-QUESTION-123")
+        self.assertLess(len(messages[2]["text"]), 61)
+        warning = self.store.get("warning")
+        self.assertTrue(warning)
+        self.assertIn("pinned prefix alone still exceeds the window", warning)
+
     def test_no_warning_when_prompt_fits(self):
         """Should leave no warning when the prompt fits the window."""
         self.store.add("user", "hi")
