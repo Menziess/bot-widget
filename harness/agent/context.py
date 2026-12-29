@@ -161,18 +161,17 @@ def runtime_facts(model=None) -> str:
 
 
 def volatile_runtime_facts() -> str:
-    """Facts that can change between turns: the date, this machine's name, and the accessibility probe.
+    """Facts that can change between turns: this machine's name and the accessibility probe.
 
     Kept out of `runtime_facts` and out of `build_prefix`, so a change here never moves the
-    byte-identical cacheable prefix. `build` appends it after that prefix, unmarked.
+    byte-identical cacheable prefix. The date rides on the newest user message instead.
+    `build` appends this block after that prefix, unmarked.
     """
-    import datetime
     import socket
 
     from botwidget.system.a11y import accessibility
 
-    lines = ["Current runtime (may change between turns):",
-             f"- Date: {datetime.date.today().isoformat()}"]
+    lines = ["Current runtime (may change between turns):"]
     host = socket.gethostname()
     if host:
         lines.append(f"- Host: {host}")
@@ -633,16 +632,34 @@ def _enforce_hard_cap(messages: list[dict], tail_start: int, model_window: int, 
         pass
 
 
+def _anchor_date(messages: list[dict]) -> None:
+    """Put today's date on the newest user message, so it changes only that last turn.
+
+    The date is volatile, but anchored to the end of the kept conversation it leaves every
+    system message and earlier turn byte-identical. No user message, no date.
+    """
+    import datetime
+
+    for index in range(len(messages) - 1, -1, -1):
+        if messages[index]["role"] in ("user", "notice"):
+            messages[index] = {**messages[index],
+                               "text": messages[index]["text"] + f"\nDate: {datetime.date.today().isoformat()}"}
+            return
+
+
+
 def build(store, bot: str, model_window: int = 0, model=None, workspace: str | None = None,
           tools: list[dict] | None = None) -> list[dict]:
     """The messages to send: stable prefix, volatile runtime block, kept turns, then the per-turn tail.
 
     Three independent steps. `build_prefix` is byte-identical between turns for the same store
     and bot — the cacheable part — so it survives a changed turn budget. The volatile runtime
-    block (date, host, accessibility) follows it, unmarked, so a change there never moves the
-    cacheable part. `fill_conversation` appends the newest turns the budget holds. An earlier
-    tool call stays a native assistant tool_calls message and a role=tool result; it is not
-    folded into the next user line. `add_tail` appends the reminder after the cache boundary.
+    block (host, accessibility) follows it, unmarked, so a change there never moves the
+    cacheable part; the date rides on the newest user message. `fill_conversation` appends the
+    newest turns the budget holds. An earlier tool call stays a native assistant tool_calls
+    message and a role=tool result; it is not folded into the next user line. `add_tail`
+    appends the reminder, then the runtime facts (model, provider, location), after the cache
+    boundary, so a restart with a different model never moves the prefix either.
 
     The tool names ride as one line in the prefix. When the set changes, the previous line stays
     in the prefix and only the new line goes to the tail, as a user message, so the cacheable part
@@ -670,8 +687,10 @@ def build(store, bot: str, model_window: int = 0, model=None, workspace: str | N
     if model is not None:
         messages.append({"role": "system", "text": volatile_runtime_facts(), "cache": False})
     messages = fill_conversation(store, messages, budget, model_window, tools)
+    if model is not None:
+        _anchor_date(messages)
     tail_start = len(messages)
-    add_tail(store, messages, budget, model_window)
+    add_tail(store, messages, budget, model_window, model=model)
     if tail_names:
         messages.append({"role": "user", "text": "Available tools: " + ", ".join(tail_names)})
     _enforce_hard_cap(messages, tail_start, model_window, model, store)
@@ -679,6 +698,7 @@ def build(store, bot: str, model_window: int = 0, model=None, workspace: str | N
         # A build without tools (meter) must not clear the set: the next real build still
         # defers a change against it, as the previous build did.
         _remember_tool_names(store, bot, names)
+
 
     # Instructions, summary and pinned facts are system messages; only the stored turns are a
     # conversation. Sent as assistant text they read as the bot contradicting itself.
@@ -720,12 +740,13 @@ def _answer_open_calls(messages: list[dict]) -> list[dict]:
 
 def build_prefix(store, bot: str, model=None, workspace: str | None = None,
                  model_window: int = 0) -> list[dict]:
-    """The stable prefix as system messages: system text, job rules, runtime facts, workspace
+    """The stable prefix as system messages: system text, job rules, workspace
     rules, summary, facts, skill, background extract and memory retrieval.
 
     Nothing here changes per turn, so the same store and bot give byte-identical output across
     turns — that is what makes a cached prefix possible. The first message is static text only,
-    so job rules and runtime facts ride in later messages.
+    so job rules ride in a later message. Runtime facts stay out: they change with the model,
+    so `add_tail` appends them after the cache boundary instead.
     """
     import os
 
@@ -756,9 +777,6 @@ def build_prefix(store, bot: str, model=None, workspace: str | None = None,
     _push(system_text(bot) + "\n\n" + OBLIGATIONS)
     if resolve_workspace(ws_path):
         _push(JOB_RULES)
-    facts_about_runtime = runtime_facts(model)
-    if facts_about_runtime:
-        _push(facts_about_runtime)
     if _WORKSPACE_RULES:
         _push(_WORKSPACE_RULES)
     if store.summary:
@@ -858,10 +876,11 @@ def fill_conversation(store, messages: list[dict], budget: int, model_window: in
     return messages
 
 
-def add_tail(store, messages: list[dict], budget: int, model_window: int = 0) -> None:
-    """Append the per-turn tail: the reminder, then stored tool-result rows. Everything before
-    this is the stable prefix and carries cache: True; the tail changes per turn and stays
-    unmarked.
+def add_tail(store, messages: list[dict], budget: int, model_window: int = 0, model=None) -> None:
+    """Append the per-turn tail: the reminder, the runtime facts, then stored tool-result rows.
+    Everything before this is the stable prefix and carries cache: True; the tail changes per
+    turn and stays unmarked. The runtime facts (model, provider, location) change on every
+    bot start, so they ride here, after the reminder, never in the prefix.
 
     A call the model made stays a role=tool message in the conversation. This block is only
     the table of stored results, shortened when they are old or large, so the full output is
@@ -870,6 +889,9 @@ def add_tail(store, messages: list[dict], budget: int, model_window: int = 0) ->
     reminder = store.get("reminder")
     if reminder:
         messages.append({"role": "system", "text": reminder})
+    facts_about_runtime = runtime_facts(model)
+    if facts_about_runtime:
+        messages.append({"role": "system", "text": facts_about_runtime})
 
     try:
         results = store.tool_results(None)
