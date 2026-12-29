@@ -671,6 +671,10 @@ class LeanAgent:
         self._decision_graph = decision_graph.DecisionGraph.load(
             decision_graph.graph_path(self.folder)) if os.environ.get("HARNESS_DECISION_GRAPH") != "0" \
             else decision_graph.DecisionGraph()
+        if os.environ.get("HARNESS_DECISION_GRAPH") != "0":
+            # Record patterns from the loop log (the stored session) before this turn, so a turn
+            # whose end skipped _record_turn still leaves its transitions behind.
+            self._decision_graph.learn_new(store.messages())
         skill_on = await self._offer_tools(session_id, store)
         offered = {name for name in self.tools.tools if self.tools.find(name) is not None}
         history = store.messages(limit=12)
@@ -688,6 +692,7 @@ class LeanAgent:
         usage = {"prompt_tokens": 0, "completion_tokens": 0, "cached_tokens": 0}
         cancelled = False
         steps = 0
+        replayed_total = 0  # model calls skipped by the decision graph, for the usage line
         first_action = 0.0  # when the first tool call was decided, for the usage line
         last = {}
         max_steps = max(_env_int("HARNESS_MAX_STEPS", MAX_STEPS), 1)
@@ -797,7 +802,7 @@ class LeanAgent:
                 if ending:
                     self._skill_ended = ending[0]
                     break
-                await self._replay_decision(session_id, store, step, results, messages, turn)
+                replayed_total += await self._replay_decision(session_id, store, step, results, messages, turn)
             else:
                 # The loop ran out of steps with the model still asking for tools.
                 if step.calls and not cancelled:
@@ -846,7 +851,8 @@ class LeanAgent:
         if notice:
             store.add("bot", notice)
         self._record_turn(store, said=said, cancelled=cancelled, started=started, first=answer.first, steps=steps, last=last,
-                          usage=usage, messages=messages, first_action=first_action, route=self._route)
+                          usage=usage, messages=messages, first_action=first_action, route=self._route,
+                          replayed=replayed_total)
         return PromptResponse(stop_reason="cancelled" if cancelled else "end_turn")
 
     async def _condense(self, store: SessionStore) -> bool:
@@ -871,33 +877,48 @@ class LeanAgent:
         return True
 
     async def _replay_decision(self, session_id: str, store: SessionStore, step: Step, results: list,
-                               messages: list, turn: Turn) -> None:
-        """Run a recorded next call without a model call, when its guard passes.
+                               messages: list, turn: Turn) -> int:
+        """Run recorded next calls without a model call, when their guards pass. Returns the count.
 
         One single-call step only, through _execute_calls, so the tool's own permission path still
-        runs; lookup() already refused writing tools, placeholders and failed predecessor results.
+        runs; lookup() already refused writing tools, placeholders, failed predecessor results
+        and calls whose check (file/dir still exists) fails. A replayed result can itself be a
+        recorded predecessor, so the chain continues until no edge matches or a state repeats.
         """
         if turn.skill_on or len(step.calls) != 1 or session_id in self._cancelled:
-            return
+            return 0
         if os.environ.get("HARNESS_DECISION_GRAPH") == "0":
-            return
+            return 0
         allowed = {name for name in self.tools.tools
                    if (tool := self.tools.find(name)) is not None and not tool.writes}
-        call = self._decision_graph.lookup(step.calls[0], str(results[0]), allowed)
-        if call is None:
-            return
-        store.add("bot", "", calls=json.dumps([call]))
-        replayed = await self._execute_calls(session_id, store, [call])
-        messages.append({"role": "assistant", "content": "", "tool_calls": [call]})
-        for result in replayed:
-            messages.append({"role": "tool", "tool_call_id": call["id"],
-                             "content": TOOL_OUTPUT + "\n" + result})
-        turn.called.add(call["function"]["name"])
-        if call["function"]["name"] in CHECKERS:
-            turn.unchecked = False
+        seen: set = set()
+        prev_call, prev_result, replayed_count = step.calls[0], str(results[0]), 0
+        while True:
+            call = self._decision_graph.lookup(prev_call, prev_result, allowed, self._workspace)
+            if call is None:
+                return replayed_count
+            state = (call["function"]["name"], call["function"]["arguments"], prev_result)
+            if state in seen:
+                return replayed_count
+            seen.add(state)
+            store.add("bot", "", calls=json.dumps([call]))
+            replayed = await self._execute_calls(session_id, store, [call])
+            if not replayed or session_id in self._cancelled:
+                return replayed_count + bool(replayed)
+            messages.append({"role": "assistant", "content": "", "tool_calls": [call]})
+            for result in replayed:
+                store.add("tool", str(result), call_id=call["id"])  # same loop log as a model-driven call
+                messages.append({"role": "tool", "tool_call_id": call["id"],
+                                 "content": TOOL_OUTPUT + "\n" + result})
+            turn.called.add(call["function"]["name"])
+            if call["function"]["name"] in CHECKERS:
+                turn.unchecked = False
+            replayed_count += 1
+            prev_call, prev_result = call, str(replayed[0])
 
     def _record_turn(self, store: SessionStore, *, said: str, cancelled: bool, started: float, first: float, steps: int,
-                     last: dict, usage: dict, messages: list, first_action: float = 0.0, route: str = "main") -> None:
+                     last: dict, usage: dict, messages: list, first_action: float = 0.0, route: str = "main",
+                     replayed: int = 0) -> None:
         """What the turn cost, written down; and the summary of older turns, started once the answer is stored."""
         if os.environ.get("HARNESS_DECISION_GRAPH") != "0":
             # The graph loaded at the start of this turn: learn_new() counts only new messages.
@@ -909,7 +930,7 @@ class LeanAgent:
                      "first_ms": round((first - started) * 1000) if first else 0,
                      "first_action_ms": round((first_action - started) * 1000) if first_action else 0,
                      "route": route,
-                     "steps": steps, "last_step": last,
+                     "steps": steps, "replayed": replayed, "last_step": last,
                      "input_tokens": usage["prompt_tokens"] or sum(context.estimate(m["content"], self.model)
                                                                    for m in messages if m.get("content")),
                      "output_tokens": usage["completion_tokens"] or context.estimate(said, self.model),
