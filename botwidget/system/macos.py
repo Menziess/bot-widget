@@ -38,6 +38,8 @@ EVENT_CLASS_KEYBOARD, EVENT_HOTKEY_PRESSED = 0x6B657962, 5  # 'keyb'
 HOTKEY_SIGNATURE = 0x42574447  # 'BWDG'
 _hotkey_refs = []  # the C callback must outlive the call that installed it
 _esc_tap_refs = []  # the Escape tap callback must outlive the call that installed it
+_esc_tap = None  # (cg, tap) once registered; the tap stays disabled until a turn runs
+_esc_enabled = False
 KEY_DOWN, ESCAPE_KEY_CODE, LISTEN_ONLY = 10, 53, 1  # CGEvent type, hardware key code for Escape, and the listen-only tap option
 SESSION_EVENT_TAP, KEYCODE_FIELD = 1, 9  # kCGSessionEventTap, kCGKeyboardEventKeycode
 
@@ -135,8 +137,8 @@ def _double_escape_handler(callback, cg):
     tap_ref = [None]
 
     def on_event(_proxy, kind, event, _data):
-        if kind < 0:  # the tap was disabled by a timeout or the user: turn it back on
-            if tap_ref[0]:
+        if kind < 0:  # the tap was disabled by a timeout or the user: turn it back on, but only while a turn runs
+            if _esc_enabled and tap_ref[0]:
                 cg.CGEventTapEnable(tap_ref[0], True)
             return event
         if kind == KEY_DOWN and cg.CGEventGetIntegerValueField(event, KEYCODE_FIELD) == ESCAPE_KEY_CODE:
@@ -168,8 +170,9 @@ def _tap_libraries():
 
 
 def register_double_escape(callback) -> bool:
-    """Call callback on every Escape key press, in any app. Listen-only: the key still reaches the app, so a single
+    """Create the listen-only Escape tap, disabled until a turn runs. The key still reaches the app, so a single
     Escape keeps its usual meaning. False when Input Monitoring is not granted; the request prompts for it."""
+    global _esc_tap
     try:
         cg, cf = _tap_libraries()
     except (OSError, AttributeError):  # an optional shortcut never stops the widget from starting
@@ -184,8 +187,19 @@ def register_double_escape(callback) -> bool:
     # Without a source on the run loop Qt runs, the tap exists but never delivers a key.
     source = cf.CFMachPortCreateRunLoopSource(None, tap, 0)
     cf.CFRunLoopAddSource(cf.CFRunLoopGetMain(), source, ctypes.c_void_p.in_dll(cf, "kCFRunLoopCommonModes"))
-    cg.CGEventTapEnable(tap, True)
+    _esc_tap = (cg, tap)
     _esc_tap_refs.append((handler, tap, source))
+    return True
+
+
+def set_double_escape_enabled(on: bool) -> bool:
+    """Enable or disable the tap; False when it was never registered."""
+    global _esc_enabled
+    if not _esc_tap:
+        return False
+    cg, tap = _esc_tap
+    cg.CGEventTapEnable(tap, on)
+    _esc_enabled = on
     return True
 
 

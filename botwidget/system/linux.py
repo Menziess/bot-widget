@@ -120,6 +120,11 @@ def register_double_escape(callback) -> bool:
     return False
 
 
+def set_double_escape_enabled(on: bool) -> bool:
+    """No global listener to switch here."""
+    return False
+
+
 def prepare_gui_environment() -> None:
     # X11 (XWayland) rather than Wayland: on Wayland a normal window may not decide its own position
     # and stacking order, so the widget would sink behind other windows and could not be dragged.

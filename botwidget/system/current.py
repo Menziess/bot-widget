@@ -36,6 +36,7 @@ process_cmdline = _os.process_cmdline
 raise_window = _os.raise_window
 register_hotkey = _os.register_hotkey
 register_double_escape = _os.register_double_escape
+set_double_escape_enabled = _os.set_double_escape_enabled
 restart_login_item = _os.restart_login_item
 before_show = _os.before_show
 pointer_window = _os.pointer_window

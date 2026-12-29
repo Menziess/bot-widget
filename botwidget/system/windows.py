@@ -90,6 +90,8 @@ def set_desktops(win_id: int, everywhere: bool, travels: bool = False) -> None:
 
 WH_KEYBOARD_LL, VK_ESCAPE, WM_KEYDOWN = 13, 0x1B, 0x0100
 _hook_refs = []  # the hook callback must outlive the call that installed it
+_hook_callback = None  # kept so the hook can be (re)installed for a turn
+_hook_installed = False
 
 
 def _escape_keydown(n_code, w_param, l_param) -> bool:
@@ -108,8 +110,8 @@ def _double_escape_handler(callback, user32, hook_ref):
     return ctypes.CFUNCTYPE(ctypes.c_ssize_t, ctypes.c_int, ctypes.c_void_p, ctypes.c_void_p)(on_hook)
 
 
-def register_double_escape(callback) -> bool:
-    """Call callback on every Escape key press, in any app. False when the hook cannot be installed."""
+def _install_hook(callback) -> bool:
+    global _hook_installed
     user32 = _user32()
     if user32 is None:
         return False
@@ -117,6 +119,8 @@ def register_double_escape(callback) -> bool:
     user32.SetWindowsHookExW.argtypes = [ctypes.c_uint32, ctypes.c_void_p, ctypes.c_void_p, ctypes.c_uint32]
     user32.CallNextHookEx.restype = ctypes.c_ssize_t
     user32.CallNextHookEx.argtypes = [ctypes.c_void_p, ctypes.c_int, ctypes.c_void_p, ctypes.c_void_p]
+    user32.UnhookWindowsHookEx.restype = ctypes.c_bool
+    user32.UnhookWindowsHookEx.argtypes = [ctypes.c_void_p]
     hook_ref = [None]
     handler = _double_escape_handler(callback, user32, hook_ref)
     hook = user32.SetWindowsHookExW(WH_KEYBOARD_LL, handler, None, 0)
@@ -124,7 +128,38 @@ def register_double_escape(callback) -> bool:
         return False
     hook_ref[0] = hook
     _hook_refs.append((handler, hook))
+    _hook_installed = True
     return True
+
+
+def register_double_escape(callback) -> bool:
+    """Remember the callback; the hook itself is installed only while a turn runs. False when there is no user32."""
+    global _hook_callback
+    if _user32() is None:
+        return False
+    _hook_callback = callback
+    return True
+
+
+def set_double_escape_enabled(on: bool) -> bool:
+    """Install the Escape hook, or remove it. False when no callback was registered."""
+    global _hook_installed
+    if not on:
+        if not _hook_installed:
+            return True
+        user32 = _user32()
+        if user32 is not None and _hook_refs:
+            user32.UnhookWindowsHookEx.restype = ctypes.c_bool
+            user32.UnhookWindowsHookEx.argtypes = [ctypes.c_void_p]
+            user32.UnhookWindowsHookEx(_hook_refs[-1][1])
+        _hook_refs.clear()
+        _hook_installed = False
+        return True
+    if _hook_installed:
+        return True
+    if _hook_callback is None:
+        return False
+    return _install_hook(_hook_callback)
 
 
 def prepare_gui_environment() -> None:
