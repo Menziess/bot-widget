@@ -500,8 +500,10 @@ class AnthropicMessages:
         system, conversation = [], []
         for message in messages:
             if message["role"] == "system":
-                system.append({"type": "text", "text": message["content"],
-                               "cache_control": {"type": "ephemeral"}})
+                block: dict = {"type": "text", "text": message["content"]}
+                if message.get("cache") is not False:  # a volatile block must not poison the cached prefix
+                    block["cache_control"] = {"type": "ephemeral"}
+                system.append(block)
                 continue
             blocks = _anthropic_content(message)
             role = "assistant" if message["role"] == "assistant" else "user"
