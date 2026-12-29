@@ -100,17 +100,37 @@ class ParseStepRetry(unittest.IsolatedAsyncioTestCase):
                             if m["role"] == "bot"))
 
     async def test_a_parse_retry_and_a_stall_share_one_budget(self):
-        # One retry for the parse failure leaves the silent-model retry spent too: the stall ends the
-        # turn instead of taking a third attempt, and the success script is never reached.
+        # Two retries in total, however they mix: the parse retry and the silent-model retry
+        # together still leave room for the success on the third attempt.
         agent, model, conn, response = await self._run([
             _fail_after([("thought", "thinking...")]),
             _fail_with(ModelError("The model sent no data for 120 s")),
-            [("text", "never reached"), ("finish", "stop")],
+            [("text", "answer"), ("finish", "stop")],
         ])
         self.assertEqual(response.stop_reason, "end_turn")
-        self.assertEqual(len(model.scripts), 1, "at most two retries in total: the parse retry spent the budget")
-        store = agent.stores[next(iter(agent.stores))]
-        self.assertTrue(any("stopped answering" in m["text"] for m in store.messages() if m["role"] == "bot"))
+        self.assertEqual(len(model.scripts), 0)
+        self.assertEqual(on_screen(u for _s, u in conn.updates), "answer")
+
+    async def test_a_stall_then_a_parse_retry_share_one_budget(self):
+        agent, model, conn, response = await self._run([
+            _fail_with(ModelError("The model sent no data for 120 s")),
+            _fail_after([("thought", "thinking...")]),
+            [("text", "answer"), ("finish", "stop")],
+        ])
+        self.assertEqual(response.stop_reason, "end_turn")
+        self.assertEqual(len(model.scripts), 0)
+        self.assertEqual(on_screen(u for _s, u in conn.updates), "answer")
+
+    async def test_mixed_failures_stop_after_two_retries_and_keep_the_message(self):
+        agent, model, conn, response = await self._run([
+            _fail_after([("thought", "thinking...")]),
+            _fail_with(ModelError("The model sent no data for 120 s")),
+            _fail_after([("thought", "thinking...")]),
+            [("text", "never reached"), ("finish", "stop")],
+        ], text="keep me")
+        self.assertEqual(response.stop_reason, "refusal")
+        self.assertEqual(response.field_meta["resend"], "keep me")
+        self.assertEqual(len(model.scripts), 1, "three attempts, two retries, no more")
 
 
 if __name__ == "__main__":

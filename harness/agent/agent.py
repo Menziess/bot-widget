@@ -1909,11 +1909,12 @@ class LeanAgent:
                                    nudged: bool, tool: str = "") -> Step:
         """One step; a parse failure gets up to two more tries of the same step, and a silent model one more try
         before the error goes on. So does a failure while the background summary is still asking the same server:
-        both share its memory. One shared retry budget caps the step at two retries in total (a non-parse
-        failure may use at most one of them), however the failures mix. A retry re-runs only this step:
+        both share its memory. One shared retry budget caps the step at two retries in total, and a non-parse
+        failure may use at most one of them, however the failures mix. A retry re-runs only this step:
         _step rolled the partial answer back and cancelled pending reads, and writes wait for the end of
         the step, so earlier steps are untouched."""
         retries = 0
+        other_retried = False
         while True:
             try:
                 return await self._step(session_id, store, messages, usage, answer, nudged, tool)
@@ -1926,11 +1927,12 @@ class LeanAgent:
                 # sets in its finally, so a pending summary can never finish while this answer runs.
                 # Waiting here deadlocked the turn (2026-12-23); retry at once and let the summary
                 # finish once the answer ends.
-                if session_id in self._cancelled or retries >= 1:
+                if session_id in self._cancelled or retries >= 2 or other_retried:
                     raise
                 if not str(error).startswith("The model sent no data") and (
                         self._summary_task is None or self._summary_task.done()):
                     raise
+                other_retried = True
                 retries += 1
 
     async def _step(self, session_id: str, store: SessionStore, messages: list, usage: dict,
