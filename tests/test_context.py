@@ -147,7 +147,57 @@ class VolatileRuntimeBlock(unittest.TestCase):
         self.assertNotIn("Accessibility", context.runtime_facts(_LocalModel()))
         volatile = context.volatile_runtime_facts()
         self.assertIn("Accessibility", volatile)
-        self.assertIn("- Date:", volatile)
+        self.assertNotIn("Date:", volatile, "the date rides on the newest user message, not the volatile block")
+        self.store.add("user", "hi")
+        built = context.build(self.store, "Ada", model=_LocalModel())
+        newest_user = next(message for message in built if message["role"] == "user")
+        self.assertIn("Date: ", newest_user["content"])
+
+
+class _RemoteModel:
+    """A different model: another name, provider and host, so its facts differ."""
+
+    base_url = "https://openrouter.ai/api/v1"
+    model = "anthropic/claude-sonnet-4"
+    reported_model = "anthropic/claude-sonnet-4"
+    model_owned_by = ""
+
+
+class TailAnchoredRuntimeFacts(unittest.TestCase):
+    """Runtime facts (model, provider, host) ride in the tail after the reminder, so two
+    builds with different model facts share every message before the reminder."""
+
+    def setUp(self):
+        self.dir = tempfile.mkdtemp()
+        self.addCleanup(shutil.rmtree, self.dir, True)
+        self.store = SessionStore(self.dir)
+        self.addCleanup(self.store.close)
+        self.store.add("user", "hi")
+        self.store.add("bot", "hello")
+        self.store.set("reminder", "Stay brief.")
+
+    def _before_reminder(self, built):
+        return built[:next(i for i, message in enumerate(built)
+                          if message["content"] == "Stay brief.")]
+
+    def test_prefix_before_reminder_is_identical_when_model_facts_change(self):
+        """Should keep everything before the reminder byte-identical when only the model changes."""
+        first = context.build(self.store, "Ada", model=_LocalModel())
+        second = context.build(self.store, "Ada", model=_RemoteModel())
+        self.assertEqual(self._before_reminder(first), self._before_reminder(second))
+        self.assertIn("Model: local", "\n".join(m["content"] for m in first))
+        self.assertIn("Model: anthropic/claude-sonnet-4", "\n".join(m["content"] for m in second))
+
+    def test_runtime_facts_ride_after_the_reminder(self):
+        """Should put the facts block after the reminder, unmarked, never in the prefix."""
+        built = context.build(self.store, "Ada", model=_LocalModel())
+        reminder_at = next(i for i, m in enumerate(built) if m["content"] == "Stay brief.")
+        facts_at = next(i for i, m in enumerate(built) if m["content"].startswith("Runtime facts"))
+        self.assertGreater(facts_at, reminder_at)
+        self.assertNotIn("cache", built[facts_at])
+        self.assertNotIn("Runtime facts", "\n".join(m["content"] for m in built[:reminder_at]))
+        self.assertEqual(context.build_prefix(self.store, "Ada", model=_LocalModel()),
+                         context.build_prefix(self.store, "Ada", model=_RemoteModel()))
 
 
 class ResultStubHeader(unittest.TestCase):
