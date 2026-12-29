@@ -685,3 +685,47 @@ class IdenticalPrompt(unittest.IsolatedAsyncioTestCase):
         shown = [update.content.text for _session, update in conn.updates
                  if getattr(update, "session_update", "") == "agent_message_chunk"]
         self.assertGreaterEqual(shown.count("Cached answer."), 2, "the cached answer is shown again")
+
+    async def test_cancelled_turn_is_not_cached(self):
+        """A stopped turn's partial answer is not replayed: the identical retry calls the model again."""
+        import threading
+        from unittest import mock
+
+        from harness.agent.agent import LeanAgent
+        from tests.test_h7_diffs import ScriptModel, _Conn
+
+        folder = tempfile.mkdtemp()
+        self.addCleanup(shutil.rmtree, folder, True)
+        started = threading.Event()
+
+        def partial(stop):
+            yield ("text", "Partial answer.")
+            started.set()
+            stop.wait(5)
+
+        model = ScriptModel([partial, [("text", "Full answer.")]])
+        with mock.patch.dict(os.environ, {"HARNESS_CONTEXT_PATHS": ""}):
+            agent = LeanAgent("Test", model, folder=folder)
+            agent.on_connect(_Conn())
+            session = (await agent.new_session(cwd=folder)).session_id
+
+            class Block:
+                def __init__(self, text):
+                    self.text = text
+
+            turn = asyncio.create_task(agent.prompt(session, [Block("What is the answer?")]))
+            for _ in range(500):
+                if started.is_set():
+                    break
+                await asyncio.sleep(0.01)
+            self.assertTrue(started.is_set(), "the model streamed a partial answer before the cancel")
+            await agent.cancel(session)
+            first = await asyncio.wait_for(turn, timeout=5)
+            second = await agent.prompt(session, [Block("What is the answer?")])
+        self.assertEqual(first.stop_reason, "cancelled")
+        self.assertEqual(second.stop_reason, "end_turn")
+        self.assertEqual(len(model.required), 2, "the retry after a cancel calls the model again")
+        self.assertEqual(model.scripts, [])
+        store = agent.stores[session]
+        self.assertEqual([m["text"] for m in store.messages() if m["role"] == "bot"],
+                         ["Partial answer.", "Full answer."], "the partial answer is not replayed as the retry")
