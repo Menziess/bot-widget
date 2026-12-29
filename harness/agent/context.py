@@ -436,6 +436,13 @@ def build(store, bot: str, model_window: int = 0, model=None, workspace: str | N
     prefix. Pinned content is never evicted; older turns without a summary are kept as a
     background extract so nothing vanishes between turns.
     """
+    # Pre-build trim: rewrite tool results older than the keep into RESULT_STUB
+    # stubs in the DB itself, so the tail below (and meter(), which builds) counts
+    # stub sizes. Idempotent: once `shown` fits, the pass changes nothing.
+    try:
+        store.stub_old_results(_adaptive_result_keep(model_window))
+    except Exception:
+        pass  # a store without the table must not break the turn, as in add_tail
     budget = _budget_chars(model_window)
     messages = build_prefix(store, bot, model=model, workspace=workspace, model_window=model_window)
     messages = fill_conversation(store, messages, budget, model_window, tools)
@@ -623,7 +630,7 @@ def add_tail(store, messages: list[dict], budget: int, model_window: int = 0) ->
 
     A call the model made stays a role=tool message in the conversation. This block is only
     the table of stored results, shortened when they are old or large, so the full output is
-    not sent again. The store stubs those rows at every turn's end, before the summary trigger."""
+    not sent again. build() stubs those rows in the DB first, so `shown` is already a stub here."""
     result_keep = _adaptive_result_keep(model_window)
     reminder = store.get("reminder")
     if reminder:
