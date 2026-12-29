@@ -650,3 +650,38 @@ class SelfEditFlag(unittest.IsolatedAsyncioTestCase):
         await agent._end_self_edit()
         await agent._end_self_edit()
         self.assertEqual(calls, [("self_edit", True), ("self_edit", False)])
+
+
+class IdenticalPrompt(unittest.IsolatedAsyncioTestCase):
+    async def test_skip_identical_prompt(self):
+        """Two identical user messages with no intervening turn call the model only once."""
+        from unittest import mock
+
+        from harness.agent.agent import LeanAgent
+        from tests.test_h7_diffs import ScriptModel, _Conn
+
+        folder = tempfile.mkdtemp()
+        self.addCleanup(shutil.rmtree, folder, True)
+        model = ScriptModel([[("text", "Cached answer.")]])
+        with mock.patch.dict(os.environ, {"HARNESS_CONTEXT_PATHS": ""}):
+            agent = LeanAgent("Test", model, folder=folder)
+            conn = _Conn()
+            agent.on_connect(conn)
+            session = (await agent.new_session(cwd=folder)).session_id
+
+            class Block:
+                def __init__(self, text):
+                    self.text = text
+
+            first = await agent.prompt(session, [Block("What is the answer?")])
+            second = await agent.prompt(session, [Block("What is the answer?")])
+        self.assertEqual(first.stop_reason, "end_turn")
+        self.assertEqual(second.stop_reason, "end_turn")
+        self.assertEqual(len(model.required), 1, "the second identical prompt skips the model call")
+        self.assertEqual(model.scripts, [], "no scripted answer was consumed twice")
+        store = agent.stores[session]
+        self.assertEqual([m["text"] for m in store.messages() if m["role"] == "bot"],
+                         ["Cached answer.", "Cached answer."], "the cached answer is returned and stored")
+        shown = [update.content.text for _session, update in conn.updates
+                 if getattr(update, "session_update", "") == "agent_message_chunk"]
+        self.assertGreaterEqual(shown.count("Cached answer."), 2, "the cached answer is shown again")
