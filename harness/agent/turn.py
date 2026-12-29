@@ -112,14 +112,17 @@ class Turn:
         return bool(self.called & CHANGERS)
 
     def checked_since_change(self) -> bool:
-        """A checker ran after the last change, in the order the tools ran.
+        """A checker ran after the last file change, in the order the tools ran.
 
+        Only file writers need a checker, matching `record()` and `needs_check`: a
+        memory_write or memory_forget after a verified edit does not unverify it,
+        and one before an edit does not count as its checker either.
         With no recorded order, fall back to the `unchecked` flag a caller set directly.
         A turn that changed nothing needs no check, so it counts as checked."""
         for name in reversed(self.history):
             if name in CHECKERS:
                 return True
-            if name in CHANGERS:
+            if name in FILE_WRITERS:
                 return False
         return True if self.history else not self.unchecked
 
