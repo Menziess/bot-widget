@@ -874,9 +874,9 @@ class LeanAgent:
                      "first_action_ms": round((first_action - started) * 1000) if first_action else 0,
                      "route": route,
                      "steps": steps, "last_step": last,
-                     "input_tokens": usage["prompt_tokens"] or sum(context.estimate(m["content"])
+                     "input_tokens": usage["prompt_tokens"] or sum(context.estimate(m["content"], self.model)
                                                                    for m in messages if m.get("content")),
-                     "output_tokens": usage["completion_tokens"] or context.estimate(said),
+                     "output_tokens": usage["completion_tokens"] or context.estimate(said, self.model),
                      "cached_tokens": usage["cached_tokens"],
                      # A cancel before the first usage chunk has no cache figure; 0 would look measured.
                      "estimated": not counted,
