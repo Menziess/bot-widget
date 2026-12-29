@@ -185,9 +185,66 @@ _COMPLETION_MARGIN = 2048  # reserve space so the prompt cannot fill the whole w
 BUDGET_CHARS = (CONTEXT_TOKENS - _COMPLETION_MARGIN) * 4
 
 
-def estimate(text: str) -> int:
-    """A rough token count: four characters per token is close enough to plan a budget."""
-    return max(1, len(text) // 4)
+_ENCODINGS: dict[str, object] = {}
+
+
+def _encoding_for(model=None):
+    """The tiktoken encoding for *model*, or None when the fallback count should be used.
+
+    A model name tiktoken knows (gpt-*, o1, ...) gets its own encoding. Claude has no
+    tiktoken encoding, so the closest shared one (cl100k_base) stands in. A local or
+    otherwise unknown model gets None: its tokenizer is the server's, not one we can import.
+    """
+    if model is None:
+        name, base_url = "", ""
+    elif isinstance(model, str):
+        name, base_url = model, ""
+    else:
+        name = str(getattr(model, "reported_model", "") or getattr(model, "model", "") or "")
+        base_url = str(getattr(model, "base_url", "") or "")
+    key = name or base_url
+    if key in _ENCODINGS:
+        return _ENCODINGS[key]
+    encoding = None
+    try:
+        import tiktoken
+
+        if name:
+            try:
+                encoding = tiktoken.encoding_for_model(name)
+            except (KeyError, ValueError):
+                encoding = None
+        if encoding is None and (
+                model is None or "claude" in name.lower() or "anthropic" in base_url.lower()
+                or _runtime_host(base_url) == "api.anthropic.com"):
+            encoding = tiktoken.get_encoding("cl100k_base")
+    except Exception:
+        encoding = None
+    _ENCODINGS[key] = encoding
+    return encoding
+
+
+_CJK_RANGES = ((0x2E80, 0x2EFF), (0x2F00, 0x2FDF), (0x3000, 0x30FF), (0x3400, 0x4DBF),
+               (0x4E00, 0x9FFF), (0xAC00, 0xD7AF), (0xF900, 0xFAFF))
+
+
+def _fallback_estimate(text: str) -> int:
+    """Count for a model whose tokenizer is not importable: one token per CJK character,
+    four characters per token for the rest. The old flat four-per-token under-counted CJK."""
+    cjk = sum(1 for ch in text if any(lo <= ord(ch) <= hi for lo, hi in _CJK_RANGES))
+    return max(1, cjk + (len(text) - cjk) // 4)
+
+
+def estimate(text: str, model=None) -> int:
+    """Token count from the model's own encoding when one is importable, else the fallback count.
+
+    *model* is a name or a model object (its reported model, then its model, plus its base
+    URL for provider detection). Without one, the shared cl100k_base encoding is used.
+    """
+    encoding = _encoding_for(model)
+    if encoding is None:
+        return _fallback_estimate(text)
+    return max(1, len(encoding.encode(text)))
 
 
 def _adaptive_keep_turns(model_window: int) -> int:
@@ -270,7 +327,7 @@ def _budget_chars(model_window: int = 0) -> int:
     return max(1024, (window - _COMPLETION_MARGIN) * 4)
 
 
-_FIT_CHARS_PER_TOKEN = 3  # code and JSON tokenize worse than the four of `estimate`; this errs on the safe side
+_FIT_CHARS_PER_TOKEN = 3  # code and JSON tokenize worse than prose; this errs on the safe side
 
 
 def _size(message: dict) -> int:
@@ -341,9 +398,9 @@ def _compress(kept: list[dict]) -> list[dict]:
 def fill_ratio(reported: int, *, counted: bool, store, bot: str, model, workspace: str | None = None) -> float:
     """How full the window was after this answer, from 0 to 1 and beyond.
 
-    The model's prompt token count when it sent one. Otherwise four characters per token
-    (`estimate`) on the prompt the next turn would build. The window is the model's context
-    size, else HARNESS_CONTEXT_TOKENS, else CONTEXT_TOKENS.
+    The model's prompt token count when it sent one. Otherwise `estimate` on the prompt the
+    next turn would build. The window is the model's context size, else HARNESS_CONTEXT_TOKENS,
+    else CONTEXT_TOKENS.
     """
     size = int(getattr(model, "context_size", 0) or 0)
     if counted and reported > 0:
@@ -360,7 +417,7 @@ def meter(store, bot: str, size: int = 0, model=None, workspace: str | None = No
     or ``HARNESS_CONTEXT_TOKENS`` from the environment when set.
     """
     import os
-    used = sum(estimate(message["content"]) for message in build(store, bot, model_window=size, model=model, workspace=workspace))
+    used = sum(estimate(message["content"], model) for message in build(store, bot, model_window=size, model=model, workspace=workspace))
     fallback = int(os.environ.get("HARNESS_CONTEXT_TOKENS") or CONTEXT_TOKENS)
     return used, size or fallback
 
