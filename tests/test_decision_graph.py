@@ -16,6 +16,16 @@ def step(name, args, call_id, result):
 
 
 class DecisionGraphUnit(unittest.TestCase):
+    def workspace(self, *files, dirs=()):
+        folder = tempfile.mkdtemp()
+        self.addCleanup(shutil.rmtree, folder, True)
+        for name in dirs:
+            os.mkdir(os.path.join(folder, name))
+        for name in files:
+            with open(os.path.join(folder, name), "w") as fh:
+                fh.write("x")
+        return folder
+
     def messages(self, result="README.md\n", next_args=None):
         return (step("list_dir", {"path": "."}, "1", result)
                 + step("read_file", next_args or {"path": "README.md"}, "2", "hello"))
@@ -24,7 +34,8 @@ class DecisionGraphUnit(unittest.TestCase):
         graph = DecisionGraph()
         graph.learn(self.messages())
         graph.learn(self.messages())
-        found = graph.lookup(call("list_dir", {"path": "."}, "9"), "README.md\n", {"read_file"})
+        found = graph.lookup(call("list_dir", {"path": "."}, "9"), "README.md\n", {"read_file"},
+                            self.workspace("README.md"))
         self.assertEqual(found["function"]["name"], "read_file")
         self.assertEqual(found["function"]["arguments"], '{"path": "README.md"}')
 
@@ -33,7 +44,8 @@ class DecisionGraphUnit(unittest.TestCase):
         graph.learn(self.messages(result="README.md\n"))
         graph.learn(self.messages(result="README.md\n"))
         self.assertIsNone(graph.lookup(call("list_dir", {"path": "."}, "9"), "OTHER.md\n", {"read_file"}))
-        self.assertIsNotNone(graph.lookup(call("list_dir", {"path": "."}, "9"), "README.md\n", {"read_file"}))
+        self.assertIsNotNone(graph.lookup(call("list_dir", {"path": "."}, "9"), "README.md\n", {"read_file"},
+                                           self.workspace("README.md")))
 
     def test_lookup_prefers_most_frequent_successor(self):
         first = (step("list_dir", {"path": "."}, "1", "README.md\n")
@@ -45,7 +57,8 @@ class DecisionGraphUnit(unittest.TestCase):
         graph.learn(first)
         for _ in range(3):
             graph.learn(second)
-        found = graph.lookup(call("list_dir", {"path": "."}, "9"), "README.md\n", {"read_file"})
+        found = graph.lookup(call("list_dir", {"path": "."}, "9"), "README.md\n", {"read_file"},
+                            self.workspace("A.md", "B.md"))
         self.assertEqual(found["function"]["arguments"], '{"path": "B.md"}')
 
     def test_learn_new_does_not_double_count_history(self):
@@ -54,7 +67,8 @@ class DecisionGraphUnit(unittest.TestCase):
         graph.learn_new(self.messages())
         self.assertIsNone(graph.lookup(call("list_dir", {"path": "."}, "9"), "README.md\n", {"read_file"}))
         graph.learn_new(self.messages() + self.messages())
-        self.assertIsNotNone(graph.lookup(call("list_dir", {"path": "."}, "9"), "README.md\n", {"read_file"}))
+        self.assertIsNotNone(graph.lookup(call("list_dir", {"path": "."}, "9"), "README.md\n", {"read_file"},
+                                          self.workspace("README.md")))
 
     def test_one_sighting_and_failed_predecessor_do_not_replay(self):
         graph = DecisionGraph()
@@ -88,7 +102,8 @@ class DecisionGraphUnit(unittest.TestCase):
         graph.learn(self.messages())
         graph.save(graph_path(folder))
         loaded = DecisionGraph.load(graph_path(folder))
-        self.assertEqual(loaded.lookup(call("list_dir", {"path": "."}, "9"), "README.md\n", {"read_file"})["function"]["name"],
+        self.assertEqual(loaded.lookup(call("list_dir", {"path": "."}, "9"), "README.md\n", {"read_file"},
+                                      self.workspace("README.md"))["function"]["name"],
                           "read_file")
         self.assertIsNone(DecisionGraph.load(os.path.join(folder, "missing.json")).lookup(
             call("list_dir", {"path": "."}, "9"), "README.md\n", {"read_file"}))
@@ -107,6 +122,22 @@ class DecisionGraphUnit(unittest.TestCase):
         os.remove(os.path.join(folder, "README.md"))
         self.assertIsNone(graph.lookup(call("list_dir", {"path": "."}, "9"), "README.md\n", {"read_file"}, folder))
 
+    def test_empty_workspace_fails_the_path_check(self):
+        graph = DecisionGraph()
+        graph.learn(self.messages())
+        graph.learn(self.messages())
+        # No workspace to resolve `path` against: the check fails instead of being skipped.
+        self.assertIsNone(graph.lookup(call("list_dir", {"path": "."}, "9"), "README.md\n", {"read_file"}))
+        self.assertIsNotNone(graph.lookup(call("list_dir", {"path": "."}, "9"), "README.md\n", {"read_file"},
+                                          self.workspace("README.md")))
+        pair = step("read_file", {"path": "a"}, "1", "x") + step("list_dir", {"path": "sub"}, "2", "y")
+        graph = DecisionGraph()
+        graph.learn(pair)
+        graph.learn(pair)
+        self.assertIsNone(graph.lookup(call("read_file", {"path": "a"}, "9"), "x", {"list_dir"}))
+        self.assertIsNotNone(graph.lookup(call("read_file", {"path": "a"}, "9"), "x", {"list_dir"},
+                                          self.workspace(dirs=("sub",))))
+
     def test_directory_check_blocks_replay(self):
         folder = tempfile.mkdtemp()
         self.addCleanup(shutil.rmtree, folder, True)
@@ -123,7 +154,8 @@ class DecisionGraphUnit(unittest.TestCase):
         pair = step("shell", {"command": "python -m unittest"}, "1", "OK\n") + step("read_file", {"path": "a"}, "2", "x")
         graph.learn(pair)
         graph.learn(pair)
-        self.assertIsNotNone(graph.lookup(call("shell", {"command": "python -m unittest"}, "9"), "OK\n", {"read_file"}))
+        self.assertIsNotNone(graph.lookup(call("shell", {"command": "python -m unittest"}, "9"), "OK\n", {"read_file"},
+                                         self.workspace("a")))
         failed = DecisionGraph()
         bad = step("shell", {"command": "python -m unittest"}, "1", "The tool failed (shell): shell failed (1): boom") \
             + step("read_file", {"path": "a"}, "2", "x")
@@ -142,7 +174,8 @@ class DecisionGraphUnit(unittest.TestCase):
         loaded.learn_new(self.messages())  # same history again: must not reach MIN_COUNT
         self.assertIsNone(loaded.lookup(call("list_dir", {"path": "."}, "9"), "README.md\n", {"read_file"}))
         loaded.learn_new(self.messages() + self.messages())
-        self.assertIsNotNone(loaded.lookup(call("list_dir", {"path": "."}, "9"), "README.md\n", {"read_file"}))
+        self.assertIsNotNone(loaded.lookup(call("list_dir", {"path": "."}, "9"), "README.md\n", {"read_file"},
+                                            self.workspace("README.md")))
 
 
 class DecisionGraphReplay(unittest.IsolatedAsyncioTestCase):
@@ -187,6 +220,11 @@ class DecisionGraphReplay(unittest.IsolatedAsyncioTestCase):
             last = json.loads(fh.read().splitlines()[-1])
         self.assertEqual(last["replayed"], 1, "read replayed without a model call")
         self.assertEqual(last["steps"], 2, "only the list and closing model calls ran")
+        # Exactly one stored tool row per executed call: a replay must not duplicate the row
+        # _execute_calls/_use_tool already recorded via _note_tool.
+        ids = [m["call_id"] for m in self.agent.stores[session].messages()
+               if m["role"] == "tool" and m.get("call_id")]
+        self.assertEqual(len(ids), len(set(ids)), "duplicate tool row for a replayed call")
 
 
 class DecisionGraphChain(unittest.IsolatedAsyncioTestCase):

@@ -907,7 +907,11 @@ class LeanAgent:
                 return replayed_count + bool(replayed)
             messages.append({"role": "assistant", "content": "", "tool_calls": [call]})
             for result in replayed:
-                store.add("tool", str(result), call_id=call["id"])  # same loop log as a model-driven call
+                # _execute_calls/_use_tool already stored the tool row via _note_tool; add
+                # one only when it stored none (e.g. an unchanged-read stub), never a duplicate.
+                if not any(m.get("call_id") == call["id"] for m in store.messages()
+                           if m["role"] == "tool"):
+                    store.add("tool", str(result), call_id=call["id"])
                 messages.append({"role": "tool", "tool_call_id": call["id"],
                                  "content": TOOL_OUTPUT + "\n" + result})
             turn.called.add(call["function"]["name"])

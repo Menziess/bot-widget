@@ -51,10 +51,12 @@ _DIR_PATH_TOOLS = {"list_dir", "search", "find_files", "git_status", "git_log", 
 
 
 def _check(next_name: str, args: dict, workspace: str) -> bool:
-    """The compiled check for a replayed call: its `path` still exists. No workspace, no
-    check to resolve against, so the tool's own error goes to the model instead."""
-    if next_name not in _FILE_PATH_TOOLS | _DIR_PATH_TOOLS or not workspace:
+    """The compiled check for a replayed call: its `path` still exists. A path tool with
+    no workspace to resolve against cannot pass the check, so it goes back to the model."""
+    if next_name not in _FILE_PATH_TOOLS | _DIR_PATH_TOOLS:
         return True
+    if not workspace:
+        return False
     path = args.get("path")
     if not isinstance(path, str) or not path:
         return next_name in _DIR_PATH_TOOLS  # a directory tool defaults to the workspace itself
