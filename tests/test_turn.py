@@ -3,7 +3,7 @@
 import json
 import unittest
 
-from harness.agent.turn import LOOP_NUDGE, Governor, LoopDetector, Step, Turn, _verdict
+from harness.agent.turn import LOOP_NUDGE, REVIEW_NUDGE, Governor, LoopDetector, Step, Turn, _verdict
 
 OFFERED = {"accessibility", "browser_tabs", "write_file", "shell", "edit"}
 
@@ -88,13 +88,21 @@ class Guards(unittest.TestCase):
             with self.subTest(text):
                 self.assertIsNotNone(Governor().review(turn(), step(text)))
         self.assertIsNotNone(Governor().review(turn(called={"list_dir"}), step("The file is written.")))
-        self.assertIsNone(Governor().review(turn(called={"write_file"}), step("The file is written.")))
+        governor = Governor()
+        self.assertEqual(governor.review(turn(called={"write_file"}), step("The file is written.")).code,
+                          REVIEW_NUDGE, "a backed write claim gets one confirmation round")
+        self.assertIsNone(governor.review(turn(called={"write_file"}), step("The file is written.")),
+                          "the confirmation round goes only once")
         self.assertIsNone(Governor().review(turn(), step("Is the file written yet?")), "a question claims nothing")
 
     def test_a_done_claim_after_a_change_that_nothing_read_back_or_ran_is_sent_back(self):
         self.assertEqual(Governor().review(turn(called={"edit"}, unchecked=True), step("Done, the bug is fixed.")).code,
                          "claim")
-        self.assertIsNone(Governor().review(turn(called={"edit", "shell"}), step("Done, the bug is fixed.")))
+        governor = Governor()
+        self.assertEqual(governor.review(turn(called={"edit", "shell"}), step("Done, the bug is fixed.")).code,
+                         REVIEW_NUDGE, "the shell checked the change, so the done claim gets one confirmation round")
+        self.assertIsNone(governor.review(turn(called={"edit", "shell"}), step("Done, the bug is fixed.")),
+                          "the confirmation round goes only once")
 
     def test_a_failure_the_closing_words_do_not_mention_is_sent_back_unless_they_own_up(self):
         self.assertEqual(Governor().review(turn(tool_failed=True), step("It is in there.")).code, "failed_tool")

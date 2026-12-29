@@ -315,6 +315,34 @@ class ReceiptGuard(Guard):
         return Nudge(self.name, tool=tool)
 
 
+# Kept out of context.OBLIGATIONS, like LOOP_NUDGE: that block is at its size budget, and this nudge is
+# a sentence the model reads on its own, not a code it has to look up.
+REVIEW_NUDGE = "Before ending, confirm the result: say what changed and what you checked, then end."
+
+
+class ReviewGuard(Guard):
+    """A change that was already read back or run, claimed done, gets one confirmation round.
+
+    `unchecked` is this turn's `unverified`: False means a checker has seen the change since it was
+    made, so ReceiptGuard and ClaimGuard have nothing left to send back. The confirmation asks the
+    model to state what changed and what it checked. Weakest guard, and only once: a confirmation
+    that repeats the claim still ends the turn. Shell is left out of the change test — a shell call
+    is also how a check runs."""
+
+    name = "review"
+    limit = 1
+
+    def review(self, turn, step):
+        if turn.skill_on or turn.tool_failed or step.calls:
+            return None
+        said = step.text.strip()
+        if not said or said.endswith("?") or turn.unchecked:
+            return None
+        if not turn.called & CHANGERS:
+            return None
+        return Nudge(REVIEW_NUDGE) if re.search(DONE_CLAIM, said[-200:], re.IGNORECASE) else None
+
+
 class SkillGuard(Guard):
     """A skill is over when it says so with a tool: a message that only talks gets sent back."""
 
@@ -335,7 +363,7 @@ class Governor:
 
     def __init__(self, guards=None):
         self.guards = guards or (FailedToolGuard(), RepeatGuard(), NamedToolGuard(), ClaimGuard(), ReadGuard(),
-                                 EffectGuard(), ReceiptGuard(), SkillGuard())
+                                 EffectGuard(), ReceiptGuard(), SkillGuard(), ReviewGuard())
         self.used = Counter()
 
     def review(self, turn: Turn, step: Step) -> Nudge | None:
