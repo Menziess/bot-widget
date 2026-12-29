@@ -688,7 +688,6 @@ class IdenticalPrompt(unittest.IsolatedAsyncioTestCase):
 
     async def test_cancelled_turn_is_not_cached(self):
         """A stopped turn's partial answer is not replayed: the identical retry calls the model again."""
-        import threading
         from unittest import mock
 
         from harness.agent.agent import LeanAgent
@@ -696,17 +695,16 @@ class IdenticalPrompt(unittest.IsolatedAsyncioTestCase):
 
         folder = tempfile.mkdtemp()
         self.addCleanup(shutil.rmtree, folder, True)
-        started = threading.Event()
 
         def partial(stop):
             yield ("text", "Partial answer.")
-            started.set()
             stop.wait(5)
 
         model = ScriptModel([partial, [("text", "Full answer.")]])
         with mock.patch.dict(os.environ, {"HARNESS_CONTEXT_PATHS": ""}):
             agent = LeanAgent("Test", model, folder=folder)
-            agent.on_connect(_Conn())
+            conn = _Conn()
+            agent.on_connect(conn)
             session = (await agent.new_session(cwd=folder)).session_id
 
             class Block:
@@ -715,10 +713,11 @@ class IdenticalPrompt(unittest.IsolatedAsyncioTestCase):
 
             turn = asyncio.create_task(agent.prompt(session, [Block("What is the answer?")]))
             for _ in range(500):
-                if started.is_set():
+                # not just `started`: the cancel must come after the agent took the chunk, or it overtakes it
+                if any(getattr(getattr(update, "content", None), "text", "") == "Partial answer." for _, update in conn.updates):
                     break
                 await asyncio.sleep(0.01)
-            self.assertTrue(started.is_set(), "the model streamed a partial answer before the cancel")
+            self.assertTrue(conn.updates, "the model streamed a partial answer before the cancel")
             await agent.cancel(session)
             first = await asyncio.wait_for(turn, timeout=5)
             second = await agent.prompt(session, [Block("What is the answer?")])
