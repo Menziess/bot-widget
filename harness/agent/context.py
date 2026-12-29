@@ -155,10 +155,28 @@ def runtime_facts(model=None) -> str:
     if getattr(model, "audio", None) is False:
         facts += ("\n- Audio: the server says the model does not accept audio input, so speech is transcribed "
                   "to text before it reaches you; never claim to hear the user directly.")
-    from botwidget.system.a11y import accessibility
-    row = accessibility()
-    facts += f"\n- Accessibility: {'yes' if row['available'] else 'no'}. {row['reason']}"
     return facts
+
+
+def volatile_runtime_facts() -> str:
+    """Facts that can change between turns: the date, this machine's name, and the accessibility probe.
+
+    Kept out of `runtime_facts` and out of `build_prefix`, so a change here never moves the
+    byte-identical cacheable prefix. `build` appends it after that prefix, unmarked.
+    """
+    import datetime
+    import socket
+
+    from botwidget.system.a11y import accessibility
+
+    lines = ["Current runtime (may change between turns):",
+             f"- Date: {datetime.date.today().isoformat()}"]
+    host = socket.gethostname()
+    if host:
+        lines.append(f"- Host: {host}")
+    row = accessibility()
+    lines.append(f"- Accessibility: {'yes' if row['available'] else 'no'}. {row['reason']}")
+    return "\n".join(lines)
 
 # Workspace rules appended to the system prompt when HARNESS_WORKSPACE is set.
 _WORKSPACE_RULES = ""
@@ -465,13 +483,14 @@ def meter(store, bot: str, size: int = 0, model=None, workspace: str | None = No
 
 def build(store, bot: str, model_window: int = 0, model=None, workspace: str | None = None,
           tools: list[dict] | None = None) -> list[dict]:
-    """The messages to send: stable prefix, kept turns, then the per-turn tail.
+    """The messages to send: stable prefix, volatile runtime block, kept turns, then the per-turn tail.
 
     Three independent steps. `build_prefix` is byte-identical between turns for the same store
-    and bot — the cacheable part — so it survives a changed turn budget. `fill_conversation`
-    appends the newest turns the budget holds. An earlier tool call stays a native assistant
-    tool_calls message and a role=tool result; it is not folded into the next user line.
-    `add_tail` appends the reminder after the cache boundary.
+    and bot — the cacheable part — so it survives a changed turn budget. The volatile runtime
+    block (date, host, accessibility) follows it, unmarked, so a change there never moves the
+    cacheable part. `fill_conversation` appends the newest turns the budget holds. An earlier
+    tool call stays a native assistant tool_calls message and a role=tool result; it is not
+    folded into the next user line. `add_tail` appends the reminder after the cache boundary.
 
     When a workspace is set, its rules file (AGENTS.md / CLAUDE.md / .clinerules) rides in the
     prefix. Pinned content is never evicted; older turns without a summary are kept as a
@@ -486,6 +505,8 @@ def build(store, bot: str, model_window: int = 0, model=None, workspace: str | N
         pass  # a store without the table must not break the turn, as in add_tail
     budget = _budget_chars(model_window)
     messages = build_prefix(store, bot, model=model, workspace=workspace, model_window=model_window)
+    if model is not None:
+        messages.append({"role": "system", "text": volatile_runtime_facts(), "cache": False})
     messages = fill_conversation(store, messages, budget, model_window, tools)
     tail_start = len(messages)
     add_tail(store, messages, budget, model_window)
@@ -499,7 +520,9 @@ def build(store, bot: str, model_window: int = 0, model=None, workspace: str | N
         item = _wire(message)
         if item is None:
             continue
-        if index < tail_start:
+        if message.get("cache") is False:
+            item["cache"] = False  # the volatile runtime block stays unmarked, prefix or not
+        elif index < tail_start:
             item["cache"] = True
         wired.append(item)
     return _coalesce_runs(_answer_open_calls(wired))

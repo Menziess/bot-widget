@@ -107,6 +107,49 @@ class PrefixCacheable(unittest.TestCase):
         self.assertEqual(json.dumps(first), json.dumps(second))
 
 
+class VolatileRuntimeBlock(unittest.TestCase):
+    """The volatile runtime block (date, host, accessibility) rides after the cacheable prefix,
+    unmarked, so a changed probe never moves the byte-identical prefix."""
+
+    def setUp(self):
+        self.dir = tempfile.mkdtemp()
+        self.addCleanup(shutil.rmtree, self.dir, True)
+        self.store = SessionStore(self.dir)
+        self.addCleanup(self.store.close)
+
+    def _cached_prefix(self, built):
+        return json.dumps([message for message in built if message.get("cache") is True])
+
+    def _runtime(self, built):
+        return next(message for message in built if message["content"].startswith("Current runtime"))
+
+    def test_two_builds_keep_a_byte_identical_cached_prefix_when_accessibility_changes(self):
+        """Should keep the marked prefix identical between builds even when the volatile probe changes."""
+        self.store.add("user", "hi")
+        with mock.patch("botwidget.system.a11y.accessibility",
+                        return_value={"available": True, "reason": "AT-SPI", "platform": "linux"}):
+            first = context.build(self.store, "Ada", model=_LocalModel())
+        with mock.patch("botwidget.system.a11y.accessibility",
+                        return_value={"available": False, "reason": "gi missing", "platform": "linux"}):
+            second = context.build(self.store, "Ada", model=_LocalModel())
+        self.assertEqual(self._cached_prefix(first), self._cached_prefix(second),
+                         "a volatile change must not move the marked prefix")
+        self.assertIn("AT-SPI", self._runtime(first)["content"])
+        self.assertIn("gi missing", self._runtime(second)["content"])
+        self.assertIs(self._runtime(first)["cache"], False, "the runtime block is never cache-marked")
+        runtime_at = next(i for i, message in enumerate(first)
+                          if message["content"].startswith("Current runtime"))
+        first_turn = next(i for i, message in enumerate(first) if message["role"] != "system")
+        self.assertLess(runtime_at, first_turn, "the runtime block sits after the prefix, before the turns")
+
+    def test_the_stable_facts_do_not_carry_the_volatile_probe(self):
+        """Should keep the accessibility probe out of runtime_facts and in the volatile block only."""
+        self.assertNotIn("Accessibility", context.runtime_facts(_LocalModel()))
+        volatile = context.volatile_runtime_facts()
+        self.assertIn("Accessibility", volatile)
+        self.assertIn("- Date:", volatile)
+
+
 class ResultStubHeader(unittest.TestCase):
     def setUp(self):
         self.dir = tempfile.mkdtemp()
