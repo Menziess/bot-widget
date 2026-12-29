@@ -616,7 +616,11 @@ def _enforce_hard_cap(messages: list[dict], tail_start: int, model_window: int, 
         if not candidates:
             break
         longest = max(candidates, key=lambda m: len(m["text"]))
-        longest["text"] = longest["text"][:max(40, len(longest["text"]) // 2)] + "… (shortened to fit)"
+        text = longest["text"]
+        suffix = "… (shortened to fit)"
+        # Halve the total length, suffix included: keeping 40 chars plus the suffix
+        # leaves a 41-80 char result the same or longer, so the loop never progressed.
+        longest["text"] = text[:max(0, len(text) // 2 - len(suffix))] + suffix
     after = _prompt_tokens(messages, model)
     note = (f"Context budget exceeded: estimated {before} tokens before trimming, window {window} "
             f"with {margin} reserved for the reply; trimmed {dropped} older message(s) and shortened "
