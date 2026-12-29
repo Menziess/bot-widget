@@ -139,5 +139,38 @@ class ResultStubHeader(unittest.TestCase):
         self.assertEqual(len(kept["shell"]["shown"]), 40000)
 
 
+class ResultStubTokenBudget(unittest.TestCase):
+    """Earlier-result stubs keep short results whole and cut long ones at a token budget."""
+
+    def _item(self, shown: str, name: str = "read_file") -> dict:
+        return {"name": name, "shown": shown, "full": shown, "path": ""}
+
+    def test_stub_for_a_300_char_result_keeps_the_full_text(self):
+        """Should keep the full text of a 300-char result, under the token budget."""
+        shown = ("Short answer. " * 22)[:300]
+        self.assertEqual(len(shown), 300)
+        self.assertIn(shown, context._short_result(self._item(shown)))
+
+    def test_stub_for_a_5000_char_result_keeps_name_first_sentence_and_count(self):
+        """Should keep the tool name, first sentence and character count of a 5000-char result."""
+        first = "The first sentence says hello."
+        shown = first + " " + ("filler " * 900)[:5000 - len(first) - 1]
+        self.assertEqual(len(shown), 5000)
+        stub = context._short_result(self._item(shown))
+        self.assertIn("[read_file]", stub)
+        self.assertIn(first, stub)
+        self.assertIn("[5000 chars]", stub)
+        self.assertIn("(return: text)", stub)
+        self.assertNotIn("filler", stub)
+
+    def test_stub_stays_under_the_token_limit(self):
+        """Should stay under RESULT_STUB_TOKENS, cutting a first sentence over budget mid-sentence."""
+        shown = ("Long first sentence " * 200) + "." + (" second sentence." * 100)
+        stub = context._short_result(self._item(shown))
+        self.assertLessEqual(context.estimate(stub), context.RESULT_STUB_TOKENS)
+        self.assertNotIn("second sentence", stub)
+        self.assertTrue(stub.endswith("…"))
+
+
 if __name__ == "__main__":
     unittest.main()

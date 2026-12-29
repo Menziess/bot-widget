@@ -175,6 +175,7 @@ SUMMARY_WAIT_S = 20
 RESULT_KEEP = 6  # tool results from earlier turns offered to the next request
 RESULT_SHARE = 0.3  # of the room left after the pinned prefix; older results shrink to stubs beyond it
 RESULT_STUB = 160  # characters of a shortened result
+RESULT_STUB_TOKENS = 100  # token budget for one earlier-result stub; short results keep their full text under it
 # Token share the tool schemas may take of the window; scales with the window like KEEP_TURNS.
 # Schemas ride on every request, so a small window must not let them eat the turns' room.
 SCHEMA_TOKEN_BUDGET = 1500
@@ -373,13 +374,44 @@ def _stub(text: str) -> str:
 
 
 def _short_result(item: dict) -> str:
-    """One-line structured summary for a result too big for the pool: tool name, the whole length
-    of the result, its first RESULT_STUB characters, and where the full output lives. The store
-    keeps the complete answer, so nothing is lost by shortening what the model sees."""
+    """Stub for an earlier tool result: tool name, return type, whole length, and the first
+    meaningful sentence, up to RESULT_STUB_TOKENS tokens. A result that fits whole keeps its
+    full text; only a sentence over budget is cut mid-sentence. Where the full output lives
+    rides along when there is a path. The store keeps the complete answer, so nothing is
+    lost by shortening what the model sees."""
+    import json
+    import re
+
     shown = item["shown"]
-    head = " ".join(shown[:RESULT_STUB].split())
+    try:
+        json.loads(shown.strip())
+        kind = "json"
+    except (ValueError, TypeError):
+        kind = "text"
+    header = f"[{item['name']}] (shortened) [{len(shown)} chars] (return: {kind})"
     where = f" Full output: {item['path']}" if item["path"] else ""
-    return f"[{item['name']}] (shortened) [{len(shown)} chars] {head}…{where}"
+
+    def assemble(body: str, truncated: bool) -> str:
+        return f"{header} {body}{'…' if truncated else ''}{where}"
+
+    def fits(body: str) -> bool:
+        return estimate(assemble(body, True)) <= RESULT_STUB_TOKENS
+
+    if estimate(assemble(shown, False)) <= RESULT_STUB_TOKENS:
+        return assemble(shown, False)
+    flat = " ".join(shown.split())
+    match = re.search(r"[.!?](?=\s|$)", flat)
+    if match and fits(flat[: match.end()]):
+        return assemble(flat[: match.end()], True)
+    # The first sentence alone is over budget: take the longest prefix that fits, mid-sentence.
+    lo, hi = 0, len(flat)
+    while lo < hi:
+        mid = (lo + hi + 1) // 2
+        if fits(flat[:mid]):
+            lo = mid
+        else:
+            hi = mid - 1
+    return assemble(flat[:lo], True) if lo else f"{header}…{where}"
 
 
 def _compress(kept: list[dict]) -> list[dict]:
