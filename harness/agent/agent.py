@@ -47,8 +47,17 @@ from harness.agent.models import ModelError, ParseError
 from harness.agent.procs import CANCEL
 from harness.agent.store import SessionStore, agent_dir
 from harness.agent.tools import TOOL_OUTPUT, Tool, ToolError, Tools, repair_json
-from harness.agent.turn import (CHECKERS, FILE_WRITERS, Governor, LoopDetector, Step, Turn, _verdict,
-                               call_key, mark_referenced)
+from harness.agent.turn import (
+    CHECKERS,
+    FILE_WRITERS,
+    Governor,
+    LoopDetector,
+    Step,
+    Turn,
+    _verdict,
+    call_key,
+    mark_referenced,
+)
 from harness.agent.workspace import (
     _diff_text,
     _real_path,
