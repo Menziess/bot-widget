@@ -15,7 +15,7 @@ I  tool_list_cache_share – the cached share of the prefix stays whole while th
                              is stable and when a tool is hidden, then drops once the new list
                              settles into the prefix.
 J  tool_search_defer_loading – deferred tools are names only until ToolSearch loads a full
-                             schema, and the first request pays fewer tool tokens than the full set.
+                             schema, and the same untrimmed set pays fewer tool tokens with deferral on than off.
 
 Run
 ---
@@ -502,19 +502,25 @@ async def task_tool_list_cache_share():
 async def task_tool_search_defer_loading():
     """J: deferred tools cost a name only until ToolSearch loads their full schema.
 
-    The turn names tools directly ("Show the browser tabs"): trimming keeps only the named
-    family and the shared tools, so the first request carries those deferred tools as name-only
-    stubs (defer_loading, no parameters) plus ToolSearch, and its estimated tool tokens are
-    below the full set's. A scripted ToolSearch for browser then promotes browser_read: the
-    next request carries its full schema, with defer_loading cleared, while the first one did not.
+    The token check compares the same untrimmed set with deferral on and off: both call
+    specs() with no turn, so neither is trimmed or delegated, and the only difference is
+    stubs for deferred tools plus the ToolSearch spec. The agent turn then checks the
+    promotion: a scripted ToolSearch for browser promotes browser_read, so the next request
+    carries its full schema, with defer_loading cleared, while the first one did not.
     """
     folder = tempfile.mkdtemp()
     try:
-        # The full set without deferral: every builtin, untrimmed, no stubs. A trimmed
-        # baseline would shrink the saving to the few tokens a stub drops, hiding the point.
         plain = Tools("", workspace=folder)
         await plain.start()
-        full_tokens = estimate(json.dumps(plain.specs()))
+        deferred_tools = Tools("", workspace=folder, defer_tools=True)
+        await deferred_tools.start()
+        plain_specs = plain.specs()
+        deferred_specs = deferred_tools.specs()
+        plain_tokens = estimate(json.dumps(plain_specs))
+        deferred_tokens = estimate(json.dumps(deferred_specs))
+        # Same tool set, apart from ToolSearch itself.
+        same_set = {spec["function"]["name"] for spec in deferred_specs} \
+            == {spec["function"]["name"] for spec in plain_specs} | {"ToolSearch"}
 
         def search_step(stop):
             yield ("tool_calls", [{"id": "s1", "function": {"name": "ToolSearch",
@@ -534,7 +540,6 @@ async def task_tool_search_defer_loading():
         answer, path_steps = await _run_turn(agent, session, "Show the browser tabs")
         first = {spec["function"]["name"]: spec for spec in model.tool_seen[0]}
         second = {spec["function"]["name"]: spec for spec in model.tool_seen[1]}
-        deferred_tokens = estimate(json.dumps(model.tool_seen[0]))
         ok = ("ToolSearch" in first and "read_file" in first
               and first["browser_read"]["function"].get("defer_loading") is True
               and not first["browser_read"]["function"]["parameters"].get("properties")
@@ -542,10 +547,10 @@ async def task_tool_search_defer_loading():
               and "ToolSearch" in second
               and bool(second["browser_read"]["function"]["parameters"].get("properties"))
               and "defer_loading" not in second["browser_read"]["function"]
-              and deferred_tokens < full_tokens)
+              and same_set and deferred_tokens < plain_tokens)
         return {"ok": ok, "answer": answer, "path_steps": path_steps,
                 "reason": "" if ok else f"deferral failed: first={sorted(first)} second={sorted(second)} "
-                                        f"deferred {deferred_tokens} vs full {full_tokens}",
+                                        f"deferred {deferred_tokens} vs plain {plain_tokens} same_set={same_set}",
                 **_usage_of(folder)}
     finally:
         shutil.rmtree(folder, True)
