@@ -325,6 +325,28 @@ class Messages(unittest.TestCase):
         _append_message(messages, "bot", "I stopped: a loop.", True, "b")
         self.assertEqual([m["text"] for m in messages], ["It worked.", "I stopped: a loop."])
 
+    def test_new_user_and_bot_messages_get_a_numeric_ts(self):
+        from botwidget.acplink import _append_message
+        messages = []
+        _append_message(messages, "user", "hi", False)
+        _append_message(messages, "bot", "hello", True)
+        self.assertEqual([(m["role"], m["text"]) for m in messages], [("user", "hi"), ("bot", "hello")])
+        for message in messages:
+            self.assertIsInstance(message["ts"], (int, float), message)
+
+    def test_folding_keeps_the_first_pieces_ts_and_stamps_only_new_messages(self):
+        from unittest import mock
+
+        from botwidget.acplink import _append_message
+        messages = []
+        with mock.patch("time.time", side_effect=[111.0, 222.0]) as clock:
+            _append_message(messages, "bot", "It ", True, "a")
+            _append_message(messages, "bot", "worked.", True, "a")
+            _append_message(messages, "bot", "Next", True, "b")
+        self.assertEqual([m["text"] for m in messages], ["It worked.", "Next"])
+        self.assertEqual([m["ts"] for m in messages], [111.0, 222.0])
+        self.assertEqual(clock.call_count, 2)
+
     def test_an_agent_without_ids_keeps_one_message_per_run_of_pieces(self):
         from botwidget.acplink import _append_message
         messages = []
