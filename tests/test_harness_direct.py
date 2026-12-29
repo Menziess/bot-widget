@@ -865,7 +865,7 @@ class DirectTools(unittest.TestCase):
         self.assertTrue(any(message["role"] == "tool" and message["content"] == "listed" for message in tail))
         huge = SessionStore(folder + "-huge")
         self.addCleanup(shutil.rmtree, folder + "-huge", True)
-        huge.add("user", "x" * (BUDGET_CHARS + 10))
+        huge.add("user", "x" * (BUDGET_CHARS + 300))  # beyond the turn budget and the +200 barely-fits slack
         built = build(huge, "Ada")
         self.assertTrue(all(message["role"] == "system" for message in built))
         self.assertEqual(store.count(), 5)
