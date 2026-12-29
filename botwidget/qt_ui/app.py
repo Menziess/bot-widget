@@ -17,7 +17,6 @@ from botwidget.qt_ui.fonts import install_font_fallbacks
 from botwidget.system.current import (
     hide_from_dock,
     prepare_gui_environment,
-    register_double_escape,
     register_hotkey,
 )
 
@@ -128,7 +127,7 @@ def main():
     if remote_control():
         optional(remote.serve, faces)
     faces.hotkey_on = optional(register_hotkey, faces.hotkey)
-    faces.double_escape_on = optional(register_double_escape, faces.double_escape)
+    # No Escape tap at startup: Faces.sync_double_escape creates it on the first turn and switches it off after.
     faces.welcome(optional(startup.apply_default))
     first = next(iter(faces.faces.values()), None)
     if first and os.environ.get("BOT_WIDGET_OPEN_CHAT"):

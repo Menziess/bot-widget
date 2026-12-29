@@ -7,7 +7,7 @@ from botwidget.qt_ui import app
 
 class OptionalStartup(unittest.TestCase):
     def test_every_optional_feature_may_fail(self):
-        """Should reach the event loop when remote control, the login item and both shortcuts all raise."""
+        """Should reach the event loop when remote control, the login item and the hotkey all raise."""
         broken = mock.Mock(side_effect=OSError("no"))
         faces = mock.Mock(faces={})
         names = ("QApplication", "install_quit_signals", "lifecycle", "prepare_gui_environment", "hide_from_dock",
@@ -22,7 +22,6 @@ class OptionalStartup(unittest.TestCase):
             mock.patch.object(app.startup, "set_enabled", broken),
             mock.patch.object(app.startup, "apply_default", broken),
             mock.patch.object(app, "register_hotkey", broken),
-            mock.patch.object(app, "register_double_escape", broken),
             mock.patch("botwidget.system.a11y.log_once"),
             mock.patch.object(sys, "argv", ["botwidget", "--keep-login"]),
         ]
@@ -33,6 +32,6 @@ class OptionalStartup(unittest.TestCase):
         with self.assertRaises(SystemExit) as stopped:
             app.main()
         self.assertEqual(stopped.exception.code, 0)
-        self.assertEqual(broken.call_count, 5)
+        self.assertEqual(broken.call_count, 4)
         self.assertIs(faces.hotkey_on, False)
         faces.welcome.assert_called_once_with(False)

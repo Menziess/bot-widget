@@ -1670,6 +1670,9 @@ class FaceWindow(MarkedShow, QWidget):
         """Cloud during a running turn, the conversation as long as the bubble is pinned or fresh."""
         # A turn the face did not start (remote ask, a finished job) shows no activity until the model's first word.
         self._working = bool(chat.get("activity")) or self._has_attention() or bool(chat.get("turn"))
+        sync = getattr(self.faces, "sync_double_escape", None)
+        if sync is not None:
+            sync()  # the global Escape tap follows any running turn, on or off
         self._waiting = bool(chat.get("waiting"))
         self._tool = chat.get("tool") or ""
         self._waking = bool(chat.get("waking"))

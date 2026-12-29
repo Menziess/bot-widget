@@ -59,7 +59,9 @@ from botwidget.system.current import (
     activate_app,
     can_install_update,
     pointer_window,
+    register_double_escape,
     send_behind_windows,
+    set_double_escape_enabled,
 )
 from harness.agent.workspace import (
     check_approvals,
@@ -309,6 +311,7 @@ class Faces(QObject):
         self.wanted = set()  # connections turned on that were not found: the page is open, the toggle stays on
         self.hotkey_on = False
         self.double_escape_on = False
+        self._esc_registered = False  # the tap/hook is created lazily, on the first turn
         self._esc_last = 0.0  # when the last Escape arrived, for the double-press stop
         # ── semicircle state ────────────────────────────────────
         self._semicircle_phase = "idle"  # idle / showing / hiding
@@ -446,6 +449,30 @@ class Faces(QObject):
         self.update = release
         if auto_update() and can_install_update():
             self.staged = updates.stage(release)
+
+    def sync_double_escape(self):
+        """Keep the global Escape tap on only while a turn runs, for any number of bots: register it once on the
+        first turn, switch it off when the last turn ends, stops or fails. _sync_bubble calls this after each face
+        refreshes its running state, so every end, stop or failure is seen here."""
+        if any(face._turn_running() for face in self.faces.values()):
+            if not getattr(self, "_esc_registered", False):
+                try:
+                    self._esc_registered = bool(register_double_escape(self.double_escape))
+                except Exception:
+                    self._esc_registered = False
+                if not self._esc_registered:
+                    return
+            if not getattr(self, "double_escape_on", False):
+                try:
+                    self.double_escape_on = bool(set_double_escape_enabled(True))
+                except Exception:
+                    self.double_escape_on = False
+        elif getattr(self, "double_escape_on", False):
+            try:
+                set_double_escape_enabled(False)
+            except Exception:
+                pass
+            self.double_escape_on = False
 
     def double_escape(self):
         """Every Escape from any app; two close together stop every running turn, through the same stop as the
