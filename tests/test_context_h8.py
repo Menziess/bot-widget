@@ -400,6 +400,54 @@ class TestToolsUsedSet(unittest.TestCase):
         self.assertIn("vault_list", {spec["function"]["name"] for spec in tools.specs()})
 
 
+class TestToolListInStablePrefix(unittest.TestCase):
+    """The tool-name line rides in the cacheable prefix while the tool set is unchanged,
+    and moves to the per-turn tail when the set changes."""
+
+    def _store(self):
+        folder = tempfile.mkdtemp()
+        self.addCleanup(shutil.rmtree, folder, True)
+        store = SessionStore(folder)
+        store.add("user", "What is 2+2?")
+        store.add("bot", "4.")
+        os.environ.pop("HARNESS_MEMORY_DIR", None)
+        return store
+
+    def test_tool_list_in_stable_prefix_when_no_change(self):
+        """Two consecutive turns with the same tool set share byte-identical cache-marked
+        prefix text, including the Available tools line."""
+        store = self._store()
+        specs = Tools().specs()
+        line = "Available tools: " + ", ".join(sorted(s["function"]["name"] for s in specs))
+        first = build(store, "Bench", model_window=8192, tools=specs)
+        second = build(store, "Bench", model_window=8192, tools=specs)
+        self.assertIn(line, "\n".join(m.get("content", "") for m in first))
+        self.assertIn(line, "\n".join(m.get("content", "") for m in second))
+        cached_first = [m for m in first if m.get("cache")]
+        cached_second = [m for m in second if m.get("cache")]
+        self.assertEqual(cached_first, cached_second,
+                         "the cacheable prefix must be byte-identical when the tool set is unchanged")
+        self.assertIn(line, "\n".join(m.get("content", "") for m in cached_first))
+
+    def test_tool_list_moves_to_tail_when_tools_change(self):
+        """Hiding a tool puts the new line in the tail; the previous line stays in the cacheable
+        prefix, so the cacheable part does not move."""
+        store = self._store()
+        first = build(store, "Bench", model_window=8192, tools=Tools().specs())
+        tools = Tools()
+        tools.hide(["browser_tabs"])
+        second = build(store, "Bench", model_window=8192, tools=tools.specs())
+        line = "Available tools: " + ", ".join(sorted(s["function"]["name"] for s in tools.specs()))
+        self.assertNotIn("browser_tabs", line)
+        self.assertIn(line, "\n".join(m.get("content", "") for m in second))
+        self.assertNotIn(line, "\n".join(m.get("content", "") for m in second if m.get("cache")),
+                         "a changed tool list must not enter the cacheable prefix")
+        self.assertIn("Available tools:", "\n".join(m.get("content", "") for m in first if m.get("cache")))
+        self.assertEqual([m for m in first if m.get("cache")],
+                         [m for m in second if m.get("cache")],
+                         "the cacheable prefix must not move when the tool set changes")
+
+
 class TestToolSpecOrderStable(unittest.TestCase):
     """Tool specs come out shared-tools-first, then by name, so registration order cannot move
     the prompt-cache prefix and two turns share their shared specs as a common prefix."""

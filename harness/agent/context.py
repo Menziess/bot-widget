@@ -481,6 +481,24 @@ def meter(store, bot: str, size: int = 0, model=None, workspace: str | None = No
     return used, size or fallback
 
 
+# The tool-name set of the last build per store folder. A repeated set rides in the stable prefix;
+# a changed set keeps the previous line in the prefix (so the cacheable part does not move) and
+# puts only the new line in the per-turn tail. The full specs still travel in the request's tools
+# array on every request: a stateless request knows a tool only from that array.
+_LAST_TOOL_NAMES: dict[str, tuple[str, ...]] = {}
+
+
+def _tool_names(tools: list[dict] | None) -> tuple[str, ...]:
+    """The sorted, de-duplicated names of the specs *tools* carries."""
+    names = set()
+    for spec in tools or []:
+        if isinstance(spec, dict):
+            name = (spec.get("function") or {}).get("name") or spec.get("name")
+            if name:
+                names.add(str(name))
+    return tuple(sorted(names))
+
+
 def build(store, bot: str, model_window: int = 0, model=None, workspace: str | None = None,
           tools: list[dict] | None = None) -> list[dict]:
     """The messages to send: stable prefix, volatile runtime block, kept turns, then the per-turn tail.
@@ -491,6 +509,10 @@ def build(store, bot: str, model_window: int = 0, model=None, workspace: str | N
     cacheable part. `fill_conversation` appends the newest turns the budget holds. An earlier
     tool call stays a native assistant tool_calls message and a role=tool result; it is not
     folded into the next user line. `add_tail` appends the reminder after the cache boundary.
+
+    The tool names ride as one line in the prefix. When the set changes, the previous line stays
+    in the prefix and only the new line goes to the tail, as a user message, so the cacheable part
+    and the system block do not move on a hide or trim.
 
     When a workspace is set, its rules file (AGENTS.md / CLAUDE.md / .clinerules) rides in the
     prefix. Pinned content is never evicted; older turns without a summary are kept as a
@@ -504,12 +526,23 @@ def build(store, bot: str, model_window: int = 0, model=None, workspace: str | N
     except Exception:
         pass  # a store without the table must not break the turn, as in add_tail
     budget = _budget_chars(model_window)
+    names = _tool_names(tools)
+    key = getattr(store, "folder", "") or str(id(store))
+    previous = _LAST_TOOL_NAMES.get(key)
+    prefix_names = names if previous is None or previous == names else previous
+    tail_names = names if previous is not None and previous != names else ()
     messages = build_prefix(store, bot, model=model, workspace=workspace, model_window=model_window)
+    if prefix_names:
+        messages.append({"role": "system", "text": "Available tools: " + ", ".join(prefix_names)})
     if model is not None:
         messages.append({"role": "system", "text": volatile_runtime_facts(), "cache": False})
     messages = fill_conversation(store, messages, budget, model_window, tools)
     tail_start = len(messages)
     add_tail(store, messages, budget, model_window)
+    if tail_names:
+        messages.append({"role": "user", "text": "Available tools: " + ", ".join(tail_names)})
+    if names:
+        _LAST_TOOL_NAMES[key] = names
 
     # Instructions, summary and pinned facts are system messages; only the stored turns are a
     # conversation. Sent as assistant text they read as the bot contradicting itself.

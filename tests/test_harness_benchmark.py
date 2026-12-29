@@ -124,7 +124,7 @@ class TestRunAll(unittest.IsolatedAsyncioTestCase):
         report = await benchmark.run_all()
         self.assertEqual(report["suite"], "h2")
         self.assertEqual(report["mode"], "scripted")
-        self.assertEqual(len(report["tasks"]), 8)
+        self.assertEqual(len(report["tasks"]), 9)
         self.assertIn("summary", report)
         summary = report["summary"]
         self.assertIsInstance(summary["passed"], int)
@@ -142,6 +142,7 @@ class TestRunAll(unittest.IsolatedAsyncioTestCase):
         self.assertTrue(by_id["many_tool_calls"])
         self.assertTrue(by_id["tool_specs_trim"])
         self.assertTrue(by_id["tool_specs_domain_trim"])
+        self.assertTrue(by_id["tool_list_cache_share"])
 
     async def test_run_all_reports_cached_tokens(self):
         """The scripted tasks read the agent's usage line, so the cached column is non-zero.
@@ -178,7 +179,7 @@ class TestCLI(unittest.TestCase):
             with open(path) as fh:
                 report = json.load(fh)
             self.assertEqual(report["suite"], "h2")
-            self.assertEqual(len(report["tasks"]), 8)
+            self.assertEqual(len(report["tasks"]), 9)
             self.assertIn("summary", report)
         finally:
             os.unlink(path)
