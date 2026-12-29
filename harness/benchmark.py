@@ -14,6 +14,8 @@ H  tool_specs_domain_trim – a file turn after a browser turn pays for neither 
 I  tool_list_cache_share – the cached share of the prefix stays whole while the tool list
                              is stable and when a tool is hidden, then drops once the new list
                              settles into the prefix.
+J  tool_search_defer_loading – deferred tools are names only until ToolSearch loads a full
+                             schema, and the first request pays fewer tool tokens than the full set.
 
 Run
 ---
@@ -497,6 +499,61 @@ async def task_tool_list_cache_share():
         shutil.rmtree(folder, True)
 
 
+async def task_tool_search_defer_loading():
+    """I: deferred tools cost a name only until ToolSearch loads their full schema.
+
+    The first request of a deferred turn carries core tools in full, the non-essential tools as
+    name-only stubs (defer_loading, no parameters) plus ToolSearch, so its estimated tool tokens
+    are below the full set's. A scripted ToolSearch for git then promotes git_status: the next
+    request carries its full schema, while the first one did not.
+    """
+    folder = tempfile.mkdtemp()
+    try:
+        # Without deferral, through the same agent, so both turns carry the same agent tools.
+        baseline_model = ScriptModel([
+            [("text", "The git tools."),
+             ("usage", {"prompt_tokens": 10, "completion_tokens": 5,
+                        "prompt_tokens_details": {"cached_tokens": 2}})],
+        ])
+        baseline_agent = LeanAgent("Bench", baseline_model, folder=folder,
+                                   tools=Tools("", workspace=folder))
+        baseline_session = (await baseline_agent.new_session(".")).session_id
+        await _run_turn(baseline_agent, baseline_session, "Which tools can check repository history?")
+        baseline_tokens = estimate(json.dumps(baseline_model.tool_seen[0]))
+
+        def search_step(stop):
+            yield ("tool_calls", [{"id": "s1", "function": {"name": "ToolSearch",
+                              "arguments": json.dumps({"query": "git"})}}])
+            yield ("usage", {"prompt_tokens": 20, "completion_tokens": 5,
+                             "prompt_tokens_details": {"cached_tokens": 5}})
+
+        model = ScriptModel([
+            search_step,
+            [("text", "Found the git tools."),
+             ("usage", {"prompt_tokens": 25, "completion_tokens": 8,
+                        "prompt_tokens_details": {"cached_tokens": 6}})],
+        ])
+        agent = LeanAgent("Bench", model, folder=folder,
+                          tools=Tools("", workspace=folder, defer_tools=True))
+        session = (await agent.new_session(".")).session_id
+        answer, path_steps = await _run_turn(agent, session, "Which tools can check repository history?")
+        first = {spec["function"]["name"]: spec for spec in model.tool_seen[0]}
+        second = {spec["function"]["name"]: spec for spec in model.tool_seen[1]}
+        deferred_tokens = estimate(json.dumps(model.tool_seen[0]))
+        ok = ("ToolSearch" in first and "read_file" in first
+              and first["git_status"]["function"].get("defer_loading") is True
+              and not first["git_status"]["function"]["parameters"].get("properties")
+              and "defer_loading" not in first["read_file"]["function"]
+              and bool(second["git_status"]["function"]["parameters"].get("properties"))
+              and deferred_tokens < baseline_tokens)
+        return {"ok": ok, "answer": answer, "path_steps": path_steps,
+                "reason": "" if ok else f"deferral failed: first={sorted(first)} second={sorted(second)} "
+                                        f"deferred {deferred_tokens} vs baseline {baseline_tokens}",
+                **_usage_of(folder)}
+    finally:
+        shutil.rmtree(folder, True)
+
+
 # ── Summary computation ────────────────────────────────────────────────
 
 def _median(values):
@@ -537,6 +594,7 @@ TASKS = [
     ("tool_specs_trim", task_tool_specs_trim),
     ("tool_specs_domain_trim", task_tool_specs_domain_trim),
     ("tool_list_cache_share", task_tool_list_cache_share),
+    ("tool_search_defer_loading", task_tool_search_defer_loading),
 ]
 
 
