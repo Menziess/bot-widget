@@ -1681,8 +1681,9 @@ class FaceWindow(MarkedShow, QWidget):
             self.react("error")
         if chat.get("resend") and not self._working and chat["resend"] != getattr(self, "_resend_shown", ""):
             # A parse failure kept the message: put it back in the field to resend without retyping.
-            self._resend_shown = chat["resend"]
+            # Mark it shown only when it actually went in: a draft already typed must not eat the resend.
             if not self.bubble._entry.text():
+                self._resend_shown = chat["resend"]
                 self.bubble.type_text(chat["resend"])
         self._place_thinking()
         if getattr(self, "_screenshot_active", False):

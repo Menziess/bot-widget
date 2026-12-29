@@ -257,7 +257,8 @@ class ChatCompletions:
                         parse_retries += 1
                         continue
                     raise _parse_failure(request_id) if parse_retry else ParseError(
-                        f"The model server failed: {detail}", request_id=request_id) from error
+                        f"The model server failed: {redact(detail, self.api_key)[:300]}",
+                        request_id=request_id) from error
                 if tried or not self._drop_rejected(error):
                     raise http_error(error, self.api_key) from error
                 tried = True
