@@ -242,6 +242,7 @@ class AcpLink:
         self.messages = []
         self.stopped = False
         self.failed = ""
+        self._resend = ""  # the message a parse-failed turn answered, kept for resend
         # Read by the face; guarded by the lock because the agent's thread writes them.
         self._lock = threading.Lock()
         self._activity = ""
@@ -323,6 +324,7 @@ class AcpLink:
             if self._sending:
                 return False, "still answering the last message"
             self._sending = True
+            self._resend = ""
             self._halted = self._live = False
             self._note = ""
             self.failed = ""
@@ -372,6 +374,7 @@ class AcpLink:
             busy = self._running()
             activity = "" if self._halted else self._activity
             return {"messages": messages, "activity": SELF_EDIT_NOTE if self.self_editing else activity, "failed": self.failed,
+                    "resend": self._resend,
                     "turn": busy, "approvals": self._approval_rows(),
                     "live": self._live and busy,
                     "waking": busy and (self._waking or activity.startswith("Waking")),
@@ -519,7 +522,7 @@ class AcpLink:
             self._clear_session_store()
             with self._lock:
                 self.messages, self._history = [], []
-                self._activity = self._thought = self._note = self._context = self.failed = ""
+                self._activity = self._thought = self._note = self._context = self.failed = self._resend = ""
                 self._sending = self._said = self._followup = self._interrupted = self.stopped = False
                 self._pending_text = []
                 self._jobs = 0
@@ -599,6 +602,7 @@ class AcpLink:
             # A failed turn's line must not linger under a later successful answer.
             self.failed = ""
             self._note = ""
+            self._resend = turn.resend if turn.parse_failure else ""
             if self.messages and self.messages[-1]["role"] == "bot":
                 self.messages[-1]["text"] = collapse_repeats(self.messages[-1]["text"])
             if turn.error:

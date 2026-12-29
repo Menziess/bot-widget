@@ -767,7 +767,7 @@ class AcpFace(unittest.TestCase):
             self.assertIsNone(window.grok)
             self.assertIsNone(window.hermes)
             self.assertEqual(window._latest(), {"messages": [], "activity": "", "failed": "", "turn": False, "approvals": [],
-                                              "tool": "", "live": False, "waking": False})
+                                              "tool": "", "live": False, "waking": False, "resend": ""})
 
 
 class LoopClosed(unittest.TestCase):
