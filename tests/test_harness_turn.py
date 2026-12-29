@@ -55,11 +55,13 @@ class test_review_guard(unittest.TestCase):
         self.assertEqual(Governor().review(plain, step("Done, the bug is fixed.")).code, REVIEW_NUDGE)
         self.assertIsNone(Governor().review(warned, step("Context budget warning: older turns were trimmed to fit.")))
 
-    def test_the_guard_reads_only_the_last_200_chars(self):
+    def test_the_guard_reads_the_whole_message_not_just_the_last_200_chars(self):
+        said = "Done. " + ("padding " * 30)
+        self.assertIsNotNone(ReviewGuard().review(turn(called={"edit"}, unchecked=False), step(said)))
         said = ("padding " * 30) + "Done."
         self.assertIsNotNone(ReviewGuard().review(turn(called={"edit"}, unchecked=False), step(said)))
         said = "Done. " + ("padding " * 30)
-        self.assertIsNone(ReviewGuard().review(turn(called={"edit"}, unchecked=False), step(said)))
+        self.assertIsNotNone(ReviewGuard().review(turn(called={"edit"}, unchecked=False), step(said)))
 
 
 if __name__ == "__main__":

@@ -21,7 +21,7 @@ CLOSING_500 = ("The file is written, the tests pass, it is done and executed. " 
 
 class SingleScan(unittest.TestCase):
     def test_every_closing_claim_is_read_in_one_scan(self):
-        from harness.agent import turn as turn_module
+        from harness.agent import obligations as obligations_module
 
         class CountingScan:
             def __init__(self, real):
@@ -31,13 +31,13 @@ class SingleScan(unittest.TestCase):
                 self.scans += 1
                 return self.real.finditer(text)
 
-        original = turn_module.CLOSING
+        original = obligations_module.CLOSING
         counting = CountingScan(original)
-        turn_module.CLOSING = counting
+        obligations_module.CLOSING = counting
         try:
             nudge = Governor().review(turn(), step(CLOSING_500))
         finally:
-            turn_module.CLOSING = original
+            obligations_module.CLOSING = original
         self.assertIsNotNone(nudge, "the closing message claims work")
         self.assertEqual(counting.scans, 1, "one scan of the closing text for every claim")
 
