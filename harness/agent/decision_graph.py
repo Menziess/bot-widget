@@ -1,13 +1,15 @@
 """Decision graph: repeated tool-result -> next-call patterns, replayed without a model call.
 
-Learned only from stored session messages (bot calls followed by tool results). A transition
-counts when the predecessor's result was a success and the next call is the first call of the
-next model step, so replaying it replaces exactly one model decision. An edge is keyed by
-the predecessor's result text as well, so a changed result does not replay the old next call.
-An edge is replayed only after it was seen twice, its arguments are fully literal, and the
-next tool does not write; anything else goes back to the model. Replay goes through the
-normal tool path, so permissions and approvals still apply to writing tools (which are never
-replayed).
+Learned only from stored session messages (bot calls followed by tool results), the loop log.
+A transition counts when the predecessor's result was a success and the next call is the first
+call of the next model step, so replaying it replaces exactly one model decision. An edge is
+keyed by the predecessor's result text as well, so a changed result does not replay the old
+next call. An edge is replayed only after it was seen twice, its arguments are fully literal,
+the next tool does not write, and its check passes: a ``path`` argument must still name an
+existing file (``read_file``, ``diff``) or directory (``list_dir``, ``search``, ``find_files``,
+``git_*``) in the workspace. A failed predecessor, including a shell command whose tests
+failed (stored as a failure), never passes. Anything else goes back to the model. Replay goes
+through the normal tool path, so permissions and approvals still apply.
 """
 
 import hashlib
@@ -42,6 +44,24 @@ def _result_key(text: str) -> str:
 
 def _ok(text: str) -> bool:
     return bool((text or "").strip()) and not text.startswith(_FAILED)
+
+
+_FILE_PATH_TOOLS = {"read_file", "diff"}  # `path` must still name an existing file
+_DIR_PATH_TOOLS = {"list_dir", "search", "find_files", "git_status", "git_log", "git_diff"}
+
+
+def _check(next_name: str, args: dict, workspace: str) -> bool:
+    """The compiled check for a replayed call: its `path` still exists. No workspace, no
+    check to resolve against, so the tool's own error goes to the model instead."""
+    if next_name not in _FILE_PATH_TOOLS | _DIR_PATH_TOOLS or not workspace:
+        return True
+    path = args.get("path")
+    if not isinstance(path, str) or not path:
+        return next_name in _DIR_PATH_TOOLS  # a directory tool defaults to the workspace itself
+    target = os.path.expanduser(path)
+    if not os.path.isabs(target):
+        target = os.path.join(workspace, target)
+    return os.path.isfile(target) if next_name in _FILE_PATH_TOOLS else os.path.isdir(target)
 
 
 def _literal(args: dict) -> bool:
@@ -108,7 +128,7 @@ class DecisionGraph:
         self.learn(messages[start:])
         self.seen = len(messages)
 
-    def lookup(self, prev_call: dict, result: str, allowed: set[str]) -> dict | None:
+    def lookup(self, prev_call: dict, result: str, allowed: set[str], workspace: str = "") -> dict | None:
         """A fresh call for the recorded next step, or None when the guard does not pass.
 
         Among valid edges for this predecessor and exact result, the most frequent successor wins.
@@ -121,7 +141,8 @@ class DecisionGraph:
             if count < MIN_COUNT or (prev_name, prev_args) != _key(*prev) or result_key != _result_key(result):
                 continue
             args = json.loads(next_args)
-            if next_name not in allowed or not _literal(args) or (next_name, next_args) == _key(*prev):
+            if next_name not in allowed or not _literal(args) or not _check(next_name, args, workspace) \
+                    or (next_name, next_args) == _key(*prev):
                 continue
             if best is None or count > best[0]:
                 best = (count, next_name, args)
