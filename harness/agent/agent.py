@@ -714,6 +714,7 @@ class LeanAgent:
                 self._checked = True
             messages = context.build(store, self.bot, model=self.model, workspace=self._workspace,
                                      tools=self.tools.specs(turn))
+            turn.budget_warning = store.get("warning")
             await self._usage(session_id, store)
             for _step in range(max_steps):
                 await self._drain_steers(session_id, store, messages)
@@ -729,7 +730,8 @@ class LeanAgent:
                         raise
                     retried = True
                     messages = context.build(store, self.bot, model=self.model, workspace=self._workspace,
-                                             tools=self.tools.specs(turn))
+                                            tools=self.tools.specs(turn))
+                    turn.budget_warning = store.get("warning")
                     continue
                 required = ""
                 cancelled = cancelled or step.cancelled
