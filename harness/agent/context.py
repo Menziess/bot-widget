@@ -536,6 +536,99 @@ def _tool_names(tools: list[dict] | None) -> tuple[str, ...]:
     return tuple(sorted(names))
 
 
+def _hard_cap_margin(window: int) -> int:
+    """Completion room reserved by the hard cap: the usual margin, capped at a quarter of the window,
+    so a tiny window still leaves room for a prompt."""
+    return min(_COMPLETION_MARGIN, window // 4) if window > 0 else _COMPLETION_MARGIN
+
+
+def _prompt_tokens(messages: list[dict], model=None) -> int:
+    """Estimated tokens of the pre-wire messages, counting tool-call JSON as `fit` does."""
+    total = 0
+    for message in messages:
+        text = message.get("text") or message.get("content") or ""
+        if text:
+            total += estimate(text, model)
+        if message.get("calls"):
+            total += estimate(message["calls"], model)
+    return total
+
+
+def _enforce_hard_cap(messages: list[dict], tail_start: int, model_window: int, model, store) -> None:
+    """Trim until prompt plus completion margin fits the window, and warn in the store.
+
+    Pinned prefix messages are never evicted. Older kept conversation goes first, then the
+    earlier-results tail is shortened, then long kept tool results. When the pinned prefix alone
+    still exceeds the window, the newest user turn stays and the warning says so.
+    """
+    window = _token_window(model_window)
+    if not window:
+        return
+    margin = _hard_cap_margin(window)
+    before = _prompt_tokens(messages, model)
+    if before + margin <= window:
+        try:
+            if store.get("warning"):
+                store.set("warning", "")
+        except Exception:
+            pass
+        return
+    dropped = 0
+    tail_count = len(messages) - tail_start  # deletions shift tail_start; the tail length does not move
+    # Drop oldest conversation, keeping the last user turn (and its answer) whole.
+    start = next((i for i, m in enumerate(messages[:tail_start]) if m["role"] != "system"), tail_start)
+    while _prompt_tokens(messages, model) + margin > window:
+        conv_end = len(messages) - tail_count
+        last_user = next((i for i in range(conv_end - 1, -1, -1)
+                         if messages[i]["role"] in ("user", "notice")), conv_end - 1)
+        if start >= last_user:
+            break
+        end = start + 1
+        if messages[start].get("calls"):
+            while end < conv_end and messages[end]["role"] == "tool":
+                end += 1
+        del messages[start:end]
+        dropped += 1
+    # Shorten the earlier-results tail: it is newest first, so cutting from the end drops the oldest.
+    if _prompt_tokens(messages, model) + margin > window:
+        for index in range(len(messages) - tail_count, len(messages)):
+            message = messages[index]
+            text = message.get("text") or ""
+            if message.get("role") != "system" or not text.startswith("Earlier tool results"):
+                continue
+            header = text.splitlines()[0]
+            if len(text) <= len(header):
+                break
+            lo, hi = len(header), len(text)  # largest prefix length that fits; estimate grows with length
+            while lo < hi:
+                mid = (lo + hi + 1) // 2
+                message["text"] = text[:mid] + ("…" if mid < len(text) else "")
+                if _prompt_tokens(messages, model) + margin <= window:
+                    lo = mid
+                else:
+                    hi = mid - 1
+            message["text"] = text[:lo] + ("…" if lo < len(text) else "")
+            break
+    # Last resort: halve the longest kept tool result until the budget holds or none is left to shorten.
+    while _prompt_tokens(messages, model) + margin > window:
+        candidates = [m for m in messages[:len(messages) - tail_count]
+                      if m["role"] == "tool" and len(m.get("text") or "") > 40]
+        if not candidates:
+            break
+        longest = max(candidates, key=lambda m: len(m["text"]))
+        longest["text"] = longest["text"][:max(40, len(longest["text"]) // 2)] + "… (shortened to fit)"
+    after = _prompt_tokens(messages, model)
+    note = (f"Context budget exceeded: estimated {before} tokens before trimming, window {window} "
+            f"with {margin} reserved for the reply; trimmed {dropped} older message(s) and shortened "
+            f"results to an estimated {after} tokens.")
+    if after + margin > window:
+        note += " The pinned prefix alone still exceeds the window."
+    try:
+        store.set("warning", note)
+    except Exception:
+        pass
+
+
 def build(store, bot: str, model_window: int = 0, model=None, workspace: str | None = None,
           tools: list[dict] | None = None) -> list[dict]:
     """The messages to send: stable prefix, volatile runtime block, kept turns, then the per-turn tail.
@@ -577,6 +670,7 @@ def build(store, bot: str, model_window: int = 0, model=None, workspace: str | N
     add_tail(store, messages, budget, model_window)
     if tail_names:
         messages.append({"role": "user", "text": "Available tools: " + ", ".join(tail_names)})
+    _enforce_hard_cap(messages, tail_start, model_window, model, store)
     if names:
         # A build without tools (meter) must not clear the set: the next real build still
         # defers a change against it, as the previous build did.

@@ -47,6 +47,14 @@ class test_review_guard(unittest.TestCase):
         self.assertIsNone(ReviewGuard().review(turn(called={"edit"}, unchecked=False),
                                                step("Done.", "shell")))
 
+    def test_budget_warning_does_not_change_governor_decisions(self):
+        warned = turn(called={"edit"}, unchecked=False,
+                      budget_warning="Context budget exceeded: trimmed 3 older message(s).")
+        plain = turn(called={"edit"}, unchecked=False)
+        self.assertEqual(Governor().review(warned, step("Done, the bug is fixed.")).code, REVIEW_NUDGE)
+        self.assertEqual(Governor().review(plain, step("Done, the bug is fixed.")).code, REVIEW_NUDGE)
+        self.assertIsNone(Governor().review(warned, step("Context budget warning: older turns were trimmed to fit.")))
+
     def test_the_guard_reads_only_the_last_200_chars(self):
         said = ("padding " * 30) + "Done."
         self.assertIsNotNone(ReviewGuard().review(turn(called={"edit"}, unchecked=False), step(said)))

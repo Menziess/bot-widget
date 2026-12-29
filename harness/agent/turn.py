@@ -130,6 +130,7 @@ class Turn:
     tool_failed: bool = False  # the step before this one called tools, and every one failed
     earlier: tuple = ()  # the bot's earlier answers in this session, oldest first
     prior_user: str = ""  # the user message before this one, when there is one
+    budget_warning: str = ""  # store warning when build trimmed to fit; trimming is not an obligation
 
 
 def risky_output(result) -> bool:
