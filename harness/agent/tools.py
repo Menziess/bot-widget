@@ -11,6 +11,7 @@ import os
 import re
 import shutil
 import time
+from collections.abc import Callable
 from contextlib import AsyncExitStack
 
 TRASH = os.environ.get("HARNESS_TRASH") or os.path.expanduser("~/.local/share/botwidget/harness/trash")
@@ -165,6 +166,71 @@ class Tool:
     def spec(self) -> dict:
         return {"type": "function", "function": {"name": self.name, "description": self.short_description,
                                                  "parameters": self.parameters}}
+
+
+class ToolRegistry:
+    """Lazy, cached tool-spec builders, shared by every tool source.
+
+    A factory is registered, not run: the Tool and its spec dict are built
+    on the first spec() or specs() call and cached. specs() returns the same
+    list object while nothing changed, so a turn that hides or adds nothing
+    keeps the prompt-cache prefix byte-identical, and each cached dict is
+    the same object across turns. hide() only filters the next specs()
+    call (callers re-hide every turn); it never drops a cached spec dict,
+    so unhiding restores the same dicts.
+    """
+
+    def __init__(self):
+        self._factories: dict[str, Callable[[], Tool]] = {}
+        self._tools: dict[str, Tool] = {}
+        self._specs: dict[str, dict] = {}
+        self._list: list[dict] | None = None
+        self.hidden: set[str] = set()
+
+    def register(self, name: str, factory: Tool | Callable[[], Tool]) -> None:
+        """Register a Tool or a callable returning one; nothing is built yet."""
+        self._factories[name] = (lambda tool=factory: tool) if isinstance(factory, Tool) else factory
+        self._tools.pop(name, None)
+        self._specs.pop(name, None)
+        self._list = None
+
+    def add(self, tool: Tool) -> None:
+        self.register(tool.name, tool)
+
+    def discard(self, name: str) -> None:
+        self._factories.pop(name, None)
+        self._tools.pop(name, None)
+        self._specs.pop(name, None)
+        self._list = None
+
+    def tool(self, name: str) -> Tool:
+        """The Tool for *name*, built once from its factory."""
+        if name not in self._tools:
+            self._tools[name] = self._factories[name]()
+        return self._tools[name]
+
+    def spec(self, name: str) -> dict:
+        """The cached spec dict for *name*, built on first use."""
+        if name not in self._specs:
+            self._specs[name] = self.tool(name).spec()
+        return self._specs[name]
+
+    def specs(self) -> list[dict]:
+        """All visible specs, sorted by name; the same list object while unchanged."""
+        if self._list is not None:
+            return self._list
+        self._list = [self.spec(name) for name in sorted(self._factories) if name not in self.hidden]
+        return self._list
+
+    def hide(self, patterns: list[str]) -> None:
+        """Hide the tools matching these names or globs, for this turn only.
+
+        An empty list shows everything again. Cached spec dicts are kept,
+        so hiding never rebuilds the list it filters.
+        """
+        self.hidden = {name for name in self._factories
+                       if any(fnmatch.fnmatchcase(name, pattern) for pattern in patterns)}
+        self._list = None
 
 
 def _path(raw) -> str:
@@ -623,10 +689,11 @@ class Tools:
         self._discovered = False  # the MCP server connected and its tools are registered
         self.mcp_names: set[str] = set()  # what that server published, for list_tools to report
         self.problems: list[str] = []
+        self.registry = ToolRegistry()  # lazy, cached spec dicts for every tool added
         # Always offer the builtins (read_file, list_dir, write_file) so the model
         # can always suggest file operations even when no workspace is configured.
         for tool in builtins():
-            self.tools[tool.name] = tool
+            self.add(tool)
 
     def _add_workspace_tools(self) -> None:
         """Add workspace-scoped tools if a workspace is set; they override the builtins."""
@@ -649,13 +716,13 @@ class Tools:
         """
         self._add_workspace_tools()
         if self.mcp_command and not self._discovered and "list_tools" not in self.tools:
-            self.tools["list_tools"] = Tool(
+            self.add(Tool(
                 "list_tools",
                 "More tools than the ones listed here exist on an MCP server, and they are not shown until you ask. "
                 "Call this when the task needs a capability the listed tools lack, or before you work around it with shell. "
                 "It connects that server and lists what it publishes, with what each tool does.",
                 {"type": "object", "properties": {}},
-                self._list_mcp_tools)
+                self._list_mcp_tools))
 
     async def discover(self) -> None:
         """Connect the MCP server once and register what it publishes."""
@@ -678,13 +745,12 @@ class Tools:
             await self.close()
             return
         self._discovered = True
-        self._specs = None  # the published tools change what the next turn is offered
         self.mcp_names = {published.name for published in listed.tools}
         for published in listed.tools:
-            self.tools[published.name] = Tool(
+            self.add(Tool(
                 published.name, published.description or "", published.input_schema or {"type": "object"},
                 self._caller(published.name, self._session),
-                writes=published.name not in self.read_only)
+                writes=published.name not in self.read_only))
 
     async def _list_mcp_tools(self, _arguments: dict) -> str:
         """What list_tools reports: the server's tools, or why it did not start."""
@@ -715,11 +781,13 @@ class Tools:
     def add(self, tool: Tool) -> None:
         """A tool that needs this session's store, such as pinning a fact."""
         self.tools[tool.name] = tool
+        self.registry.add(tool)  # spec dict is built lazily, on first specs()
         self._specs = None  # the set changed: the next request is built fresh
 
     def discard(self, name: str) -> None:
         """Drop one tool from the set, such as a skill ending between turns."""
         self.tools.pop(name, None)
+        self.registry.discard(name)
         self._specs = None
 
     def find(self, name: str) -> Tool | None:
@@ -776,7 +844,10 @@ class Tools:
                 continue
             if tool.name == "ask_bot" and not _offer_ask_bot(tool):
                 continue
-            visible.append(tool.spec())
+            try:
+                visible.append(self.registry.spec(tool.name))  # cached dict, built once
+            except KeyError:  # a tool placed in self.tools without add()
+                visible.append(tool.spec())
         return visible
 
     def mark_used(self, name: str) -> None:
@@ -795,8 +866,13 @@ class Tools:
         self._specs = None
 
     def hide(self, patterns: list[str]) -> None:
-        """Hide the tools that match these names or globs; an empty list shows everything again."""
-        self.hidden = {name for name in self.tools if any(fnmatch.fnmatchcase(name, pattern) for pattern in patterns)}
+        """Hide the tools that match these names or globs; an empty list shows everything again.
+
+        The caller re-hides every turn, so this filters only this turn;
+        the registry keeps every cached spec dict for the next turn.
+        """
+        self.registry.hide(patterns)
+        self.hidden = self.registry.hidden
         self._specs = None  # invalidate cache
 
     @staticmethod
