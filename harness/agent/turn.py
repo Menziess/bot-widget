@@ -126,9 +126,26 @@ class Turn:
     skill_on: bool = False
     called: set[str] = field(default_factory=set)
     unchecked: bool = False  # a file was changed and nothing has read it back or run it since
+    has_risky_output: bool = False  # a tool result reported an error, a missing thing, or a non-zero exit
     tool_failed: bool = False  # the step before this one called tools, and every one failed
     earlier: tuple = ()  # the bot's earlier answers in this session, oldest first
     prior_user: str = ""  # the user message before this one, when there is one
+
+
+def risky_output(result) -> bool:
+    """A tool result that may not have done what it claimed: an error or a missing thing, or a non-zero exit.
+
+    The exit code is read from the shapes the tools use ("shell failed (127)", "exit code 1",
+    "exit_code: 2"); a zero exit is a clean run, not a risk.
+    """
+    text = str(result)
+    if text.startswith("The tool failed"):
+        return True
+    if re.search(r"\b(?:errors?|not found)\b", text, re.IGNORECASE):
+        return True
+    return any(int(match.group(1)) != 0
+               for match in re.finditer(r"(?:failed \(|exit code[: ]+|exit_code[: ]+|exit[: ]+|returncode[: ]+)(\d+)",
+                                       text, re.IGNORECASE))
 
 
 def call_key(call: dict) -> str:
@@ -298,8 +315,9 @@ class EffectGuard(Guard):
 
 
 class ReceiptGuard(Guard):
-    """A change was made and nothing has read it back or run it since. The closing step needs a checker
-    receipt, not a claim: any wording, Dutch or English, trips this, where ClaimGuard only reads words."""
+    """A change was made and nothing has read it back or run it since, or a tool result was risky
+    and the closing text claims success. The closing step needs a checker receipt, not a claim:
+    for a change any wording trips this, where ClaimGuard only reads words."""
 
     name = "receipt"
     strength = 1  # an obligation: a change only a checker call discharges
@@ -308,8 +326,16 @@ class ReceiptGuard(Guard):
     def review(self, turn, step):
         if turn.skill_on or step.calls or step.text.strip().endswith("?"):
             return None
-        if not turn.unchecked:
+        if not turn.unchecked and not turn.has_risky_output:
             return None
+        if turn.tool_failed:  # FailedToolGuard owns a step where every tool failed
+            return None
+        if not turn.unchecked:
+            # A risky result only needs a check when the closing text claims success; owning
+            # the failure, or saying nothing about it, is already the answer.
+            if FAILURE_WORDS.search(step.text) or not re.search(rf"(?:{DONE_CLAIM}|{WRITE_CLAIM})",
+                                                                step.text, re.IGNORECASE):
+                return None
         tool = next((name for name in ("read_file", "search", "find_files", "list_dir", "shell", "shell_background")
                     if name in turn.offered), "")
         return Nudge(self.name, tool=tool)
@@ -456,7 +482,7 @@ class LoopDetector:
             reasons.append(LoopReason("repeat", name, repeats))
         elif repeats > 1 and self.stale >= STALE_STEPS:
             reasons.append(LoopReason("stale", name, STALE_STEPS))
-        if not step.calls or not all(str(result).startswith("The tool failed") for result in results):
+        if not step.calls or not all(risky_output(result) for result in results):
             self.kinds.clear()
         else:
             self.kinds.append("|".join(sorted({_kind(call) for call in step.calls})))
@@ -503,6 +529,10 @@ def _verdict(turn: Turn, governor: Governor, loop: LoopDetector, step: Step, res
     if step.cancelled:
         return Verdict("stop")
     if step.calls:
+        if any(risky_output(result) for result in results):
+            turn.has_risky_output = True
+        elif step.tool_names & CHECKERS and results:
+            turn.has_risky_output = False  # a checker that came back clean verified what was risky
         reasons = loop.check(step, results)
         if reasons:
             # A budget tripping is not automatically a dead end: the first time, nudge the model onto a

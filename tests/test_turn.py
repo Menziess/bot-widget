@@ -254,6 +254,12 @@ class Loops(unittest.TestCase):
         self.assertEqual([(r[0].kind, r[0].subject) if r else None for r in fired],
                          [None, None, ("failed", "shell ls")])
 
+    def test_risky_results_without_the_failed_prefix_count_as_failures(self):
+        loop = LoopDetector(3)
+        fired = [loop.check(self.shell_step(f"ls /x{n}"), ["error: file not found"]) for n in range(3)]
+        self.assertEqual([(r[0].kind, r[0].subject) if r else None for r in fired],
+                         [None, None, ("failed", "shell ls")])
+
     def test_a_success_or_another_program_breaks_the_failing_run(self):
         loop = LoopDetector(3)
         failed = ["The tool failed: no"]
@@ -316,6 +322,30 @@ class Receipt(unittest.TestCase):
         t = turn(called={"write_file"}, unchecked=True)
         self.assertEqual(governor.review(t, step("I changed it.")).code, "receipt")
         self.assertIsNone(governor.review(t, step("I changed it.")))
+
+    def test_a_risky_shell_result_needs_a_check(self):
+        nudge = Governor().review(turn(called={"shell"}, has_risky_output=True), step("Done, it is installed."))
+        self.assertEqual(nudge.code, "receipt")
+        self.assertEqual(nudge.tool, "shell", "the shell is the checker offered for a shell result")
+
+    def test_a_risky_result_with_no_success_claim_needs_no_check(self):
+        self.assertIsNone(Governor().review(turn(called={"read_file"}, has_risky_output=True),
+                                            step("After the tools.")))
+        self.assertIsNone(Governor().review(turn(called={"read_file"}, has_risky_output=True),
+                                           step("The file was not found.")))
+
+    def test_a_shell_result_sets_has_risky_output_and_then_nudges(self):
+        t = turn(called={"shell"})
+        self.assertEqual(_verdict(t, Governor(), LoopDetector(), step("", "shell"),
+                                 ["exit code 1: package not found"]).action, "continue")
+        self.assertTrue(t.has_risky_output)
+        self.assertEqual(Governor().review(t, step("Done, it is installed.")).code, "receipt")
+        clean = turn(called={"shell"})
+        _verdict(clean, Governor(), LoopDetector(), step("", "shell"), ["exit code 0"])
+        self.assertFalse(clean.has_risky_output, "a zero exit is a clean run")
+        checked = turn(called={"shell"}, has_risky_output=True)
+        _verdict(checked, Governor(), LoopDetector(), step("", "read_file"), ["the file, as expected"])
+        self.assertFalse(checked.has_risky_output, "a clean checker result verifies the risky one")
 
     def test_no_verify_guard_is_left(self):
         from harness.agent import turn as turn_module
