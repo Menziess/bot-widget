@@ -124,14 +124,14 @@ class TestRunAll(unittest.IsolatedAsyncioTestCase):
         report = await benchmark.run_all()
         self.assertEqual(report["suite"], "h2")
         self.assertEqual(report["mode"], "scripted")
-        self.assertEqual(len(report["tasks"]), 9)
+        self.assertEqual(len(report["tasks"]), 10)
         self.assertIn("summary", report)
         summary = report["summary"]
         self.assertIsInstance(summary["passed"], int)
         self.assertIsInstance(summary["failed"], int)
 
     async def test_run_all_expected_ok_values(self):
-        """A through H all pass — H4 fixed compact_without_summary."""
+        """A through J all pass — H4 fixed compact_without_summary."""
         report = await benchmark.run_all()
         by_id = {t["id"]: t["ok"] for t in report["tasks"]}
         self.assertTrue(by_id["short_answer"])
@@ -143,6 +143,9 @@ class TestRunAll(unittest.IsolatedAsyncioTestCase):
         self.assertTrue(by_id["tool_specs_trim"])
         self.assertTrue(by_id["tool_specs_domain_trim"])
         self.assertTrue(by_id["tool_list_cache_share"])
+        self.assertTrue(by_id["tool_search_defer_loading"],
+                       "tool_search_defer_loading should keep ToolSearch on a named turn "
+                       "and promote a deferred tool with defer_loading cleared")
 
     async def test_run_all_reports_cached_tokens(self):
         """The scripted tasks read the agent's usage line, so the cached column is non-zero.
@@ -179,7 +182,7 @@ class TestCLI(unittest.TestCase):
             with open(path) as fh:
                 report = json.load(fh)
             self.assertEqual(report["suite"], "h2")
-            self.assertEqual(len(report["tasks"]), 9)
+            self.assertEqual(len(report["tasks"]), 10)
             self.assertIn("summary", report)
         finally:
             os.unlink(path)

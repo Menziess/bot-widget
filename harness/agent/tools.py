@@ -891,6 +891,13 @@ class Tools:
         if self.defer_tools and self._loaded:
             kept_names = {spec["function"]["name"] for spec in kept} | self._loaded
             kept = [spec for spec in full if spec["function"]["name"] in kept_names]
+        # A deferred stub is useless without the way to load it: keep ToolSearch
+        # whenever a stub is offered, however the turn was trimmed.
+        if self.defer_tools and any(self._is_deferred(spec["function"]["name"])
+                                   and spec["function"]["name"] not in self._loaded for spec in kept):
+            tool_search = next((spec for spec in full if spec["function"]["name"] == "ToolSearch"), None)
+            if tool_search is not None and tool_search not in kept:
+                kept.append(tool_search)
         # Within a turn the list only grows: it sits at the front of the prompt, and dropping a tool between two steps
         # makes a local model read the whole conversation again.
         self._offered |= {spec["function"]["name"] for spec in kept}
