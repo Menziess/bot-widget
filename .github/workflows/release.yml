@@ -2,7 +2,8 @@ name: release
 
 # Started by hand. With a version like v0.1.0 it builds the apps and, only when all of them build,
 # publishes them on GitHub Releases, which creates the tag. Without one it only builds.
-# The tests run here only when ci has not already passed for this commit.
+# The Linux and Windows tests run here only when ci has not already passed for this commit;
+# ci no longer includes macOS, so the macOS checks always run here, before the build and publish.
 # The website links to releases/latest/download/<fixed name>, so the names must not change.
 on:
   workflow_dispatch:
@@ -42,9 +43,15 @@ jobs:
     if: needs.check.outputs.tested != 'true'
     uses: ./.github/workflows/ci.yml
 
+  # Always, even when ci passed: a successful ci run on this commit now proves only Linux and
+  # Windows (and lint), so the macOS test suite and the real macOS install-script check gate the build.
+  macos:
+    needs: check
+    uses: ./.github/workflows/macos.yml
+
   build:
-    needs: [check, test]
-    if: ${{ !cancelled() && needs.check.result == 'success' && contains(fromJSON('["success", "skipped"]'), needs.test.result) }}
+    needs: [check, test, macos]
+    if: ${{ !cancelled() && needs.check.result == 'success' && contains(fromJSON('["success", "skipped"]'), needs.test.result) && needs.macos.result == 'success' }}
     strategy:
       fail-fast: false
       matrix:

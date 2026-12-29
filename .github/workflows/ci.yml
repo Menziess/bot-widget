@@ -19,18 +19,14 @@ jobs:
       - uses: astral-sh/ruff-action@v3
 
   # test_logic.py holds about half of the tests: it runs next to all the others, so a run takes the time of half.
-  # Not on macOS: GitHub often has no Mac runner free, so a run asks for as few of them as it can.
+  # No macOS here: GitHub often has no Mac runner free, so the macOS checks run only at release time
+  # (.github/workflows/macos.yml), called by the release workflow.
   test:
     strategy:
       fail-fast: false
       matrix:
-        os: [ubuntu-latest, macos-latest, windows-latest]
+        os: [ubuntu-latest, windows-latest]
         shard: [logic, rest]
-        exclude:
-          - os: macos-latest
-        include:
-          - os: macos-latest
-            shard: all
     runs-on: ${{ matrix.os }}
     name: test (${{ matrix.os }}, ${{ matrix.shard }})
     steps:
@@ -83,25 +79,8 @@ jobs:
       - name: Tests with stubbed tools
         run: sh packaging/test_install_macos.sh
 
-  # The same script for real on a Mac, against the latest release, into a throwaway home.
-  install-script-macos:
-    needs: changes
-    if: needs.changes.outputs.packaging == 'true'
-    runs-on: macos-latest
-    steps:
-      - uses: actions/checkout@v4
-      - name: Install the latest release
-        env:
-          GH_TOKEN: ${{ github.token }}
-        run: |
-          home="$(mktemp -d)"
-          # The tag comes from an authenticated call, so the anonymous API limit cannot make this flaky.
-          version="$(gh release view --repo "$GITHUB_REPOSITORY" --json tagName --jq .tagName)"
-          HOME="$home" BOTWIDGET_NO_OPEN=1 BOTWIDGET_VERSION="$version" sh packaging/install-macos.sh
-          test -d "$home/Applications/Bot Widget.app"
-          codesign --verify --deep --strict "$home/Applications/Bot Widget.app"
-
-  # The MSIX and the Mac install only run again when the packaging can have changed; a release builds it itself.
+  # The MSIX only runs again when the packaging can have changed; a release builds it itself.
+  # The real macOS install check runs at release time, in macos.yml, not here.
   changes:
     runs-on: ubuntu-latest
     outputs:

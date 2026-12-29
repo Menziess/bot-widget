@@ -439,7 +439,7 @@ gh workflow run release.yml --ref main -f version=v0.1.1
 
 - The tag is created when the release is published, so a failed build leaves no tag behind
 - Without a version the workflow only builds
-- The tests are skipped when the ci run of that commit has already passed
+- The Linux and Windows tests are skipped when the ci run of that commit has already passed; ci does not run on macOS, so the macOS test suite and the real macOS install-script check always run here first (`.github/workflows/macos.yml`), and the build waits for them
 - The version is read from the tag at build time, so there is no number to edit in the code
 - A build of a release reports exactly that number, a build between releases reports a dev number such as 0.1.2.dev3
 - The workflow stops if the number baked into the app is not the version
