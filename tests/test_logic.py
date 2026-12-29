@@ -1279,7 +1279,7 @@ class HiddenForAnUpdate(unittest.TestCase):
         from types import SimpleNamespace
         shown = []
         return SimpleNamespace(_updating=updating, _hidden_until=until, shown=shown,
-                               _hidden=[SimpleNamespace(show=lambda: shown.append(True))], _unhide=lambda: None)
+                               _hidden=[SimpleNamespace(show=lambda: shown.append(True))], _unhide=lambda *_: None)
 
     def test_stays_away_while_the_update_runs(self):
         me = self.put_away(True, time.monotonic() + 60)
@@ -2702,7 +2702,7 @@ class BubbleHover(unittest.TestCase):
         from PySide6.QtCore import Qt
         self.hover()
         entry = self.window.bubble._entry
-        entry.setText("x" * 70)
+        entry.setText("x" * (2 * entry.viewport().width() // entry.fontMetrics().horizontalAdvance("x")))
         self.app.processEvents()
         self.assertEqual(entry.verticalScrollBarPolicy(), Qt.ScrollBarAlwaysOff, "a wrapped long word grows the field")
         entry.setText("\n".join(["line"] * 8))
@@ -5436,7 +5436,8 @@ class BubbleHover(unittest.TestCase):
         bubble.show_blocks(conversation_blocks([{"role": "bot", "text": "Yes"}], "T"), "say", input=True)
         self.finish_growth()
         entry = bubble._entry
-        for _ in range(70):
+        # two lines in any font: a fixed count overflows the field with the wide glyphs of a CI runner
+        for _ in range(2 * entry.viewport().width() // entry.fontMetrics().horizontalAdvance("x")):
             QTest.keyClick(entry, Qt.Key_X)
             QApplication.processEvents()
         self.assertLessEqual(entry.cursorRect().bottom(), entry.viewport().height())

@@ -84,6 +84,7 @@ class PureSpeech(unittest.TestCase):
             with self.assertRaisesRegex(speech.SpeechError, "timed out"):
                 speech.transcribe_wav("/tmp/x.wav", executable="w", model=model.name, runner=slow)
 
+    @unittest.skipIf(os.name == "nt", "Windows has no process groups to signal")
     def test_recorder_stop_asks_the_group_to_finish(self):
         """Should SIGINT the recorder's group, not only the one process."""
         proc = mock.Mock()

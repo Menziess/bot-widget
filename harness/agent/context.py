@@ -959,7 +959,7 @@ def _tool_result_pool(store, budget: int, result_keep: int, used: int) -> tuple[
         stub = _short_result(item)
         if len(stub) <= pool:
             pool -= len(stub)
-        lines.append(stub)
+            lines.append(stub)
     for position, item in enumerate(item for item in newest_first if item.get("consumed", True)):
         shown = item["shown"]
         if position < result_keep:

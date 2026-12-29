@@ -171,6 +171,12 @@ class ToolResultPool(unittest.TestCase):
         text, _cost = context._tool_result_pool(store, budget=10000, result_keep=1, used=0)
         self.assertLess(text.index("(shortened)"), text.index("[read_file]\nnewest"))
 
+        # Unconsumed results past the pool are left out: a long session must not fill the window.
+        for _ in range(100):
+            store.add_tool_result("shell", "word " * 200, "word " * 200, consumed=False)
+        text, _cost = context._tool_result_pool(store, budget=10000, result_keep=1, used=0)
+        self.assertLess(len(text), 10000 * context.RESULT_SHARE * 1.1)
+
 
 if __name__ == "__main__":
     unittest.main()
