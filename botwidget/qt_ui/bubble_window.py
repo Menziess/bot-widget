@@ -1508,9 +1508,11 @@ class BubbleWindow(QWidget):
         self.focus_entry()
         self._focus_from_hover = True
 
-    def shows(self, kind: str, text: str, input: bool) -> bool:
-        """Is exactly this already showing in the bubble? Then nothing needs to be redrawn."""
-        return self.kind == kind and self.full_text == text and self._input == input and self.isVisible()
+    def shows(self, kind: str, text: str, input: bool, busy: bool | None = None) -> bool:
+        """Is exactly this already showing in the bubble? Then nothing needs to be redrawn. busy=None ignores the
+        loading border; otherwise a turn starting or ending counts as a change."""
+        return self.kind == kind and self.full_text == text and self._input == input and self.isVisible() \
+            and (busy is None or bool(self._busy_lines) == busy)
 
     def _show_scrollbar(self, on: bool) -> None:
         """The handle shows while the pointer is on the bubble. :hover alone waits for a mouse move, which a pointer
@@ -2069,7 +2071,10 @@ class BubbleWindow(QWidget):
             self._toggling = False
 
     def _content_key(self, blocks: list, kind: str, input: bool, links: list | None) -> tuple:
-        return (kind, block_text(blocks), input, tuple(links or []), self._height_cap(), self._more_open)
+        # block_text drops the busy marker, so the key must say whether one is present: a turn starting or
+        # ending changes only that, and the same words must still be laid out again to start or stop the light.
+        return (kind, block_text(blocks), input, tuple(links or []), self._height_cap(), self._more_open,
+                any(block.get("kind") == "busy" for block in blocks))
 
     def prepare(self, blocks: list, kind: str = "say", input: bool = True) -> bool:
         """Lay out a closed bubble in advance: the text, the glass and the shadow, for the spot it will open at. Showing
@@ -2176,9 +2181,13 @@ class BubbleWindow(QWidget):
         restyle = kind != self.kind
         self.kind = kind
         self._geom = self._parts()
-        if self._busy_lines and not self._busy_on:
-            self._busy_on = True
-            self._busy.start()
+        if self._busy_lines:
+            if not self._busy_on:
+                self._busy_on = True
+                self._busy.start()
+        else:
+            self._busy_on = False
+            self._busy.stop()
         # same_think skips a fresh open. A longer thought still grows the cloud that is already there.
         if silent:
             pass
