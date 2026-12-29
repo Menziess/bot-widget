@@ -400,8 +400,8 @@ class TestToolsUsedSet(unittest.TestCase):
 
 
 class TestToolSpecOrderStable(unittest.TestCase):
-    """Tool specs come out sorted by name, so registration order cannot move the
-    prompt-cache prefix."""
+    """Tool specs come out shared-tools-first, then by name, so registration order cannot move
+    the prompt-cache prefix and two turns share their shared specs as a common prefix."""
 
     def _reversed_tools(self) -> Tools:
         tools = Tools()
@@ -412,8 +412,11 @@ class TestToolSpecOrderStable(unittest.TestCase):
         """Should return the same byte-identical spec list from either registration order."""
         first = Tools().specs()
         second = self._reversed_tools().specs()
+        shared = {"shell", "read_file", "write_file", "edit", "list_dir", "search",
+                  "find_files", "list_tools"}
         names = [spec["function"]["name"] for spec in first]
-        self.assertEqual(names, sorted(names))
+        self.assertEqual(names, sorted(names, key=lambda name: (name not in shared, name)),
+                         "shared tools first, then by name")
         self.assertEqual(json.dumps(first), json.dumps(second))
 
     def test_swapping_tools_between_builds_does_not_move_the_prefix(self):

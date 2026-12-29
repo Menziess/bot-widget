@@ -50,6 +50,34 @@ class SpecTurnTrim(unittest.TestCase):
         self.assertNotIn("computer_click", offered, "the turn says nothing about the desktop")
         self.assertLess(len(offered), len(full), "the request carries fewer specs than the full set")
 
+    def test_a_domain_hint_keeps_its_whole_family(self):
+        """Should keep every browser tool on a Chrome hint, and every computer tool on a screen hint,
+        even though neither word names most of those tools."""
+        trimmed = Tools().specs(Turn(user_text="Read the Chrome tab", offered=set()))
+        offered = names(trimmed)
+        self.assertTrue({"browser_tabs", "browser_read", "browser_act"} <= offered)
+        self.assertNotIn("computer_click", offered, "a browser hint does not bring the desktop tools")
+        trimmed = Tools().specs(Turn(user_text="Click on the screen", offered=set()))
+        offered = names(trimmed)
+        self.assertTrue({"computer_click", "computer_type", "computer_window"} <= offered)
+        self.assertNotIn("browser_tabs", offered, "a screen hint does not bring the browser tools")
+
+    def test_a_file_question_keeps_no_browser_or_desktop_tool(self):
+        """Should trim a file question to the file tools: no browser or computer spec is paid for."""
+        offered = names(Tools().specs(Turn(user_text="What is in the file?", offered=set())))
+        self.assertIn("read_file", offered)
+        self.assertFalse(any(name.startswith(("browser_", "computer_")) for name in offered))
+
+    def test_shared_tools_lead_the_list(self):
+        """Should put the tools every trimmed turn shares first, so turns share them as a prefix."""
+        trimmed = Tools().specs(Turn(user_text="Read the Chrome tab", offered=set()))
+        names_ordered = [spec["function"]["name"] for spec in trimmed]
+        shared = [name for name in names_ordered if name in {"shell", "read_file", "write_file",
+                                                            "edit", "list_dir", "search", "find_files",
+                                                            "list_tools"}]
+        self.assertEqual(names_ordered[:len(shared)], shared,
+                         "the shared tools come first, in the same order on every turn")
+
     def test_specs_all_when_no_match(self):
         tools = Tools()
         full = names(tools.specs())

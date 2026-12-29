@@ -44,6 +44,9 @@ _RECENT_KEEP = 4
 # incidental word ("status" in a question about a ticket) once matched only git_status and left the bot
 # with no shell, and a shell that dropped after its first command left it calling edit three times.
 _CORE = {"shell", "read_file", "write_file", "edit", "list_dir", "search", "find_files"}
+# The tools every trimmed turn keeps, first in the list: two turns then share every
+# shared spec as a common prefix, the longest the differing sets can have.
+_SHARED = _CORE | {"list_tools"}
 
 # Words shorter than this name no tool: "me", "run", "sh" are stopwords and filename fragments,
 # and a match on them once dropped shell from the turn that needed to run a command.
@@ -805,9 +808,11 @@ class Tools:
 
         With a turn the list is trimmed to what the turn's words need: a tool stays when one of the
         words of its name (four letters or more) appears in the user's message, or when the tool is
-        among the last used. A turn that names no tool, a skill, and a finished job's notice keep
-        every spec: a brief may need any tool, and a notice is not the user's words. The core tools always stay. Without a turn
-        the cached list is returned, so the steps of one turn carry the same tools.
+        among the last used, and a domain hint ("Chrome", "click", "screen") keeps its whole family
+        from the one shared hint table. A turn that names no tool, a skill, and a finished job's
+        notice keep every spec: a brief may need any tool, and a notice is not the user's words. The
+        shared tools always stay and go first, so two turns share every shared spec as a common
+        prefix. Without a turn the cached list is returned, so the steps of one turn carry the same tools.
         """
         if turn is not None:
             text = turn.user_text or ""
@@ -821,19 +826,27 @@ class Tools:
         named = [spec for spec in full
                  if not words or _words(spec["function"]["name"]) & words
                  or spec["function"]["name"] in self.recent]
-        # A tool already used brings its family (a word like "read" must not bring the whole browser): a task that opens an app goes on to press its buttons and look at its
-        # window, and with computer_open alone the model called it three times and gave up.
-        families = {_family(name) for name in self.recent}
-        kept = [spec for spec in full if spec in named or _family(spec["function"]["name"]) in families
-                or spec["function"]["name"] in _CORE | {"list_tools"}] if named else []
+        # The hint table names "accessibility" for the screen tools, but _family() puts
+        # accessibility and the computer_* tools in one family: a hint keeps that whole family.
+        hinted_families = {_family(family) for family, pattern in _TRIM_FAMILIES.items()
+                           if re.search(pattern, self.query or "", re.IGNORECASE)}
+        hinted = {name for name in _TRIMMED if _family(name) in hinted_families}
+        if not named and not hinted:
+            kept = full
+        else:
+            # A tool already used brings its family (a word like "read" must not bring the whole browser): a task that opens an app goes on to press its buttons and look at its
+            # window, and with computer_open alone the model called it three times and gave up.
+            families = {_family(name) for name in self.recent}
+            kept = [spec for spec in full if spec in named or _family(spec["function"]["name"]) in families
+                    or spec["function"]["name"] in hinted or spec["function"]["name"] in _SHARED]
         # Within a turn the list only grows: it sits at the front of the prompt, and dropping a tool between two steps
         # makes a local model read the whole conversation again.
-        self._offered |= {spec["function"]["name"] for spec in kept or full}
-        # Sort by name so the list is byte-identical regardless of registration order: the order
-        # is the prompt-cache prefix, and a re-registered tool must not move it.
+        self._offered |= {spec["function"]["name"] for spec in kept}
+        # Shared tools first, then the rest by name, so the list is byte-identical regardless of
+        # registration order and two turns share their shared specs as a prefix.
         self._specs = sorted(
             (spec for spec in full if spec["function"]["name"] in self._offered),
-            key=lambda spec: spec["function"]["name"])
+            key=lambda spec: (spec["function"]["name"] not in _SHARED, spec["function"]["name"]))
         return self._specs
 
     def _all_specs(self) -> list[dict]:

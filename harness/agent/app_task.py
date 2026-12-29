@@ -32,9 +32,11 @@ def desktop_tool(name: str) -> bool:
 
 
 def delegated(specs: list) -> list:
-    """The specs of the conversation: use_app in place of the desktop tools."""
-    kept = [spec for spec in specs if not desktop_tool(spec["function"]["name"])]
-    return sorted([*kept, SPEC], key=lambda spec: spec["function"]["name"])
+    """The specs of the conversation: use_app in place of the desktop tools.
+
+    The incoming order is kept (shared tools first): re-sorting would move the shared
+    prefix of the tools block for every turn that delegates."""
+    return [*([spec for spec in specs if not desktop_tool(spec["function"]["name"])]), SPEC]
 
 
 async def run(agent, session_id: str, store, task: str) -> str:

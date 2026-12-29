@@ -82,6 +82,40 @@ class CacheMarks(unittest.TestCase):
 class AgentTurn(unittest.IsolatedAsyncioTestCase):
     """The whole agent, not only the adapter: a turn through the Anthropic shape lands in usage.jsonl."""
 
+    async def test_file_then_browser_turn_share_the_shared_tool_prefix(self):
+        """Should trim the file turn's tools and keep the browser turn's, sharing every shared
+        tool spec as a common prefix of the tools block."""
+        server = FakeAnthropic()
+        self.addCleanup(server.close)
+        folder = tempfile.mkdtemp()
+        self.addCleanup(shutil.rmtree, folder, True)
+        client = AcpClient(sys.executable, "-m", "harness.agent", cwd=os.path.dirname(os.path.dirname(
+            os.path.abspath(__file__))),
+            env={"HARNESS_BOT": "T", "HARNESS_MODEL_PROVIDER": "anthropic", "HARNESS_MODEL": "claude-test",
+                 "HARNESS_MODEL_API_KEY": "sk-test", "HARNESS_MODEL_BASE_URL": server.base_url,
+                 "HARNESS_AGENT_DIR": folder})
+        async with client:
+            await client.start()
+            await client.prompt("What is in the file?")
+            await client.prompt("Read the Chrome tab and tell me its title")
+        self.assertEqual(len(server.requests), 2, "one request per turn")
+        first, second = server.requests
+        self.assertEqual(first["system"], second["system"], "the system block is byte-identical")
+        first_names = [tool["name"] for tool in first["tools"]]
+        second_names = [tool["name"] for tool in second["tools"]]
+        self.assertFalse(any(name.startswith(("browser_", "computer_")) for name in first_names),
+                         "the file turn carries no browser or computer spec")
+        self.assertIn("browser_tabs", second_names, "the browser turn carries the browser tools")
+        shared = [name for name in first_names if name in {"read_file", "write_file", "list_dir"}]
+        self.assertEqual(first_names[:len(shared)], second_names[:len(shared)],
+                         "the shared tools lead both lists, in the same order")
+        prefix = json.dumps(first["tools"], sort_keys=True)
+        other = json.dumps(second["tools"], sort_keys=True)
+        common = next((i for i in range(min(len(prefix), len(other))) if prefix[i] != other[i]), min(len(prefix), len(other)))
+        self.assertIn('"list_dir"', prefix[:common], "the common prefix covers the shared tools")
+        self.assertIn('"read_file"', prefix[:common])
+        self.assertIn('"write_file"', prefix[:common])
+
     async def test_two_turns_log_the_cache_read_the_provider_reported(self):
         server = FakeAnthropic()
         self.addCleanup(server.close)
