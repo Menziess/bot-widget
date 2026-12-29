@@ -117,16 +117,22 @@ class SessionStore:
 
     @_locked
     def stub_old_results(self, keep: int) -> int:
-        """Trim the *shown* of tool results older than the newest *keep* to RESULT_STUB characters,
-        so a later build shows a stub instead of the whole result. Returns how many were trimmed.
-        The complete answer stays in *full*, and the spill path stays as it is."""
-        rows = self.db.execute("select id, shown from tool_results order by id desc limit -1 offset ?",
-                               (keep,)).fetchall()
+        """Rewrite the *shown* of tool results older than the newest *keep* with the
+        token-aware stub from `context._short_result`, so a later build sees the tool
+        name, return type, original length and first sentence instead of a raw cut.
+        Returns how many were rewritten. The complete answer stays in *full*, and
+        the spill path stays as it is. A row already stubbed is left alone."""
+        rows = self.db.execute(
+            "select id, name, shown, path from tool_results order by id desc limit -1 offset ?",
+            (keep,)).fetchall()
         stubbed = 0
-        for row_id, shown in rows:
-            if len(shown) > context.RESULT_STUB:
+        for row_id, name, shown, path in rows:
+            if len(shown) <= context.RESULT_STUB:
+                continue
+            stub = context._short_result({"name": name, "shown": shown, "path": path})
+            if stub != shown:
                 self.db.execute("update tool_results set shown = ? where id = ?",
-                                (shown[:context.RESULT_STUB], row_id))
+                                (stub, row_id))
                 stubbed += 1
         if stubbed:
             self.db.commit()

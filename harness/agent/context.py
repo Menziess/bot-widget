@@ -383,6 +383,10 @@ def _short_result(item: dict) -> str:
     import re
 
     shown = item["shown"]
+    # Already stubbed by an earlier pass: its header already carries the original
+    # length, so re-stubbing would report the stub's length instead. Return it as is.
+    if re.match(rf"\[{re.escape(item['name'])}\] \(shortened\) \[\d+ chars\] \(return: (?:json|text)\)", shown):
+        return shown
     try:
         json.loads(shown.strip())
         kind = "json"
@@ -468,9 +472,9 @@ def build(store, bot: str, model_window: int = 0, model=None, workspace: str | N
     prefix. Pinned content is never evicted; older turns without a summary are kept as a
     background extract so nothing vanishes between turns.
     """
-    # Pre-build trim: rewrite tool results older than the keep into RESULT_STUB
+    # Pre-build trim: rewrite tool results older than the keep into token-aware
     # stubs in the DB itself, so the tail below (and meter(), which builds) counts
-    # stub sizes. Idempotent: once `shown` fits, the pass changes nothing.
+    # stub sizes. Idempotent: once `shown` is a stub, the pass changes nothing.
     try:
         store.stub_old_results(_adaptive_result_keep(model_window))
     except Exception:
