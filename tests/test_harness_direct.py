@@ -781,9 +781,7 @@ class DirectModels(unittest.TestCase):
         self.assertEqual(calls[0]["function"]["name"], "read_file")
         self.assertEqual(json.loads(calls[0]["function"]["arguments"]), {"path": "a"})
         self.assertTrue(seen[0]["stream"])
-        self.assertNotIn("tools", seen[0])
-        self.assertTrue(any(m.get("content", "").startswith("Tool definitions:")
-                            for m in seen[0]["messages"]))
+        self.assertIn("tools", seen[0])
         self.assertEqual(opened[0].status, 200)
 
     def test_complete_and_the_error_paths(self):

@@ -166,12 +166,7 @@ class RecordingModel(ScriptModel):
 
     def stream(self, messages, tools=None, stop=None, opened=None):
         self.sent.append(" || ".join(str(m.get("content")) for m in messages))
-        offered = set()
-        for message in messages:
-            if message.get("tool_defs") and message.get("content"):
-                offered.update(spec["function"]["name"]
-                                for spec in json.loads(message["content"].split("\n", 1)[1]))
-        self.offered.append(offered or {spec["function"]["name"] for spec in tools or []})
+        self.offered.append({spec["function"]["name"] for spec in tools or []})
         yield from super().stream(messages, tools=tools, stop=stop, opened=opened)
 
 

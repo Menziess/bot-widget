@@ -388,6 +388,8 @@ the normal KEEP/DROP gate:
 - **Stable cache prefix** (efficiency): keep the system prompt and tool definitions byte-identical at the front of
   every request to maximise prompt-cache hits; merge with the cache-tagging item where they overlap
   (https://x.com/_avichawla/status/2126972446658163129).
+  Keep the definitions in `payload.tools`: sent as a system message (015abf8, reverted 31 Dec 2026), llama.cpp
+  could not parse the model's tool calls. No live benchmark was run for the revert.
 - **Qwen4 harness adapter** (re-measure): when the Qwen4-35B-A3B OpenCode/Hermes adapter finetune is released,
   benchmark it as the local model in the harness against plain Qwen4 D, the PC default from 4 Dec 2026
   (https://x.com/yb2698/status/2128821591211679769). Waits for the release.

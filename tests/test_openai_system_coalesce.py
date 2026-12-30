@@ -50,16 +50,11 @@ def qwen_system_ok(messages: list[dict]) -> str:
 
 
 def _assert_qwen_ok(test, messages: list[dict]) -> None:
-    # Tool-definition system messages ride after the merged prompt by design
-    # (frozen per session, additions deferred); the Qwen one-system rule is
-    # checked on the prompt messages alone.
-    prompt = [message for message in messages
-              if not str(message.get("content", "")).startswith("Tool definitions:")]
-    test.assertEqual(qwen_system_ok(prompt).strip(), "ok")
-    systems = [index for index, message in enumerate(prompt) if message.get("role") == "system"]
+    test.assertEqual(qwen_system_ok(messages).strip(), "ok")
+    systems = [index for index, message in enumerate(messages) if message.get("role") == "system"]
     if systems:
         test.assertEqual(systems, [0])
-        test.assertEqual(prompt[0]["role"], "system")
+        test.assertEqual(messages[0]["role"], "system")
 
 
 class CoalesceSystem(unittest.TestCase):
@@ -141,10 +136,9 @@ FIXTURE = os.path.join(os.path.dirname(os.path.dirname(os.path.abspath(__file__)
 
 class TwoTurnPrefix(unittest.TestCase):
     """Two consecutive turns on the wire: the build emits several system messages (facts are a
-    second one), the recorded body of each turn carries one leading system message (the merged
-    prompt) followed by the tool definitions as a system message, the system content is identical
-    in both, and the second body starts with the whole first body — everything but the newest
-    user line is a cached prefix."""
+    second one), the recorded body of each turn carries exactly one leading system message, the
+    system content is identical in both, and the second body starts with the whole first body —
+    everything but the newest user line is a cached prefix."""
 
     def _two_turn_bodies(self):
         """One recorded body per turn, over real HTTP against FakeModel; the store grows between
@@ -172,19 +166,17 @@ class TwoTurnPrefix(unittest.TestCase):
         self.assertEqual(len(server.requests), 2, "one recorded body per turn")
         return server.requests
 
-    def test_each_turn_sends_a_leading_system_message_and_definitions(self):
-        """Should put the merged prompt first and the definitions as a system message after
-        it, in the recorded body of each turn, with no tools field."""
+    def test_each_turn_sends_one_leading_system_message(self):
+        """Should put exactly one system message, first, in the recorded body of each turn, with
+        the tools key ahead of messages."""
         first, second = self._two_turn_bodies()
-        self.assertEqual([message["role"] for message in first["messages"]],
-                         ["system", "system", "user"])
+        self.assertEqual([message["role"] for message in first["messages"]], ["system", "user"])
         self.assertEqual([message["role"] for message in second["messages"]],
-                         ["system", "system", "user", "assistant", "user"])
+                         ["system", "user", "assistant", "user"])
         for body in (first, second):
             _assert_qwen_ok(self, body["messages"])
-            self.assertNotIn("tools", body)
-            self.assertTrue(body["messages"][1]["content"].startswith("Tool definitions:"))
-            self.assertIn("read_file", body["messages"][1]["content"])
+            self.assertLess(list(body).index("tools"), list(body).index("messages"),
+                            "tools come first so the provider sees a stable prefix")
 
     def test_the_two_turns_share_the_same_system_prefix(self):
         """Should send the identical system content both times, and start the second body with
@@ -202,8 +194,7 @@ class TwoTurnPrefix(unittest.TestCase):
         first, second = fixture["bodies"]
         for body in (first, second):
             _assert_qwen_ok(self, body["messages"])
-            self.assertNotIn("tools", body)
-            self.assertTrue(body["messages"][1]["content"].startswith("Tool definitions:"))
+            self.assertLess(list(body).index("tools"), list(body).index("messages"))
         self.assertEqual(first["messages"][0]["content"], second["messages"][0]["content"])
         self.assertEqual(second["messages"][:len(first["messages"])], first["messages"])
         live = self._two_turn_bodies()

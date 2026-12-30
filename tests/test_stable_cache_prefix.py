@@ -37,19 +37,18 @@ class TestOpenAIRequestPrefix(unittest.TestCase):
         req = self.model._request(messages, stream=False, tools=tools)
         return json.loads(req.data)
 
-    def test_tools_arrive_as_a_system_message_not_a_tools_field(self):
-        """Tool definitions ride as a system message after the prefix, never as payload['tools']."""
+    def test_tools_come_first_in_the_request(self):
+        """When tools are present, the 'tools' key is the first thing in the JSON body."""
         messages = [
             {"role": "system", "content": "You are a bot."},
             {"role": "user", "content": "hi"},
         ]
         body = self._body(messages, tools=self.tools)
-        self.assertNotIn("tools", body)
-        self.assertEqual(body["messages"][0], {"role": "system", "content": "You are a bot."})
-        self.assertEqual(body["messages"][1]["role"], "system")
-        self.assertIn("read_file", body["messages"][1]["content"])
-        self.assertIn("write_file", body["messages"][1]["content"])
-        self.assertEqual(body["messages"][2], {"role": "user", "content": "hi"})
+        # In a JSON object the key order is preserved in Python 3.7+ and in json.dumps.
+        keys = list(body.keys())
+        self.assertIn("tools", keys)
+        # The tools key must appear before messages so the provider sees a stable prefix.
+        self.assertLess(keys.index("tools"), keys.index("messages"))
 
     def test_consecutive_requests_share_identical_prefix(self):
         """Two consecutive requests with the same tools and system text have the same prefix bytes."""
@@ -71,72 +70,6 @@ class TestOpenAIRequestPrefix(unittest.TestCase):
         reversed_tools = list(reversed(self.tools))
         req3 = self.model._request(messages, stream=False, tools=reversed_tools)
         self.assertNotEqual(req1.data, req3.data, "tool order affects the bytes")
-
-
-class TestFrozenToolDefinitions(unittest.TestCase):
-    """The agent freezes the tool list per session: a turn that adds a tool leaves the
-    system-prompt bytes alone and the new tool arrives as a system message after the
-    frozen definition message."""
-
-    def _agent(self):
-        folder = tempfile.mkdtemp()
-        self.addCleanup(shutil.rmtree, folder, True)
-        return LeanAgent("Ada", ChatCompletions("http://127.0.0.1:9/v1", "test-model"),
-                         folder=folder)
-
-    @staticmethod
-    def _spec(name):
-        return {"type": "function", "function": {"name": name, "description": name,
-                                                "parameters": {"type": "object"}}}
-
-    def test_a_new_tool_does_not_change_the_frozen_prefix(self):
-        agent = self._agent()
-        first = [{"role": "system", "content": "You are a bot."},
-                 {"role": "user", "content": "hi"}]
-        agent._ensure_tool_defs("s", first, [self._spec("read_file")])
-        second = [{"role": "system", "content": "You are a bot."},
-                  {"role": "user", "content": "again"}]
-        agent._ensure_tool_defs("s", second, [self._spec("read_file"), self._spec("write_file")])
-        self.assertEqual(first[0], second[0], "the system prompt bytes do not move")
-        self.assertEqual([m["role"] for m in first], ["system", "system", "user"])
-        self.assertEqual([m["role"] for m in second], ["system", "system", "system", "user"])
-        self.assertEqual(first[1]["content"], second[1]["content"],
-                         "the frozen definition message is byte-identical")
-        self.assertIn("read_file", second[1]["content"])
-        self.assertIn("write_file", second[2]["content"])
-        self.assertNotIn("read_file", second[2]["content"],
-                        "only the new tool arrives as a deferred definition")
-        # A fresh list re-sends the deferred definition: only the frozen message is
-        # per-session state, so a rebuild must not lose the tool added earlier.
-        third = [{"role": "system", "content": "You are a bot."},
-                 {"role": "user", "content": "once more"}]
-        agent._ensure_tool_defs("s", third, [self._spec("read_file"), self._spec("write_file")])
-        self.assertEqual([m["role"] for m in third], ["system", "system", "system", "user"])
-        self.assertEqual(third[1]["content"], first[1]["content"])
-        self.assertIn("write_file", third[2]["content"])
-        self.assertNotIn("read_file", third[2]["content"])
-        # Re-checking the same list adds nothing.
-        agent._ensure_tool_defs("s", third, [self._spec("read_file"), self._spec("write_file")])
-        self.assertEqual([m["role"] for m in third], ["system", "system", "system", "user"])
-
-    def test_a_second_use_app_run_resends_the_desktop_definitions(self):
-        """A fresh use_app list must carry the desktop definitions every time, not only
-        the first run: the frozen main list has use_app in place of them."""
-        agent = self._agent()
-        main = [{"role": "system", "content": "You are a bot."},
-                {"role": "user", "content": "hi"}]
-        agent._ensure_tool_defs("s", main, [self._spec("read_file"), self._spec("use_app")])
-        desktop = [self._spec("computer_press"), self._spec("accessibility")]
-        for task in ("open it", "open it again"):
-            messages = [{"role": "system", "content": "You carry out one task."},
-                        {"role": "user", "content": task}]
-            agent._ensure_tool_defs("s", messages, desktop)
-            self.assertEqual([m["role"] for m in messages], ["system", "system", "system", "user"])
-            self.assertEqual(messages[1]["content"], main[1]["content"],
-                             "the frozen main list stays byte-identical")
-            self.assertIn("computer_press", messages[2]["content"])
-            self.assertIn("accessibility", messages[2]["content"])
-            self.assertNotIn("use_app", messages[2]["content"])
 
 
 class TestAnthropicRequestPrefix(unittest.TestCase):

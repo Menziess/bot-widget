@@ -308,13 +308,7 @@ class RecordingModel(ScriptModel):
         self.tool_sets: list[set[str]] = []
 
     def stream(self, messages, tools=None, stop=None, opened=None, tool=""):
-        # Definitions ride as system messages now: read the offered names from them.
-        offered = []
-        for message in messages:
-            if message.get("tool_defs") and message.get("content"):
-                offered.extend(json.loads(message["content"].split("\n", 1)[1]))
-        self.tool_sets.append({spec["function"]["name"]
-                               for spec in (offered or list(tools or []))})
+        self.tool_sets.append({spec["function"]["name"] for spec in tools or []})
         yield from super().stream(messages, tools=tools, stop=stop, opened=opened, tool=tool)
 
 
@@ -473,12 +467,8 @@ class TestToolListInStablePrefix(unittest.TestCase):
         second_body = json.loads(chat._request(second, stream=False, tools=tools.specs()).data)
         self.assertEqual(first_body["messages"][0], second_body["messages"][0],
                          "the merged system message must not move on a hide")
-        self.assertNotIn("tools", second_body, "definitions ride as system messages, not payload.tools")
-        # Only the definition messages, not the merged prompt: its old
-        # "Available tools:" line keeps the previous set on purpose.
-        defs = "\n".join(m["content"] for m in second_body["messages"]
-                         if m.get("content", "").startswith("Tool definitions:"))
-        self.assertNotIn("browser_tabs", defs, "the hidden tool leaves the definition messages")
+        self.assertNotIn("browser_tabs",
+                         {spec["function"]["name"] for spec in second_body["tools"]})
         self.assertEqual(json.dumps(anthropic._body(first, stream=False, tools=Tools().specs())["system"]),
                          json.dumps(anthropic._body(second, stream=False, tools=tools.specs())["system"]),
                          "the Anthropic system blocks must not move on a hide")

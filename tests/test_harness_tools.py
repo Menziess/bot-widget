@@ -303,11 +303,7 @@ class Turns(unittest.IsolatedAsyncioTestCase):
         async with self.client(HARNESS_MCP_SERVER=MCP_SERVER) as client:
             await client.start()
             await client.prompt("Hello")
-        offered = set()
-        for message in self.model.requests[-1]["messages"]:
-            if str(message.get("content", "")).startswith("Tool definitions:"):
-                offered.update(spec["function"]["name"]
-                               for spec in json.loads(message["content"].split("\n", 1)[1]))
+        offered = {tool["function"]["name"] for tool in self.model.requests[-1]["tools"]}
         self.assertIn("list_tools", offered, "the minimal discovery tool is offered")
         self.assertNotIn("echo", offered)
         self.assertNotIn("write_note", offered)
@@ -318,11 +314,7 @@ class Turns(unittest.IsolatedAsyncioTestCase):
         async with self.client(HARNESS_MCP_SERVER=MCP_SERVER) as client:
             await client.start()
             await client.prompt("Open the browser tabs")
-        offered = set()
-        for message in self.model.requests[-1]["messages"]:
-            if str(message.get("content", "")).startswith("Tool definitions:"):
-                offered.update(spec["function"]["name"]
-                               for spec in json.loads(message["content"].split("\n", 1)[1]))
+        offered = {tool["function"]["name"] for tool in self.model.requests[-1]["tools"]}
         self.assertIn("list_tools", offered)
 
     async def test_list_tools_connects_the_server_and_offers_its_tools(self):
@@ -331,11 +323,7 @@ class Turns(unittest.IsolatedAsyncioTestCase):
         async with self.client(HARNESS_MCP_SERVER=MCP_SERVER) as client:
             await client.start()
             await client.prompt("What can the server do?")
-        offered = set()
-        for message in self.model.requests[-1]["messages"]:
-            if str(message.get("content", "")).startswith("Tool definitions:"):
-                offered.update(spec["function"]["name"]
-                               for spec in json.loads(message["content"].split("\n", 1)[1]))
+        offered = {tool["function"]["name"] for tool in self.model.requests[-1]["tools"]}
         self.assertIn("echo", offered)
         self.assertIn("write_note", offered)
         self.assertIn("echo", json.dumps(self.last_messages()), "the discovery result names the tools")
@@ -365,11 +353,7 @@ class Turns(unittest.IsolatedAsyncioTestCase):
         async with self.client() as client:
             await client.start()
             await client.prompt("Hello")
-        offered = set()
-        for message in self.model.requests[-1]["messages"]:
-            if str(message.get("content", "")).startswith("Tool definitions:"):
-                offered.update(spec["function"]["name"]
-                               for spec in json.loads(message["content"].split("\n", 1)[1]))
+        offered = {tool["function"]["name"] for tool in self.model.requests[-1]["tools"]}
         self.assertIn("pin_fact", offered)
         self.assertTrue({"read_file", "list_dir"} <= offered or "search" in offered)
 

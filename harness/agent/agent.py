@@ -45,7 +45,7 @@ from acp.schema import (
 
 from harness import RESUME_PROMPT, approvals
 from harness.agent import app_task, context, decision_graph, router
-from harness.agent.models import AnthropicMessages, ModelError, ParseError, tool_definitions_text
+from harness.agent.models import ModelError, ParseError
 from harness.agent.procs import CANCEL
 from harness.agent.store import SessionStore, agent_dir
 from harness.agent.tools import TOOL_OUTPUT, Tool, ToolError, Tools, repair_json
@@ -302,7 +302,6 @@ class LeanAgent:
         self._instant_last: dict = {}  # per session: the last instant action, for "again"
         self._prompt_cache: dict[str, tuple[str, str]] = {}  # per session: (prompt digest, last plain answer)
         self._governors: dict[str, Governor] = {}  # per session: guard limits, reset at each new prompt
-        self._frozen_tools: dict[str, list[dict]] = {}  # per session: the tool list frozen at first use
         self.router_classifier = None  # a callable text -> route name; None uses router.classify locally
         self._route = "main"  # the route of the turn in progress, for the usage line
         self._summary_task = None  # compaction from the previous turn, running in the background
@@ -802,7 +801,6 @@ class LeanAgent:
                 self._checked = True
             messages = context.build(store, self.bot, model=self.model, workspace=self._workspace,
                                      tools=self.tools.specs(turn))
-            self._ensure_tool_defs(session_id, messages, self._request_specs())
             if wake_note:
                 messages.append({"role": "user", "content": wake_note})
             turn.budget_warning = store.get("warning")
@@ -824,7 +822,6 @@ class LeanAgent:
                     and self._fold_oldest(store):
                 messages = context.build(store, self.bot, model=self.model, workspace=self._workspace,
                                          tools=self.tools.specs(turn))
-                self._ensure_tool_defs(session_id, messages, self._request_specs())
                 if wake_note:
                     messages.append({"role": "user", "content": wake_note})
                 turn.budget_warning = store.get("warning")
@@ -849,7 +846,6 @@ class LeanAgent:
                     retried = True
                     messages = context.build(store, self.bot, model=self.model, workspace=self._workspace,
                                             tools=self.tools.specs(turn))
-                    self._ensure_tool_defs(session_id, messages, self._request_specs())
                     turn.budget_warning = store.get("warning")
                     digest = self._prompt_digest(messages)
                     continue
@@ -2220,49 +2216,6 @@ class LeanAgent:
             return specs
         return app_task.delegated(specs)
 
-    def _ensure_tool_defs(self, session_id: str, messages: list[dict], specs: list[dict]) -> None:
-        """Put the tool definitions in `messages` as system messages, frozen per session.
-
-        The first call freezes the list: one system message before the conversation, rendered
-        once and re-inserted byte-identically on every later build. A spec that appears (or
-        changes) afterwards — a ToolSearch promotion, a skill tool — arrives as its own system
-        message after the frozen one, so the frozen prefix never moves. What the list already
-        carries is read back from the list itself, never a per-session flag, so a rebuilt list
-        (next turn, fold/condense, a second use_app run) re-sends the deferred definitions
-        instead of dropping them, while re-checking the same list adds nothing.
-        Anthropic keeps its own tools array, so it never gets definition messages.
-        """
-        if isinstance(self.model, AnthropicMessages):
-            return
-        frozen = self._frozen_tools.setdefault(session_id, copy.deepcopy(specs))
-        text = tool_definitions_text(frozen)
-        if not any(message.get("tool_defs") and message.get("content") == text for message in messages):
-            messages.insert(next((index for index, message in enumerate(messages)
-                                  if message.get("role") != "system"), len(messages)),
-                            {"role": "system", "tool_defs": True, "cache": True, "content": text})
-        present: dict[str, str] = {}
-        for message in messages:
-            if not message.get("tool_defs"):
-                continue
-            try:
-                parsed = json.loads(message["content"].partition("\n")[2])
-            except (KeyError, TypeError, ValueError):
-                continue
-            for spec in parsed:
-                name = (spec.get("function") or {}).get("name") or spec.get("name")
-                if name:
-                    present[str(name)] = json.dumps(spec, sort_keys=True, default=str)
-        missing = []
-        for spec in specs:
-            name = (spec.get("function") or {}).get("name") or spec.get("name")
-            if name and present.get(str(name)) != json.dumps(spec, sort_keys=True, default=str):
-                missing.append(spec)
-        if missing:
-            messages.insert(next((index for index, message in enumerate(messages)
-                                  if message.get("role") != "system"), len(messages)),
-                            {"role": "system", "tool_defs": True,
-                             "content": tool_definitions_text(missing)})
-
     def _delegates(self) -> bool:
         skill_on = any(name in self.tools.tools for name in SKILL_ENDINGS)
         return not skill_on and self.tools.find("computer_press") is not None
@@ -2286,17 +2239,10 @@ class LeanAgent:
                 offered = self._request_specs() if specs is None else specs
                 capped = context.cap_schemas(offered, getattr(self.model, "context_size", 0))
                 context.fit(messages, capped, getattr(self.model, "context_size", 0))
-                # OpenAI-compatible models get the definitions as system messages
-                # (frozen per session, new ones deferred) and no tools field;
-                # Anthropic keeps its tools array.
-                self._ensure_tool_defs(session_id, messages, offered)
                 self._last_request = copy.deepcopy(messages)  # the request about to be sent, verbatim
-                extra = {"tool": tool} if tool else {}
-                if isinstance(self.model, AnthropicMessages):
-                    extra["tools"] = capped
-                for event in self.model.stream(messages, stop=stop,
+                for event in self.model.stream(messages, tools=capped, stop=stop,
                                                opened=lambda reply: self._replies.__setitem__(session_id, reply),
-                                               **extra):
+                                               **({"tool": tool} if tool else {})):
                     loop.call_soon_threadsafe(queue.put_nowait, event)
             except ModelError as error:
                 loop.call_soon_threadsafe(queue.put_nowait, ("error", error))

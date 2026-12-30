@@ -522,10 +522,6 @@ class RequiredTool(unittest.TestCase):
         sent = json.loads(chat._request([{"role": "user", "content": "hi"}], True, self.TOOLS, "browser_tabs").data)
         self.assertEqual(sent["tool_choice"], {"type": "function", "function": {"name": "browser_tabs"}})
         self.assertNotIn("tool_choice", json.loads(chat._request([{"role": "user", "content": "hi"}], True, self.TOOLS).data))
-        # The agent path passes only the tool, definitions riding as messages: a named
-        # tool_choice with no tools array is rejected by strict endpoints.
-        self.assertNotIn("tool_choice",
-                         json.loads(chat._request([{"role": "user", "content": "hi"}], True, None, "browser_tabs").data))
         anthropic = AnthropicMessages("http://x", "m")
         self.assertEqual(anthropic._body([{"role": "user", "content": "hi"}], True, self.TOOLS, "browser_tabs")["tool_choice"],
                          {"type": "tool", "name": "browser_tabs"})
