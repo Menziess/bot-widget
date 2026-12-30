@@ -10,6 +10,7 @@ the window, or when the chat holds more than SUMMARY_AFTER messages.
 """
 
 import asyncio
+import copy
 import hashlib
 import inspect
 import json
@@ -248,6 +249,7 @@ class LeanAgent:
         self.router_classifier = None  # a callable text -> route name; None uses router.classify locally
         self._route = "main"  # the route of the turn in progress, for the usage line
         self._summary_task = None  # compaction from the previous turn, awaited before the next request
+        self._last_request = None  # the messages just sent, so a summary can extend them instead of re-prefilling
         self.conn = None
         self._cancelled: set[str] = set()
         self._turns: set[str] = set()  # a session with a turn running: only then does a cancel mean anything
@@ -1970,6 +1972,7 @@ class LeanAgent:
                 offered = self._request_specs() if specs is None else specs
                 capped = context.cap_schemas(offered, getattr(self.model, "context_size", 0))
                 context.fit(messages, capped, getattr(self.model, "context_size", 0))
+                self._last_request = copy.deepcopy(messages)  # the request about to be sent, verbatim
                 for event in self.model.stream(messages, tools=capped, stop=stop,
                                                opened=lambda reply: self._replies.__setitem__(session_id, reply),
                                                **({"tool": tool} if tool else {})):
@@ -2127,11 +2130,9 @@ class LeanAgent:
                 return
             # The messages this summary covers. A turn that lands while it runs must not move the mark.
             upto = store.count() - context.KEEP_TURNS * 2
-            text = "\n".join(f"{message['role']}: {message['text']}" for message in older)
             summary = await asyncio.to_thread(
                 self.model.complete,
-                [{"role": "system", "content": context.SUMMARY_PROMPT},
-                 {"role": "user", "content": (f"<previous-summary>\n{store.summary}\n</previous-summary>\n" if store.summary else "") + text}])
+                context.summary_request(self._last_request, older, store.summary))
             while self._streaming:
                 await self._stream_idle.wait()
             if summary.strip():
@@ -2142,6 +2143,7 @@ class LeanAgent:
         except ModelError:
             if older and upto is not None:
                 try:
+                    text = "\n".join(f"{message['role']}: {message['text']}" for message in older)
                     self._deterministic_fold(store, older, upto, text)
                 except (OSError, sqlite3.OperationalError, sqlite3.ProgrammingError):
                     pass  # the session folder may already have been removed
