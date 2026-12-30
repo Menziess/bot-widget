@@ -314,26 +314,37 @@ class AcpLink:
 
         H8 block 5: a 👍 (thumbs up) is the user's way of saying "this is fine" — no model
         call, no turn. The message is recorded in the chat but the agent is never started.
+
+        While a turn (or a follow-up turn the agent started itself) runs, the message is
+        steered into it and read at the next model step instead of rejected: a caller that
+        cannot queue (the remote door) then reaches a bot that keeps waking on background
+        jobs. Only a stopped turn or an agent that has not started yet still refuses.
         """
+        steer_it = False
         with self._lock:
             # H8: 👍 is the user approving the last answer — no model call.
             if text.strip() == "\U0001f44d":
                 self.messages.append({"role": "user", "text": text, "ts": time.time()})
                 self._changed()
                 return True, ""
-            if self._sending:
+            if (self._sending or self._followup) and self._client is not None and not self._halted:
+                steer_it = True
+            elif self._sending or self._followup:
                 return False, "still answering the last message"
-            self._sending = True
-            self._resend = ""
-            self._halted = self._live = False
-            self._note = ""
-            self.failed = ""
-            self.messages.append({"role": "user", "text": text, "ts": time.time()})
-            self._said = False
-            # Off by default: the raw launch command stays out of the bubble unless asked for.
-            # Only a cold start wakes the agent; an agent that is up just starts thinking.
-            woken = f"Waking (target: {self.target})" if self.debug_launch else f"Waking {self._name}…"
-            self._activity = woken if self._client is None else ""
+            else:
+                self._sending = True
+                self._resend = ""
+                self._halted = self._live = False
+                self._note = ""
+                self.failed = ""
+                self.messages.append({"role": "user", "text": text, "ts": time.time()})
+                self._said = False
+                # Off by default: the raw launch command stays out of the bubble unless asked for.
+                # Only a cold start wakes the agent; an agent that is up just starts thinking.
+                woken = f"Waking (target: {self.target})" if self.debug_launch else f"Waking {self._name}…"
+                self._activity = woken if self._client is None else ""
+        if steer_it:
+            return self.steer(text)
         asyncio.run_coroutine_threadsafe(self._turn(text), self._loop)
         self._changed()
         return True, ""
@@ -341,8 +352,8 @@ class AcpLink:
     def steer(self, text: str) -> tuple[bool, str]:
         """Play a queued message into the running turn instead of waiting for it to end.
 
-        Unlike send, this is accepted while a turn runs: the agent reads it at its next
-        model step. With no turn running it is just a send.
+        The agent reads it at its next model step. With no turn running it is just a send.
+        (send delegates here while a turn runs, so remote callers get the same behaviour.)
         """
         with self._lock:
             running = self._sending or self._followup

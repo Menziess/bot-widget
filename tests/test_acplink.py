@@ -571,8 +571,8 @@ class AcpTurns(unittest.TestCase):
         self.assertEqual((link.messages[-1]["role"], link.messages[-1]["text"]), ("user", "Steer me"))
         self.assertIsInstance(link.messages[-1]["ts"], (int, float))
         ok, why = link.send("again")
-        self.assertFalse(ok)
-        self.assertIn("still answering", why, "a plain send still waits, only steer goes in")
+        self.assertTrue(ok, f"a plain send steers into the running turn instead of being rejected: {why}")
+        self.assertEqual(asked[-1], ("steer", {"text": "again"}))
         link._sending = False
         link._client = None
 
@@ -601,8 +601,46 @@ class AcpTurns(unittest.TestCase):
             self.assertEqual(link.steer("Hello"), (True, ""))
         send.assert_called_once_with("Hello")
 
+    def test_send_during_a_followup_turn_steers_instead_of_starting_a_second_turn(self):
+        """Should steer a send into a follow-up turn (background job), not reject it or prompt twice."""
+        link = self.link()
+        self.assertTrue(wait_for(lambda: not link.active()))
+        asked = []
+
+        class Stub:
+            async def ask(self, method, params):
+                asked.append((method, params))
+                return {}
+
+            async def prompt(self, text):  # pragma: no cover - a second turn must never start
+                raise AssertionError("a second prompt while a follow-up runs")
+
+        link._client = Stub()
+        link._followup = True
+        ok, error = link.send("while the job wakes")
+        self.assertTrue(ok, error)
+        self.assertEqual(asked, [("steer", {"text": "while the job wakes"})])
+        self.assertEqual(link.messages[-1]["text"], "while the job wakes")
+        link._followup = False
+        link._client = None
+
+    def test_send_while_stopped_or_not_yet_started_still_refuses(self):
+        """Should refuse a send into a stopped turn, and while the agent has not started yet."""
+        link = self.link()
+        self.assertTrue(wait_for(lambda: not link.active()))
+        link._sending = True
+        link._halted = True
+        link._client = object()  # steering is possible, but a stopped turn takes none
+        self.assertFalse(link.send("too late")[0], "a stopped turn takes no steering")
+        link._halted = False
+        link._client = None
+        ok, why = link.send("not yet")
+        self.assertFalse(ok)
+        self.assertIn("still answering", why)
+        link._sending = False
+
     def test_a_second_send_waits_and_a_silent_turn_says_nothing_came_back(self):
-        """Should refuse a send while one is running, and say so when a turn ends with no words."""
+        """Should refuse a send while the agent has not started yet, and say so when a turn ends with no words."""
         import asyncio
 
         from harness.acp_client import Turn, Update
@@ -616,6 +654,7 @@ class AcpTurns(unittest.TestCase):
         link.resume()
         self.assertEqual(link.note(), "")
         link._sending = True
+        link._client = None  # the agent is still starting, so there is nothing to steer into
         ok, why = link.send("again")
         self.assertFalse(ok)
         self.assertIn("still answering", why)
