@@ -344,12 +344,12 @@ class AcpLink:
                 woken = f"Waking (target: {self.target})" if self.debug_launch else f"Waking {self._name}…"
                 self._activity = woken if self._client is None else ""
         if steer_it:
-            return self.steer(text)  # a wake steered into a running turn is just a message: no job listing
+            return self.steer(text, wake=wake)
         asyncio.run_coroutine_threadsafe(self._turn(text, wake=wake), self._loop)
         self._changed()
         return True, ""
 
-    def steer(self, text: str) -> tuple[bool, str]:
+    def steer(self, text: str, wake: bool = False) -> tuple[bool, str]:
         """Play a queued message into the running turn instead of waiting for it to end.
 
         The agent reads it at its next model step. With no turn running it is just a send.
@@ -361,11 +361,11 @@ class AcpLink:
             if running and client is None:
                 return False, "the agent is not running"
         if not running:
-            return self.send(text)
+            return self.send(text, wake=wake)
         # Wait for the agent's ack: only then is the message in the chat, so a lost
         # steer reports False instead of looking delivered.
         try:
-            result = asyncio.run_coroutine_threadsafe(self._steer(client, text), self._loop).result(30)
+            result = asyncio.run_coroutine_threadsafe(self._steer(client, text, wake=wake), self._loop).result(30)
         except Exception as error:
             return False, f"{type(error).__name__}: {error}"
         if isinstance(result, dict) and result.get("error"):
@@ -375,8 +375,8 @@ class AcpLink:
         self._changed()
         return True, ""
 
-    async def _steer(self, client, text: str) -> dict:
-        return await client.ask("steer", {"text": text})
+    async def _steer(self, client, text: str, wake: bool = False) -> dict:
+        return await client.ask("steer", {"text": text, **({"wake": True} if wake else {})})
 
     def chat(self) -> dict:
         """The conversation so far, one line of activity, and any approval that waits."""

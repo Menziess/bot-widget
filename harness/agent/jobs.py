@@ -324,10 +324,12 @@ class JobRunner:
             stop(job.pid)
 
     def cancel(self, session_id: str, job_id: str) -> str:
+        # No session check: a reset gives a new session id, and wake_listing lists every job of
+        # this agent, so a job listed on a wake must be cancellable from the new session too.
         job_id = str(job_id or "").strip()
         with self._lock:
             job = self.jobs.get(job_id)
-        if job is None or job.session_id != session_id:
+        if job is None:
             raise ToolError(f"no such job {job_id}")
         if job.status != "running":
             return f"{job_id} already {job.status}."

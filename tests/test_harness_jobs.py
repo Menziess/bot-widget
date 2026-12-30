@@ -287,6 +287,13 @@ class Jobs(unittest.TestCase):
         self.assertIsNotNone(self.runner.jobs["j1"].proc.poll())
         self.assertTrue(wait_until(lambda: self.done), "a cancelled job is still delivered")
 
+    def test_a_job_started_before_a_reset_can_be_cancelled_from_the_new_session(self):
+        """Should stop a pre-reset job from a different session id, as a reset gives a new one."""
+        self.runner.start("s1", py("import time; time.sleep(30)"))
+        self.assertIn("Cancelled", self.runner.cancel("s2", "j1"))
+        self.assertTrue(wait_until(lambda: self.runner.jobs["j1"].status != "running"))
+        self.assertEqual(self.runner.jobs["j1"].status, "cancelled")
+
     def test_the_still_running_line_shows_how_long_the_job_has_run(self):
         self.runner.start("s1", py("import time; time.sleep(30)"))
         self.runner.jobs["j1"].started = time.monotonic() - 125
@@ -547,12 +554,13 @@ class AgentJobs(unittest.IsolatedAsyncioTestCase):
         before.shutdown()
         model = RecordingModel([[("text", "woke")], [("text", "plain")]])
         agent = self.agent(model)
-        await agent.prompt("s1", [Block("wake")], wake=True)
+        # A reset gives a new session id: the wake arrives under "s2", not the job's "s1".
+        await agent.prompt("s2", [Block("wake")], wake=True)
         self.assertIn("Background jobs still running at this wake", model.seen[-1])
         self.assertIn("j1", model.seen[-1])
         self.assertIn("(running ", model.seen[-1])
         self.assertIn("hanging", model.seen[-1])
-        await agent.prompt("s1", [Block("hello")])
+        await agent.prompt("s2", [Block("hello")])
         self.assertNotIn("Background jobs still running at this wake", model.seen[-1])
 
     @unittest.skipIf(os.name == "nt", "process groups and sh are POSIX")
