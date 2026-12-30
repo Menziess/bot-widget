@@ -6,7 +6,6 @@ import os
 import shutil
 import tempfile
 import unittest
-from unittest import mock
 
 from acp.schema import AgentMessageChunk, TextContentBlock
 
@@ -100,8 +99,7 @@ class Steps(unittest.IsolatedAsyncioTestCase):
         agent.on_connect(conn)
         opened = await agent.new_session(cwd=folder)
         agent._summary_task = asyncio.ensure_future(summary())
-        with mock.patch("harness.agent.context.SUMMARY_WAIT_S", 0.05):
-            await agent.prompt(opened.session_id, [TextContentBlock(type="text", text="go")])
+        await agent.prompt(opened.session_id, [TextContentBlock(type="text", text="go")])
         text = on_screen(u for _s, u in conn.updates)
         # The retry must not wait for the summary (a real summary waits on _stream_idle, set only
         # in the answer's finally): it goes at once, and the summary finishes afterwards.

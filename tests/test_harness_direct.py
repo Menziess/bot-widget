@@ -338,12 +338,11 @@ class DirectAgent(unittest.IsolatedAsyncioTestCase):
             await asyncio.sleep(0.01)
         self.assertIn(("summary", False), order)
         self.assertNotIn(("summary", True), order)
-        with mock.patch("harness.agent.context.SUMMARY_WAIT_S", 0.05):
-            started = time.monotonic()
-            second = asyncio.create_task(agent.prompt(session, [Block("two")]))
-            deadline = time.monotonic() + 2
-            while time.monotonic() < deadline and not agent._streaming:
-                await asyncio.sleep(0.01)
+        started = time.monotonic()
+        second = asyncio.create_task(agent.prompt(session, [Block("two")]))
+        deadline = time.monotonic() + 2
+        while time.monotonic() < deadline and not agent._streaming:
+            await asyncio.sleep(0.01)
         self.assertTrue(agent._streaming)
         self.assertLess(time.monotonic() - started, 2)
         self.assertEqual(store.summary, "")
@@ -378,16 +377,16 @@ class DirectAgent(unittest.IsolatedAsyncioTestCase):
         await agent.prompt(session, [Block("one")])
         await agent._summary_task
         self.assertEqual(store.summary, "notes")
-        with mock.patch("harness.agent.context.SUMMARY_WAIT_S", 5):
-            started = time.monotonic()
-            result = await agent.prompt(session, [Block("two")])
+        started = time.monotonic()
+        result = await agent.prompt(session, [Block("two")])
         self.assertEqual(result.stop_reason, "end_turn")
         self.assertLess(time.monotonic() - started, 2)
         blob = " ".join(message.get("content") or "" for message in sent[-1])
         self.assertIn("notes", blob)
 
     async def test_compaction_never_runs_while_an_answer_streams(self):
-        """Should finish folding older turns before the next answer streams, never during it."""
+        """The summary model call never runs while an answer streams, and the next send does
+        not wait for it: it streams from the last stored summary, and the fold lands after."""
         gate = threading.Event()
         order = []
         agent_box = []
@@ -425,13 +424,15 @@ class DirectAgent(unittest.IsolatedAsyncioTestCase):
         self.assertIn(("summary", False), order)
         second = asyncio.create_task(agent.prompt(session, [Block("two")]))
         await asyncio.sleep(0.15)
-        self.assertEqual([item for item in order if item[0] == "stream"], [("stream", True)])
+        # The second answer streams while the summary is still gated: no wait for it.
+        self.assertEqual([item for item in order if item[0] == "stream"],
+                          [("stream", True), ("stream", True)])
+        self.assertEqual(store.summary, "")
         gate.set()
         result = await asyncio.wait_for(second, timeout=3)
         self.assertEqual(result.stop_reason, "end_turn")
-        summary_at = order.index(("summary", False))
-        second_stream = order.index(("stream", True), summary_at)
-        self.assertGreater(second_stream, summary_at)
+        await asyncio.wait_for(agent._summary_task, timeout=3)
+        self.assertTrue(store.summary)
         kinds = []
         for _sid, update in conn.updates:
             name = getattr(update, "session_update", "")
@@ -439,10 +440,11 @@ class DirectAgent(unittest.IsolatedAsyncioTestCase):
                 kinds.append("text")
             elif name == "usage_update" and (getattr(update, "field_meta", None) or {}).get("compacted"):
                 kinds.append("compacted")
-        self.assertEqual(kinds[:3], ["text", "compacted", "text"])
+        self.assertEqual(kinds[:3], ["text", "text", "compacted"])
 
     async def test_a_slow_summary_does_not_block_the_next_send_past_the_timeout(self):
-        """Should send once SUMMARY_WAIT_S passes, keep the summary off the streaming answer, and apply it before a later turn."""
+        """Should send at once while the summary is still running, keep the summary off the
+        streaming answer, and apply it before a later turn."""
         summary_gate = threading.Event()
         release_stream = threading.Event()
         returned = threading.Event()
@@ -489,10 +491,9 @@ class DirectAgent(unittest.IsolatedAsyncioTestCase):
                        if getattr(update, "session_update", "") == "usage_update"
                        and (getattr(update, "field_meta", None) or {}).get("compacted"))
 
-        with mock.patch("harness.agent.context.SUMMARY_WAIT_S", 0.05):
-            started = time.monotonic()
-            second = asyncio.create_task(agent.prompt(session, [Block("two")]))
-            saw_text = await asyncio.to_thread(text_seen.wait, 2)
+        started = time.monotonic()
+        second = asyncio.create_task(agent.prompt(session, [Block("two")]))
+        saw_text = await asyncio.to_thread(text_seen.wait, 2)
         self.assertTrue(saw_text)
         self.assertLess(time.monotonic() - started, 2)
         self.assertFalse(summary_gate.is_set())
