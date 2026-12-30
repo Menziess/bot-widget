@@ -39,6 +39,8 @@ import re
 import time
 import uuid
 
+from harness.agent.tokens import _score_tokens
+
 # ── Defaults ────────────────────────────────────────────────────────
 
 TOPIC_THRESHOLD = 0.15  # overlap score to reuse a topic
@@ -61,23 +63,11 @@ def _id() -> str:
     return uuid.uuid4().hex[:10]
 
 
-# ── Tokenisation ────────────────────────────────────────────────────
-
-def _tokenise(text: str) -> set[str]:
-    """Lowercase words; also keep CAPS-LIKE tokens as-is."""
-    words: set[str] = set()
-    caps: set[str] = set()
-    for word in re.findall(r"\b\w+\b", text.lower()):
-        if len(word) >= 2:
-            words.add(word)
-    for word in re.findall(r"\b[A-Z][A-Z0-9]+(?:-[A-Z0-9]+)+\b", text):
-        caps.add(word)
-    return words | caps
-
+# ── Overlap ────────────────────────────────────────────────────────
 
 def _shared(a: str, b: str) -> float:
     """How much of the shorter text's words the other one has too."""
-    ta, tb = _tokenise(a), _tokenise(b)
+    ta, tb = _score_tokens(a), _score_tokens(b)
     return len(ta & tb) / min(len(ta), len(tb)) if ta and tb else 0.0
 
 
@@ -96,8 +86,8 @@ def overlapping(entries: list[dict]) -> list[str]:
 
 def _overlap_score(a: str, b: str) -> float:
     """Jaccard-like overlap between two texts."""
-    ta = _tokenise(a)
-    tb = _tokenise(b)
+    ta = _score_tokens(a)
+    tb = _score_tokens(b)
     if not ta or not tb:
         return 0.0
     inter = len(ta & tb)
@@ -214,7 +204,7 @@ def retrieve_memories(query: str, top_k: int = RETRIEVE_TOP_K,
     Topics that match the query get a 2× boost. *everywhere* looks in every workspace's project memories too, which
     managing memories needs and a turn's own context does not.
     """
-    q_tokens = _tokenise(query)
+    q_tokens = _score_tokens(query)
     if not q_tokens:
         return []
 
