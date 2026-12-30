@@ -74,7 +74,7 @@ class ReadingTheSpill(_SpillEnv):
         ws = os.path.realpath(tempfile.mkdtemp())
         self.addCleanup(shutil.rmtree, ws, True)
         _shown, path = spill.spill("\n".join(f"line {i}" for i in range(1, 400)), "shell")
-        self.assertEqual(_ws_read(ws, path, 5, 2), "line 5\nline 6\n")
+        self.assertEqual(_ws_read(ws, path, 5, 2), "5: line 5\n6: line 6\n")
         self.assertTrue(is_read_only_command(ws, f"rg 'line 3' {path}"))
 
 
@@ -97,16 +97,16 @@ class AgentStubsLargeResults(_SpillEnv, unittest.IsolatedAsyncioTestCase):
         call = {"id": "r1", "function": {"name": "read_file", "arguments": json.dumps({"path": "big.txt"})}}
         shown = await agent._use_tool(opened.session_id, store, call)
         self.assertLess(len(shown), 1300)
-        self.assertTrue(shown.startswith("A") and shown.endswith("Z"))
+        self.assertTrue(shown.startswith("1: A") and shown.endswith("Z"))
         kept = store.tool_results()
         # The path is extra: a long macOS temp dir used to push the whole line past 120 and drop the head.
-        self.assertTrue(kept[0]["shown"].startswith("A"))
+        self.assertTrue(kept[0]["shown"].startswith("1: A"))
         self.assertTrue(kept[0]["shown"].endswith(kept[0]["path"]))
         self.assertLessEqual(len(kept[0]["shown"]) - len(kept[0]["path"]), 120)
         self.assertEqual(kept[0]["full"], kept[0]["shown"], "the full output is not carried into the store")
         self.assertTrue(os.path.exists(kept[0]["path"]))
         with open(kept[0]["path"]) as fh:
-            self.assertEqual(fh.read(), big)  # the whole output lives in the spill file
+            self.assertEqual(fh.read(), "1: " + big)  # the whole (numbered) output lives in the spill file
         # the next turn's request carries the stub, with the path to read the rest
         text = "\n".join(m["content"] for m in context.build(store, "sp"))
         self.assertIn(kept[0]["path"], text)
