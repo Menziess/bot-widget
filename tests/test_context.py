@@ -165,8 +165,8 @@ class _RemoteModel:
 
 
 class TailAnchoredRuntimeFacts(unittest.TestCase):
-    """Runtime facts (model, provider, host) ride in the tail before the reminder, so two
-    builds with different model facts share every message before the runtime facts."""
+    """Runtime facts (model, provider, host) ride in the trailing ledger before the
+    reminder, so two builds with different model facts share every message before it."""
 
     def setUp(self):
         self.dir = tempfile.mkdtemp()
@@ -177,26 +177,27 @@ class TailAnchoredRuntimeFacts(unittest.TestCase):
         self.store.add("bot", "hello")
         self.store.set("reminder", "Stay brief.")
 
-    def _before_facts(self, built):
+    def _before_ledger(self, built):
         return built[:next(i for i, message in enumerate(built)
-                          if message["content"].startswith("Runtime facts"))]
+                          if message["content"].startswith("Facts injected this request:"))]
 
     def test_prefix_before_facts_is_identical_when_model_facts_change(self):
-        """Should keep everything before the runtime facts byte-identical when only the model changes."""
+        """Should keep everything before the ledger byte-identical when only the model changes."""
         first = context.build(self.store, "Ada", model=_LocalModel())
         second = context.build(self.store, "Ada", model=_RemoteModel())
-        self.assertEqual(self._before_facts(first), self._before_facts(second))
+        self.assertEqual(self._before_ledger(first), self._before_ledger(second))
         self.assertIn("Model: local", "\n".join(m["content"] for m in first))
         self.assertIn("Model: anthropic/claude-sonnet-4", "\n".join(m["content"] for m in second))
 
     def test_runtime_facts_ride_before_the_reminder(self):
-        """Should put the facts block before the reminder, unmarked, never in the prefix."""
+        """Should put the facts in the trailing ledger before the reminder, unmarked, never in the prefix."""
         built = context.build(self.store, "Ada", model=_LocalModel())
-        reminder_at = next(i for i, m in enumerate(built) if m["content"] == "Stay brief.")
-        facts_at = next(i for i, m in enumerate(built) if m["content"].startswith("Runtime facts"))
-        self.assertLess(facts_at, reminder_at)
-        self.assertNotIn("cache", built[facts_at])
-        self.assertNotIn("Runtime facts", "\n".join(m["content"] for m in built[:facts_at]))
+        ledger = built[-1]
+        self.assertTrue(ledger["content"].startswith("Facts injected this request:"))
+        self.assertLess(ledger["content"].index("Runtime facts about this session"),
+                        ledger["content"].index("Stay brief."))
+        self.assertNotIn("cache", ledger)
+        self.assertNotIn("Runtime facts", "\n".join(m["content"] for m in built[:-1]))
         self.assertEqual(context.build_prefix(self.store, "Ada", model=_LocalModel()),
                          context.build_prefix(self.store, "Ada", model=_RemoteModel()))
 

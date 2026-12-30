@@ -686,25 +686,36 @@ def _enforce_hard_cap(messages: list[dict], tail_start: int, model_window: int, 
                 end += 1
         del messages[start:end]
         dropped += 1
-    # Shorten the earlier-results tail: it is newest first, so cutting from the end drops the oldest.
+    # Shorten the tool-results section of the ledger: it is newest first, so cutting
+    # from its end drops the oldest, and the sections after it (the reminder) stay.
     if _prompt_tokens(messages, model) + margin > window:
         for index in range(len(messages) - tail_count, len(messages)):
             message = messages[index]
             text = message.get("text") or ""
-            if message.get("role") != "system" or not text.startswith("Earlier tool results"):
+            if message.get("role") != "system" or not text.startswith(LEDGER_HEADER):
                 continue
-            header = text.splitlines()[0]
-            if len(text) <= len(header):
+            marker = "\n- Tool results:\n"
+            body_start = text.find(marker)
+            if body_start < 0:
                 break
-            lo, hi = len(header), len(text)  # largest prefix length that fits; estimate grows with length
+            body_start += len(marker)
+            body_end = text.find("\n- ", body_start)
+            if body_end < 0:
+                body_end = len(text)
+            section = text[body_start:body_end]
+            if not section:
+                break
+            lo, hi = 0, len(section)  # largest section prefix that fits; estimate grows with length
             while lo < hi:
                 mid = (lo + hi + 1) // 2
-                message["text"] = text[:mid] + ("…" if mid < len(text) else "")
+                message["text"] = (text[:body_start] + section[:mid]
+                                   + ("…" if mid < len(section) else "") + text[body_end:])
                 if _prompt_tokens(messages, model) + margin <= window:
                     lo = mid
                 else:
                     hi = mid - 1
-            message["text"] = text[:lo] + ("…" if lo < len(text) else "")
+            message["text"] = (text[:body_start] + section[:lo]
+                               + ("…" if lo < len(section) else "") + text[body_end:])
             break
     # Last resort: halve the longest kept tool result until the budget holds or none is left to shorten.
     while _prompt_tokens(messages, model) + margin > window:
@@ -778,9 +789,10 @@ def build(store, bot: str, model_window: int = 0, model=None, workspace: str | N
     cacheable part; the date rides on the newest user message. `fill_conversation` appends the
     newest turns the budget holds. An earlier tool call stays a native assistant tool_calls
     message and a role=tool result; it is not folded into the next user line. `add_tail`
-    appends the runtime facts (model, provider, location), then the earlier tool results,
-    then the reminder last, after the cache boundary, so a restart with a different model
-    never moves the prefix either, and only a reminder change moves the final block.
+    renders the per-request injected facts (runtime facts, skill, memory retrieval,
+    earlier tool results, reminder last) as one trailing ledger, after the cache
+    boundary, so a restart with a different model never moves the prefix either,
+    and only a reminder change moves the final block.
 
     The tool names ride as one line in the prefix. When the set changes, the previous line stays
     in the prefix and only the new line goes to the tail, as a user message, so the cacheable part
@@ -824,7 +836,8 @@ def build(store, bot: str, model_window: int = 0, model=None, workspace: str | N
     if tail_names:
         # Before add_tail, so the reminder stays the last message.
         messages.append({"role": "user", "text": "Available tools: " + ", ".join(tail_names)})
-    add_tail(store, messages, budget, model_window, model=model, fill_ratio_value=fill_ratio_value)
+    add_tail(store, messages, budget, model_window, model=model, fill_ratio_value=fill_ratio_value,
+             workspace=workspace)
     _enforce_hard_cap(messages, tail_start, model_window, model, store)
     if names:
         # A build without tools (meter) must not clear the set: the next real build still
@@ -875,12 +888,12 @@ def _answer_open_calls(messages: list[dict]) -> list[dict]:
 def build_prefix(store, bot: str, model=None, workspace: str | None = None,
                  model_window: int = 0) -> list[dict]:
     """The stable prefix as system messages: system text, job rules, workspace
-    rules, summary, facts, skill, background extract and memory retrieval.
+    rules, summary, facts, plan and background extract.
 
     Nothing here changes per turn, so the same store and bot give byte-identical output across
     turns — that is what makes a cached prefix possible. The first message is static text only,
-    so job rules ride in a later message. Runtime facts stay out: they change with the model,
-    so `add_tail` appends them after the cache boundary instead.
+    so job rules ride in a later message. Runtime facts, skill and memory retrieval stay out:
+    they change per request, so `add_tail` renders them in the trailing ledger instead.
     """
     import os
 
@@ -923,9 +936,6 @@ def build_prefix(store, bot: str, model=None, workspace: str | None = None,
     plan = store.get("plan")
     if plan:
         _push("Current plan:\n" + plan)
-    skill = store.get("skill")
-    if skill:
-        _push(skill)
 
     # Background extract for older turns (no summary → keep them), starting where the last
     # fold stopped: turns already folded into a marker are not extracted again.
@@ -946,65 +956,6 @@ def build_prefix(store, bot: str, model=None, workspace: str | None = None,
         if extract:
             _push(extract)
 
-    # Memory retrieval (after facts and background, before turns).
-    # The query is the newest turns (not the oldest of the recent window).
-    try:
-        from harness.agent import memory as memory_mod
-        query = "\n".join(message["text"] for message in store.messages(limit=8))
-        # The key carries the memory files' stamps, so a memory written between turns
-        # still rebuilds the block instead of reusing the previous bytes.
-        import os
-        stamp = []
-        for scope in ("user", "project", "topic"):
-            for path in memory_mod._scope_paths(scope, ws_path or None):
-                try:
-                    stat = os.stat(path)
-                    stamp.append((path, stat.st_mtime_ns, stat.st_size))
-                except OSError:
-                    stamp.append((path, None))
-        key = (query, ws_path or None, tuple(stamp))
-
-        def _render(memories: list[dict]) -> str:
-            mem_lines = [
-                f"[{m['scope']}{' [' + m['topic'] + ']' if m.get('topic') else ''}] ({m['id']}"
-                f"{', ' + _age(m['ts']) if m.get('ts') else ''}) {m['text']}"
-                for m in memories
-            ]
-            twin_ids = memory_mod.overlapping(memories)
-            merge = (f"\nThese overlap, ids {', '.join(twin_ids)}: merge them with memory_write and one id, then "
-                     "memory_forget the others." if twin_ids else "")
-            return ("Relevant memories (leads from the past, possibly out of date: check one with a tool before relying on it):\n"
-                    + "\n".join(mem_lines) + merge)
-
-        # Fill from the prefix pushed so far plus the kept turns, then the memory
-        # block itself: a base under the threshold can still tip over it with the
-        # block. meter() cannot be used here: it calls build(), which is running.
-        window = _token_window(model_window)
-        threshold = _trim_fill()
-        base = 0
-        if window:
-            base = (sum(estimate(m["text"], model) for m in messages)
-                    + sum(estimate(m["text"], model) for m in all_messages[-keep_turns * 2:]))
-        cached = _cached_block(store, "memory", key)
-        if cached is not None and (not window or (base + estimate(cached, model)) / window <= threshold):
-            _push(cached)
-        else:
-            memories = memory_mod.retrieve_memories(query, workspace=ws_path or None)
-            if memories:
-                text = _render(memories)
-                if window and (base + estimate(text, model)) / window > threshold:
-                    # Near-full: drop the lowest-scored memories (retrieve returns
-                    # them last) until the prefix fits or only the top one is left.
-                    # Facts and summary were pushed before this block and stay whole.
-                    # Trimmed bytes are not cached: the next build re-decides.
-                    while len(memories) > 1 and (base + estimate(_render(memories), model)) / window > threshold:
-                        memories = memories[:-1]
-                    _push(_render(memories))
-                else:
-                    _remember_block(store, "memory", key, text)
-                    _push(text)
-    except Exception:
-        pass  # memory errors must never break the turn
     ws_now = resolve_workspace(ws_path)
     if ws_now:
         _push(
@@ -1141,34 +1092,113 @@ def _tool_result_pool(store, budget: int, result_keep: int, used: int,
     return text, estimate(text)
 
 
-def add_tail(store, messages: list[dict], budget: int, model_window: int = 0, model=None,
-             fill_ratio_value: float | None = None) -> None:
-    """Append the per-turn tail: the runtime facts, stored tool-result rows, then the reminder last.
-    Everything before this is the stable prefix and carries cache: True; the tail changes per
-    turn and stays unmarked. The runtime facts (model, provider, location) change on every
-    bot start, so they ride here, never in the prefix. The reminder is the most volatile
-    field in the tail, so it goes last: a change to it only moves the final system
-    message, and everything before it stays byte-identical for the provider cache.
+LEDGER_HEADER = "Facts injected this request:"
 
-    A call the model made stays a role=tool message in the conversation. This block is only
-    the table of stored results, shortened when they are old or large, so the full output is
-    not sent again. build() stubs those rows in the DB first, so `shown` is already a stub here."""
-    result_keep = _adaptive_result_keep(model_window)
+
+def _memory_block(store, ws_path: str, messages: list[dict], model_window: int = 0,
+                 model=None) -> str:
+    """The memory-retrieval text for the ledger, trimmed near the window threshold.
+
+    The query is the newest turns. The key carries the memory files' stamps, so a memory
+    written between turns still rebuilds the block instead of reusing the previous bytes.
+    *messages* is the pre-tail request (prefix plus kept turns); its size is the base the
+    block tips over. Memory errors must never break the turn.
+    """
+    try:
+        import os
+
+        from harness.agent import memory as memory_mod
+
+        query = "\n".join(message["text"] for message in store.messages(limit=8))
+        stamp = []
+        for scope in ("user", "project", "topic"):
+            for path in memory_mod._scope_paths(scope, ws_path or None):
+                try:
+                    stat = os.stat(path)
+                    stamp.append((path, stat.st_mtime_ns, stat.st_size))
+                except OSError:
+                    stamp.append((path, None))
+        key = (query, ws_path or None, tuple(stamp))
+
+        def _render(memories: list[dict]) -> str:
+            mem_lines = [
+                f"[{m['scope']}{' [' + m['topic'] + ']' if m.get('topic') else ''}] ({m['id']}"
+                f"{', ' + _age(m['ts']) if m.get('ts') else ''}) {m['text']}"
+                for m in memories
+            ]
+            twin_ids = memory_mod.overlapping(memories)
+            merge = (f"\nThese overlap, ids {', '.join(twin_ids)}: merge them with memory_write and one id, then "
+                     "memory_forget the others." if twin_ids else "")
+            return ("Relevant memories (leads from the past, possibly out of date: check one with a tool before relying on it):\n"
+                    + "\n".join(mem_lines) + merge)
+
+        window = _token_window(model_window)
+        threshold = _trim_fill()
+        base = 0
+        if window:
+            base = sum(estimate(m.get("text") or m.get("content") or "", model) for m in messages)
+        cached = _cached_block(store, "memory", key)
+        if cached is not None and (not window or (base + estimate(cached, model)) / window <= threshold):
+            return cached
+        memories = memory_mod.retrieve_memories(query, workspace=ws_path or None)
+        if not memories:
+            return ""
+        text = _render(memories)
+        if window and (base + estimate(text, model)) / window > threshold:
+            # Near-full: drop the lowest-scored memories (retrieve returns them last)
+            # until it fits or only the top one is left. Trimmed bytes are not cached.
+            while len(memories) > 1 and (base + estimate(_render(memories), model)) / window > threshold:
+                memories = memories[:-1]
+            return _render(memories)
+        _remember_block(store, "memory", key, text)
+        return text
+    except Exception:
+        return ""
+
+
+def add_tail(store, messages: list[dict], budget: int, model_window: int = 0, model=None,
+             fill_ratio_value: float | None = None, workspace: str | None = None) -> None:
+    """Append the per-request injected facts as one trailing system message.
+
+    Everything before this is the stable prefix and carries cache: True; the ledger
+    changes per turn and stays unmarked. The reminder is the most volatile field, so
+    it goes last inside the ledger: a change to it only moves the final system message,
+    and everything before it stays byte-identical for the provider cache.
+
+    A call the model made stays a role=tool message in the conversation. The tool-results
+    section is only the table of stored results, shortened when they are old or large,
+    so the full output is not sent again. build() stubs those rows in the DB first,
+    so `shown` is already a stub here."""
+    import os
+
+    ws_path = workspace if workspace is not None else (os.environ.get("HARNESS_WORKSPACE") or "")
+    sections: list[tuple[str, str]] = []
+    runtime = runtime_facts(model)
+    if runtime:
+        sections.append(("Runtime facts", runtime))
+    skill = store.get("skill")
+    if skill:
+        sections.append(("Skill", skill))
+    memory = _memory_block(store, ws_path, messages, model_window, model)
+    if memory:
+        sections.append(("Memory", memory))
     reminder = store.get("reminder")
-    facts_about_runtime = runtime_facts(model)
-    if facts_about_runtime:
-        messages.append({"role": "system", "text": facts_about_runtime})
 
     # As in fill_conversation, budget already reserves SYSTEM_TOKENS for the pinned block.
-    # The reminder rides after the results, so count its length here as well.
-    used = max(0, sum(len(message["text"]) for message in messages if message["role"] == "system")
-                - SYSTEM_TOKENS * 4) + len(reminder or "")
-    text, _token_cost = _tool_result_pool(store, budget, result_keep, used, fill_ratio_value,
-                                          model_window=model_window)
-    if text:
-        messages.append({"role": "system", "text": text})
+    # The ledger sections other than the pool eat room too, so count them here as well.
+    used = max(0, sum(len(message.get("text") or "") for message in messages
+                       if message["role"] == "system") - SYSTEM_TOKENS * 4)
+    used += len(runtime) + len(skill or "") + len(memory) + len(reminder or "")
+    pool, _token_cost = _tool_result_pool(store, budget, _adaptive_result_keep(model_window),
+                                         used, fill_ratio_value, model_window=model_window)
+    if pool:
+        sections.append(("Tool results", pool))
     if reminder:
-        messages.append({"role": "system", "text": reminder})
+        sections.append(("Reminder", reminder))
+    if sections:
+        messages.append({"role": "system",
+                         "text": LEDGER_HEADER + "\n" + "\n".join(
+                             f"- {label}:\n{body}" for label, body in sections)})
 
 
 def _wire(message: dict) -> dict | None:

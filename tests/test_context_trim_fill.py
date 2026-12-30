@@ -45,7 +45,7 @@ class TrimFill(unittest.TestCase):
     @staticmethod
     def _memory_block(built: list[dict]) -> str:
         return next(m["content"] for m in built
-                    if m["content"].startswith("Relevant memories"))
+                    if "Relevant memories" in m["content"])
 
     def test_memory_block_tipping_over_threshold_trims_to_intermediate_top_k(self):
         """Should drop the lowest-scored memories until the prefix fits, keeping facts and summary whole."""

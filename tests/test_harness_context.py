@@ -96,10 +96,10 @@ class CacheBreakGuard(unittest.TestCase):
         self.assertTrue(any(m.get("cache") is True for m in first), "no cache-marked prefix to compare")
         self.assertEqual(self._prefix(first), self._prefix(second),
                          "the prefix must not move between two builds with no store changes")
-        pool = [m["content"] for m in first if m["content"].startswith("Earlier tool results")]
+        pool = [m["content"] for m in first if "Earlier tool results" in m["content"]]
         self.assertTrue(pool, "the tool result pool must be present to guard")
         self.assertEqual(pool, [m["content"] for m in second
-                                if m["content"].startswith("Earlier tool results")],
+                                if "Earlier tool results" in m["content"]],
                          "the tool result pool must be byte-identical when unchanged")
 
     def test_guard_skips_recomputing_the_background_extract(self):
@@ -201,7 +201,7 @@ class ToolResultPool(unittest.TestCase):
             self.store.add_tool_result("read_file", body, body, path=f"/tmp/spill/result-{i}.txt")
         built = context.build(self.store, "Ada", model_window=4000)
         sections = [m["content"] for m in built
-                    if m["content"].startswith("Earlier tool results")]
+                    if "Earlier tool results" in m["content"]]
         self.assertEqual(len(sections), 1)
         for i in range(8):
             self.assertIn(f"/tmp/spill/result-{i}.txt", sections[0])
