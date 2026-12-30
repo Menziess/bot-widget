@@ -615,12 +615,14 @@ class DirectAgent(unittest.IsolatedAsyncioTestCase):
         """Should end a tool loop that never settles, at HARNESS_MAX_STEPS."""
         os.environ["HARNESS_MAX_STEPS"] = "6"
         self.addCleanup(os.environ.pop, "HARNESS_MAX_STEPS", None)
-        model = ScriptModel([[("tool_calls", [call("pin_fact", {"fact": f"n{n}"})])] for n in range(6)])
+        model = ScriptModel([[("tool_calls", [call("pin_fact", {"fact": f"n{n}"})])] for n in range(6)]
+                            + [[("tool_calls", [call("final_answer", {"answer": "done"})])]])
         agent = LeanAgent("Ada", model, folder=self.folder, tools=Tools("", workspace=self.folder))
         session = (await agent.new_session(".")).session_id
         result = await agent.prompt(session, [Block("loop")])
         self.assertEqual(result.stop_reason, "end_turn")
         self.assertEqual(len(model.scripts), 0)
+        self.assertEqual(model.required[-1], "final_answer", "the forced step after the cap calls final_answer")
 
     async def test_a_broken_mcp_command_does_not_take_the_turn_down(self):
         """Should remember that the MCP server failed and still answer."""

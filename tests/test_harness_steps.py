@@ -277,13 +277,17 @@ class Steps(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(_agent.stores[next(iter(_agent.stores))].messages()[-1]["text"], "It worked.")
 
     async def test_a_turn_without_a_closing_message_still_shows_the_last_thing_said(self):
-        scripts = [[("text", "I will look into it."), ("tool_calls", [_call(0, n=1)]), ("finish", "tool_calls")]]
+        # The second script is the forced final-answer step: another tool call is dropped, not run.
+        scripts = [[("text", "I will look into it."), ("tool_calls", [_call(0, n=1)]), ("finish", "tool_calls")],
+                   [("tool_calls", [_call(1, n=2)]), ("finish", "tool_calls")]]
         _agent, _model, text = await self._run(scripts, HARNESS_MAX_STEPS="1")
+        self.assertEqual(len(self.pings), 1, "the forced step's tool call is dropped, not executed")
         self.assertIn("I will look into it.", text)
         self.assertIn("I stopped after 1 steps", text)
 
     async def test_the_answer_and_a_notice_are_separate_messages(self):
-        scripts = [[("text", "I will look into it."), ("tool_calls", [_call(0, n=1)]), ("finish", "tool_calls")]]
+        scripts = [[("text", "I will look into it."), ("tool_calls", [_call(0, n=1)]), ("finish", "tool_calls")],
+                   [("tool_calls", [_call(1, n=2)]), ("finish", "tool_calls")]]
         await self._run(scripts, HARNESS_MAX_STEPS="1")
         chunks = [(u.content.text, u.message_id) for _s, u in self.conn.updates if isinstance(u, AgentMessageChunk)]
         self.assertEqual([text for text, _id in chunks][0], "I will look into it.")
@@ -321,9 +325,9 @@ class Steps(unittest.IsolatedAsyncioTestCase):
     async def test_the_step_limit_is_configurable_and_says_so(self):
         scripts = [[("tool_calls", [_call(i, n=i)]), ("finish", "tool_calls")] for i in range(10)]
         agent, model, text = await self._run(scripts, HARNESS_MAX_STEPS="4")
-        self.assertEqual(len(self.pings), 4)
+        self.assertEqual(len(self.pings), 4, "the forced final-answer step's call is dropped, not run")
         self.assertIn("stopped after 4 steps", text)
-        self.assertEqual(len(model.scripts), 6)
+        self.assertEqual(len(model.scripts), 5, "four tool steps plus one forced final-answer step")
 
     async def test_a_bad_value_falls_back_to_the_default(self):
         scripts = [[("text", "ok"), ("finish", "stop")]]
