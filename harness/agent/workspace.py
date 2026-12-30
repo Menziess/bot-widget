@@ -266,8 +266,16 @@ def outside_workspace(workspace: str, path: str) -> bool:
     return bool(workspace and path) and not _contains(workspace, _real_path(workspace, path))
 
 
+READ_PAGE_LINES = 2000  # one read_file page holds at most this many lines
+READ_PAGE_BYTES = 51200  # ... or 50 KiB, whichever comes first
+
+
 def _ws_read(workspace: str, path: str, offset: int = 0, limit: int = 0) -> str:
-    """The file's text. offset and limit are line numbers (offset counts from 1) for reading part of it."""
+    """The file, one page at a time: each line as "<n>: <line>", numbered from 1.
+
+    offset is the first line (from 1) and limit how many lines; either may be left out, and a page never
+    holds more than READ_PAGE_LINES lines or READ_PAGE_BYTES bytes. When lines remain past the page, a
+    notice names the offset for the next page."""
     real = _real_path(workspace, path)
     if _is_secret_path(real):
         raise ToolError("that path is private and is not read")
@@ -276,13 +284,28 @@ def _ws_read(workspace: str, path: str, offset: int = 0, limit: int = 0) -> str:
             text = fh.read(MAX_READ_CHARS)
     except OSError as err:
         raise ToolError(f"cannot read {real}: {err.strerror}") from err
-    if offset or limit:
-        lines = text.splitlines(keepends=True)
-        start = max(int(offset or 1) - 1, 0)
-        end = start + int(limit) if limit else len(lines)
-        if start >= len(lines) and lines:
-            raise ToolError(f"offset {offset} is past the end ({len(lines)} lines)")
-        text = "".join(lines[start:end])
+    lines = text.splitlines(keepends=True)
+    start = max(int(offset or 1) - 1, 0)
+    if start >= len(lines) and lines:
+        raise ToolError(f"offset {offset} is past the end ({len(lines)} lines)")
+    page_lines = min(max(int(limit or READ_PAGE_LINES), 1), READ_PAGE_LINES)
+    end = min(start + page_lines, len(lines))
+    shown: list[str] = []
+    size = 0
+    byte_capped = False
+    for index in range(start, end):
+        numbered = f"{index + 1}: {lines[index]}"
+        if shown and size + len(numbered.encode()) > READ_PAGE_BYTES:
+            byte_capped = True
+            break
+        shown.append(numbered)
+        size += len(numbered.encode())
+    text = "".join(shown)
+    # A notice only when a page cap cut the read, not for an explicit smaller slice.
+    if start + len(shown) < len(lines) and (byte_capped or page_lines == READ_PAGE_LINES):
+        if not text.endswith("\n"):
+            text += "\n"
+        text += f"... (output truncated, use offset={start + len(shown) + 1} to continue)"
     return text
 
 
@@ -1323,11 +1346,11 @@ def workspace_builtins(workspace: str, edit: EditStore) -> list[Tool]:
               "properties": {"path": {"type": "string"}},
               "required": ["path"]},
              lambda a: _ws_list(workspace, a.get("path", "."))),
-        Tool("read_file", "Read a text file in the workspace. Read-only.",
+        Tool("read_file", "Read a text file. Read-only. Numbered lines, paged at 2000 lines / 50 KiB.",
              {"type": "object",
               "properties": {"path": {"type": "string"},
-                             "offset": {"type": "integer", "description": "First line to read, from 1."},
-                             "limit": {"type": "integer", "description": "How many lines."}},
+                             "offset": {"type": "integer", "description": "First line to read, from 1. Default: 1."},
+                             "limit": {"type": "integer", "description": "How many lines. Default: 2000, at most 2000 lines or 50 KiB per page."}},
               "required": ["path"]},
              lambda a: _ws_read(workspace, a["path"], int(a.get("offset") or 0), int(a.get("limit") or 0))),
         # ── search ──

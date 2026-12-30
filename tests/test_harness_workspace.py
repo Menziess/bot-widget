@@ -384,7 +384,7 @@ class EditWrite(unittest.TestCase):
         self.addCleanup(shutil.rmtree, other, True)
         _write(os.path.join(other, "a.txt"), "hi")
         os.mkdir(os.path.join(other, ".ssh"))
-        self.assertEqual(_ws_read(folder, os.path.join(other, "a.txt")), "hi")
+        self.assertEqual(_ws_read(folder, os.path.join(other, "a.txt")), "1: hi")
         self.assertIn("a.txt", _ws_list(folder, other))
         with self.assertRaises(ToolError):
             _ws_list(folder, os.path.join(other, ".ssh"))

@@ -355,7 +355,7 @@ class StaleToolResultsDropped(unittest.TestCase):
         context.build(self.store, "Ada", model_window=1024)
         self.assertNotIn("shell", [row["name"] for row in self.store.tool_results(None)])
         self.assertTrue(os.path.exists(path), "dropping the row must not delete the spill file")
-        self.assertEqual(_ws_read(ws, path, 5, 2), "line 5\nline 6\n")
+        self.assertEqual(_ws_read(ws, path, 5, 2), "5: line 5\n6: line 6\n")
 
 
 if __name__ == "__main__":
