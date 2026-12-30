@@ -12,7 +12,8 @@ from acp.schema import AgentMessageChunk, TextContentBlock
 
 from harness.agent import agent as agent_module
 from harness.agent.agent import LeanAgent
-from harness.agent.tools import Tool
+from harness.agent.tools import Tool, ToolError
+from harness.agent.turn import LoopDetector, Step, StopRule
 from tests.answers import on_screen
 from tests.test_h7_diffs import ScriptModel, _Conn
 
@@ -22,7 +23,7 @@ def _call(i, name="ping", **args):
 
 
 class Steps(unittest.IsolatedAsyncioTestCase):
-    async def _run(self, scripts, **env):
+    async def _run(self, scripts, extra=None, **env):
         for key, value in env.items():
             os.environ[key] = value
             self.addCleanup(os.environ.pop, key, None)
@@ -38,6 +39,8 @@ class Steps(unittest.IsolatedAsyncioTestCase):
         self.pings = []
         agent.tools.add(Tool("ping", "x", {"type": "object", "properties": {"n": {"type": "integer"}}},
                              lambda a: self.pings.append(a) or "pong"))
+        for name, run in extra or []:
+            agent.tools.add(Tool(name, "x", {"type": "object", "properties": {"n": {"type": "integer"}}}, run))
         opened = await agent.new_session(cwd=folder)
         await agent.prompt(opened.session_id, [TextContentBlock(type="text", text="go")])
         text = on_screen(u for _s, u in conn.updates)
@@ -326,6 +329,64 @@ class Steps(unittest.IsolatedAsyncioTestCase):
         scripts = [[("text", "ok"), ("finish", "stop")]]
         _agent, _model, text = await self._run(scripts, HARNESS_MAX_STEPS="lots")
         self.assertIn("ok", text)
+
+    async def test_three_same_kind_failures_stop_the_run(self):
+        def boom(a):
+            self.booms.append(a)
+            raise ToolError("no")
+
+        scripts = [[("tool_calls", [_call(i, "boom", n=i)]), ("finish", "tool_calls")] for i in range(10)]
+        self.booms = []
+        _agent, _model, text = await self._run(scripts, extra=[("boom", boom)])
+        # Third failure trips the budget (nudge), fourth trips it again and stops.
+        self.assertEqual(len(self.booms), 4)
+        self.assertIn("boom failed 3 times in a row", text)
+
+    async def test_different_commands_do_not_stop_the_run(self):
+        def boom(a):
+            raise ToolError("no")
+
+        scripts = [[("tool_calls", [_call(0, "boom", n=1)]), ("finish", "tool_calls")],
+                   [("tool_calls", [_call(1, "read_file", n=1)]), ("finish", "tool_calls")],
+                   [("tool_calls", [_call(2, "boom", n=2)]), ("finish", "tool_calls")],
+                   [("tool_calls", [_call(3, "read_file", n=2)]), ("finish", "tool_calls")],
+                   [("tool_calls", [_call(4, "boom", n=3)]), ("finish", "tool_calls")],
+                   [("tool_calls", [_call(5, "read_file", n=3)]), ("finish", "tool_calls")],
+                   [("text", "fine"), ("finish", "stop")]]
+        _agent, _model, text = await self._run(
+            scripts, extra=[("boom", boom), ("read_file", lambda a: "the file")])
+        self.assertIn("fine", text)
+        self.assertNotIn("failed 3 times in a row", text)
+
+    async def test_search_budget_ends_at_the_set_count(self):
+        def search(a):
+            self.searches.append(a)
+            return f"result {a['n']}"
+
+        scripts = [[("tool_calls", [_call(i, "search", n=i)]), ("finish", "tool_calls")] for i in range(10)]
+        self.searches = []
+        _agent, _model, text = await self._run(scripts, extra=[("search", search)],
+                                              HARNESS_SEARCH_STEPS="3")
+        # Third search trips the budget (nudge), fourth trips it again and stops.
+        self.assertEqual(len(self.searches), 4)
+        self.assertIn("searches in a row", text)
+
+    def test_the_max_steps_rule_fires_at_its_limit(self):
+        call = {"id": "c", "function": {"name": "ping", "arguments": json.dumps({"n": 1})}}
+        step = Step(chunks=[""], calls=[call])
+        loop = LoopDetector(max_steps=2)
+        self.assertEqual(loop.check(step, ["text"], step_index=1), [])
+        reasons = loop.check(step, ["text"], step_index=2)
+        self.assertEqual([reason.kind for reason in reasons], ["max_steps"])
+        self.assertIn("I stopped after 2 steps in one turn", reasons[0].notice)
+
+    def test_an_unknown_rule_name_is_ignored(self):
+        def explode(*_args, **_kwargs):
+            raise AssertionError("an unknown rule must not be called")
+
+        loop = LoopDetector(3, rules=[StopRule("bogus", explode, 1, None, "bogus {subject} {budget}")])
+        call = {"id": "c", "function": {"name": "ping", "arguments": json.dumps({"n": 1})}}
+        self.assertEqual(loop.check(Step(chunks=[""], calls=[call]), ["text"]), [])
 
 
 if __name__ == "__main__":

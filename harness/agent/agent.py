@@ -722,8 +722,9 @@ class LeanAgent:
                     offered=offered, skill_on=skill_on)
         governor = Governor()
         required = ""
+        max_steps = max(_env_int("HARNESS_MAX_STEPS", MAX_STEPS), 1)
         loop = LoopDetector(_env_int("HARNESS_LOOP_REPEATS", LOOP_REPEATS), _env_int("HARNESS_SEARCH_STEPS", SEARCH_STEPS),
-                            _env_int("HARNESS_FAIL_STEPS", FAIL_STEPS))
+                            _env_int("HARNESS_FAIL_STEPS", FAIL_STEPS), max_steps=max_steps)
         started = time.monotonic()
         usage = {"prompt_tokens": 0, "completion_tokens": 0, "cached_tokens": 0}
         cancelled = False
@@ -731,7 +732,6 @@ class LeanAgent:
         replayed_total = 0  # model calls skipped by the decision graph, for the usage line
         first_action = 0.0  # when the first tool call was decided, for the usage line
         last = {}
-        max_steps = max(_env_int("HARNESS_MAX_STEPS", MAX_STEPS), 1)
         planning_interval = _env_int("HARNESS_PLANNING_INTERVAL", PLANNING_INTERVAL)
         tool_steps = 0  # steps that made a tool call; planning counts these, not nudge steps
         progress: list[list[str]] = []
@@ -774,7 +774,7 @@ class LeanAgent:
                 turn.budget_warning = store.get("warning")
                 digest = self._prompt_digest(messages)
             await self._usage(session_id, store)
-            for _step in range(max_steps):
+            while True:  # the max_steps stop rule in the table ends this; a closing step ends it too
                 await self._drain_steers(session_id, store, messages)
                 steps += 1
                 mark = answer.text  # what stays on screen if this step turns out to be progress
@@ -856,7 +856,7 @@ class LeanAgent:
                     await self._planning_checkpoint(store, messages, remaining=max_steps - steps,
                                                      user_text=turn.user_text)
                 turn.tool_failed = bool(results) and all(str(result).startswith("The tool failed") for result in results)
-                verdict = _verdict(turn, governor, loop, step, results)
+                verdict = _verdict(turn, governor, loop, step, results, step_index=steps)
                 if verdict.action == "nudge":
                     # A loop budget tripped: hand the model the directive and let it act on it, instead of
                     # ending the turn. The second trip of the same budget stops it.
@@ -865,18 +865,15 @@ class LeanAgent:
                     continue
                 if verdict.action == "stop":
                     notice = verdict.reason.notice
-                    last["loop"] = verdict.reason.subject
+                    if verdict.reason.kind == "max_steps":
+                        last["step_limit"] = verdict.reason.budget
+                    else:
+                        last["loop"] = verdict.reason.subject
                     break
                 if ending:
                     self._skill_ended = ending[0]
                     break
                 replayed_total += await self._replay_decision(session_id, store, step, results, messages, turn)
-            else:
-                # The loop ran out of steps with the model still asking for tools.
-                if step.calls and not cancelled:
-                    notice = (f"I stopped after {max_steps} steps in one turn. Say continue and I will "
-                              "carry on from here.")
-                    last["step_limit"] = max_steps
             await self._drain_steers(session_id, store, messages)  # a steer that arrived during the last step
             if not answer.text and progress and not cancelled:
                 for index, value in enumerate(progress[-1]):  # no closing message: the last thing said is all there is

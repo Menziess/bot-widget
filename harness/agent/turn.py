@@ -47,6 +47,7 @@ __all__ = [
     "Governor", "Guard", "Nudge", "ClaimGuard", "EffectGuard", "FailedToolGuard", "NamedToolGuard",
     "ReadGuard", "ReceiptGuard", "RepeatGuard", "ReviewGuard", "SkillGuard", "REVIEW_NUDGE",
     "named_tools", "run_skill_block", "skill_requested", "CLOSING", "READ_ASK", "READ_PATH", "QUOTED",
+    "LoopDetector", "LoopReason", "StopRule", "STOP_RULES",
 ]
 
 
@@ -179,88 +180,30 @@ def call_key(call: dict) -> str:
 class LoopReason(NamedTuple):
     """Why a step trips a budget: which one, what the loop is on, and the budget's size."""
 
-    kind: str  # "repeat", "stale", "failed" or "search"
+    kind: str  # "repeat", "stale", "failed", "search" or "max_steps"
     subject: str  # the tool the repeat is on, the kind the failures are of, or "search"
     budget: int
 
     @property
     def notice(self) -> str:
-        if self.kind == "repeat":
-            return (f"I stopped: I called {self.subject} with the same arguments {self.budget} times in a row "
-                    "and that is not getting anywhere. Tell me what to try instead.")
-        if self.kind == "stale":
-            return (f"I stopped: {self.budget} steps in a row without anything new, so I am going in circles. "
-                    "Tell me what to try instead.")
-        if self.kind == "failed":
-            return (f"I stopped: {self.subject} failed {self.budget} times in a row, with different arguments "
-                    "each time. Tell me what to try instead.")
-        return (f"I stopped: {self.budget} searches in a row and no answer yet. Tell me where to look, or what to "
-                f"try instead. Search phase used {self.budget} steps.")
+        template = next((rule.notice for rule in STOP_RULES if rule.name == self.kind), "")
+        return template.format(subject=self.subject, budget=self.budget) if template else ""
+
+
+@dataclass(frozen=True)
+class StopRule:
+    """One row of the stop-rule table: a name, a predicate over the step and its results, a limit,
+    the env var that sets it, and the notice template. A new stop condition is one row here."""
+
+    name: str
+    predicate: object  # callable(detector, step, results, limit, step_index) -> LoopReason | None
+    limit: int
+    env: str | None
+    notice: str
 
 
 # This many steps in a row that only repeat earlier calls with earlier results, in any order, is going in circles.
 STALE_STEPS = 10
-
-
-class LoopDetector:
-    """One call per tool step: `check(step, results)` returns every budget that is over, in priority order.
-
-    Each budget has its own size, one env var each: the same call with the same arguments and the same result this many times in a row
-    (HARNESS_LOOP_REPEATS, not for desktop input), STALE_STEPS steps without a new call or result (off with the repeat
-    budget), one kind of call failing this many times in a row (HARNESS_FAIL_STEPS), and too many
-    search steps in a row (HARNESS_SEARCH_STEPS). Below 2, or 0 for the search budget, turns that budget off.
-
-    One entry per step: the same call three times inside one answer is one step, not three in a row. A step in which
-    every call failed is one kind of failure: the tool name, and for shell the program that ran; any step with a
-    success starts the fail count again."""
-
-    def __init__(self, repeats: int = 0, search_steps: int = 0, fail_steps: int = 3):
-        self.repeats = repeats
-        self.search_steps = search_steps
-        self.fail_steps = fail_steps
-        self.recent: list[str] = []
-        self.known: set[str] = set()
-        self.stale = 0
-        self.kinds: list[str] = []
-        self.searching = 0
-        # Budget kinds already nudged this turn: each kind gets one nudge; the second trip of the same kind stops.
-        self.nudged: set[str] = set()
-
-    @property
-    def search_step_count(self) -> int:
-        """Steps in the current run of search-only steps; a non-search step resets it to 0."""
-        return self.searching
-
-    def check(self, step: Step, results: list) -> list[LoopReason]:
-        """Call once after the step's tools ran. Empty while every budget holds."""
-        reasons: list[LoopReason] = []
-        # The result is part of the call: asking the same thing again and getting another answer is progress (a
-        # pointer position after each move, a window list after each click), not a loop.
-        self.recent.append("|".join(sorted({call_key(call) for call in step.calls})) + "=" + str(hash(tuple(map(str, results)))))
-        name = (step.calls[-1].get("function") or {}).get("name") or "a tool" if step.calls else "a tool"
-        self.stale = self.stale + 1 if self.recent[-1] in self.known else 0
-        self.known.add(self.recent[-1])
-        # Pressing the same button again is input, not a loop (1000 is three presses of 0 with the same answer each
-        # time): desktop input only has the stale budget.
-        acting = bool(step.calls) and all(((call.get("function") or {}).get("name") or "").startswith("computer_")
-                                          for call in step.calls)
-        repeats = self.repeats
-        if repeats > 1 and not acting and len(self.recent) >= repeats and len(set(self.recent[-repeats:])) == 1:
-            reasons.append(LoopReason("repeat", name, repeats))
-        elif repeats > 1 and self.stale >= STALE_STEPS:
-            reasons.append(LoopReason("stale", name, STALE_STEPS))
-        if not step.calls or not all(risky_output(result) for result in results):
-            self.kinds.clear()
-        else:
-            self.kinds.append("|".join(sorted({_kind(call) for call in step.calls})))
-            if self.fail_steps > 1 and len(self.kinds) >= self.fail_steps and len(set(self.kinds[-self.fail_steps:])) == 1:
-                reasons.append(LoopReason("failed", self.kinds[-1], self.fail_steps))
-        only_search = bool(step.calls) and step.tool_names <= SEARCHES
-        self.searching = self.searching + 1 if only_search else 0
-        if self.search_steps > 0 and self.searching >= self.search_steps:
-            # budget carries the actual search-phase length, so the notice reports the count, not just the limit.
-            reasons.append(LoopReason("search", "search", self.searching))
-        return reasons
 
 
 def _kind(call: dict) -> str:
@@ -273,6 +216,137 @@ def _kind(call: dict) -> str:
     except json.JSONDecodeError:
         words = []
     return f"shell {words[0]}" if words else name
+
+
+def _observe(detector: "LoopDetector", step: Step, results: list) -> str:
+    """Record one step's call/result fingerprint once, for the repeat and stale rules.
+
+    The result is part of the call: asking the same thing again and getting another answer is progress (a
+    pointer position after each move, a window list after each click), not a loop.
+    """
+    if detector._observed_check == detector._check_seq:
+        return detector._observed_name
+    detector.recent.append("|".join(sorted({call_key(call) for call in step.calls}))
+                           + "=" + str(hash(tuple(map(str, results)))))
+    name = (step.calls[-1].get("function") or {}).get("name") or "a tool" if step.calls else "a tool"
+    detector.stale = detector.stale + 1 if detector.recent[-1] in detector.known else 0
+    detector.known.add(detector.recent[-1])
+    detector._observed_check, detector._observed_name = detector._check_seq, name
+    return name
+
+
+def _repeat(detector, step, results, limit, step_index=None):
+    name = _observe(detector, step, results)
+    # Pressing the same button again is input, not a loop (1000 is three presses of 0 with the same answer each
+    # time): desktop input only has the stale budget.
+    acting = bool(step.calls) and all(((call.get("function") or {}).get("name") or "").startswith("computer_")
+                                      for call in step.calls)
+    if limit > 1 and not acting and len(detector.recent) >= limit and len(set(detector.recent[-limit:])) == 1:
+        return LoopReason("repeat", name, limit)
+    return None
+
+
+def _stale(detector, step, results, limit, step_index=None):
+    name = _observe(detector, step, results)
+    # The stale budget is off with the repeat budget (detector.repeats <= 1), as before.
+    if detector.repeats > 1 and detector.stale >= limit:
+        return LoopReason("stale", name, limit)
+    return None
+
+
+def _failed(detector, step, results, limit, step_index=None):
+    # One entry per step: a step in which every call failed is one kind of failure — the tool name, and for
+    # shell the program that ran; any step with a success starts the fail count again.
+    if not step.calls or not all(risky_output(result) for result in results):
+        detector.kinds.clear()
+        return None
+    detector.kinds.append("|".join(sorted({_kind(call) for call in step.calls})))
+    if limit > 1 and len(detector.kinds) >= limit and len(set(detector.kinds[-limit:])) == 1:
+        return LoopReason("failed", detector.kinds[-1], limit)
+    return None
+
+
+def _search(detector, step, results, limit, step_index=None):
+    only_search = bool(step.calls) and step.tool_names <= SEARCHES
+    detector.searching = detector.searching + 1 if only_search else 0
+    if limit > 0 and detector.searching >= limit:
+        # budget carries the actual search-phase length, so the notice reports the count, not just the limit.
+        return LoopReason("search", "search", detector.searching)
+    return None
+
+
+def _max_steps(detector, step, results, limit, step_index=None):
+    if step_index is not None and step.calls and limit > 0 and step_index >= limit:
+        return LoopReason("max_steps", "steps", limit)
+    return None
+
+
+# The one stop-rule table, in priority order. Limits here are the defaults; LoopDetector overrides
+# them from its constructor (agent.py reads the env vars and passes the values in).
+STOP_RULES = (
+    StopRule("repeat", _repeat, 3, "HARNESS_LOOP_REPEATS",
+             "I stopped: I called {subject} with the same arguments {budget} times in a row and that is not "
+             "getting anywhere. Tell me what to try instead."),
+    StopRule("stale", _stale, STALE_STEPS, None,
+             "I stopped: {budget} steps in a row without anything new, so I am going in circles. "
+             "Tell me what to try instead."),
+    StopRule("failed", _failed, 3, "HARNESS_FAIL_STEPS",
+             "I stopped: {subject} failed {budget} times in a row, with different arguments each time. "
+             "Tell me what to try instead."),
+    StopRule("search", _search, 10, "HARNESS_SEARCH_STEPS",
+             "I stopped: {budget} searches in a row and no answer yet. Tell me where to look, or what to try "
+             "instead. Search phase used {budget} steps."),
+    StopRule("max_steps", _max_steps, 200, "HARNESS_MAX_STEPS",
+             "I stopped after {budget} steps in one turn. Say continue and I will carry on from here."),
+)
+
+_KNOWN_RULES = {rule.name for rule in STOP_RULES}
+
+
+class LoopDetector:
+    """One call per tool step: `check(step, results)` returns every budget that is over, in table order.
+
+    Each row of STOP_RULES has its own size and env var (see the table). Below 2, or 0 for the search and
+    max_steps budgets, turns that budget off. A row whose name is not in the table is ignored."""
+
+    def __init__(self, repeats: int = 0, search_steps: int = 0, fail_steps: int = 3,
+                 max_steps: int = 0, rules=None):
+        self.repeats = repeats
+        self.search_steps = search_steps
+        self.fail_steps = fail_steps
+        self.max_steps = max_steps
+        limits = {"repeat": repeats, "stale": STALE_STEPS, "failed": fail_steps,
+                  "search": search_steps, "max_steps": max_steps}
+        self.rules = list(rules) if rules is not None else [
+            StopRule(rule.name, rule.predicate, limits[rule.name], rule.env, rule.notice)
+            for rule in STOP_RULES]
+        self.recent: list[str] = []
+        self.known: set[str] = set()
+        self.stale = 0
+        self.kinds: list[str] = []
+        self.searching = 0
+        self._check_seq = 0
+        self._observed_check = -1
+        self._observed_name = ""
+        # Budget kinds already nudged this turn: each kind gets one nudge; the second trip of the same kind stops.
+        self.nudged: set[str] = set()
+
+    @property
+    def search_step_count(self) -> int:
+        """Steps in the current run of search-only steps; a non-search step resets it to 0."""
+        return self.searching
+
+    def check(self, step: Step, results: list, step_index: int | None = None) -> list[LoopReason]:
+        """Call once after the step's tools ran. Empty while every budget holds."""
+        self._check_seq += 1
+        reasons: list[LoopReason] = []
+        for rule in self.rules:
+            if rule.name not in _KNOWN_RULES or not callable(rule.predicate):
+                continue  # an unknown rule name is ignored, not a crash
+            reason = rule.predicate(self, step, results, rule.limit, step_index)
+            if reason is not None:
+                reasons.append(reason)
+        return reasons
 
 
 class Verdict(NamedTuple):
@@ -291,9 +365,10 @@ LOOP_NUDGE = ("You are going in circles: this is not producing new information. 
               "already have, or take a different approach.")
 
 
-def _verdict(turn: Turn, governor: Governor, loop: LoopDetector, step: Step, results: list) -> Verdict:
+def _verdict(turn: Turn, governor: Governor, loop: LoopDetector, step: Step, results: list,
+             step_index: int | None = None) -> Verdict:
     """Every check votes on this step and the strongest reason wins, so a new guard or budget needs no loop
-    change. The guards vote on a closing step (no calls); the loop budgets vote once the tools have run."""
+    change. The guards vote on a closing step (no calls); the stop rules vote once the tools have run."""
     if step.cancelled:
         return Verdict("stop")
     if step.calls:
@@ -301,12 +376,17 @@ def _verdict(turn: Turn, governor: Governor, loop: LoopDetector, step: Step, res
             turn.has_risky_output = True
         elif step.tool_names & CHECKERS and results:
             turn.has_risky_output = False  # a checker that came back clean verified what was risky
-        reasons = loop.check(step, results)
+        reasons = loop.check(step, results, step_index=step_index)
         if reasons:
             # A budget tripping is not automatically a dead end: the first time, nudge the model onto a
             # different path; the second time the same budget trips, stop the turn.
             if reasons[0].kind in loop.nudged:
                 return Verdict("stop", reason=reasons[0])
+            # The step cap has no nudge round: once the cap is reached the turn stops, even if an
+            # earlier budget tripped for the first time on this same step.
+            capped = next((reason for reason in reasons if reason.kind == "max_steps"), None)
+            if capped is not None:
+                return Verdict("stop", reason=capped)
             loop.nudged.add(reasons[0].kind)
             return Verdict("nudge", nudge=Nudge(LOOP_NUDGE))
         return Verdict("continue")
