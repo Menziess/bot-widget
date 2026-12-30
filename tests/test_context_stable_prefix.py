@@ -111,6 +111,29 @@ class TestStablePrefix(unittest.TestCase):
                             "the tail must differ when tool results are added")
         self.assertEqual(b[-1]["role"], "tool")
 
+    def test_pinned_tail_ignores_mid_turn_results(self):
+        """Two builds of one turn, with the same frozen tail, are identical even
+        when a tool result lands in the store between them: the mid-turn result
+        appears only as the caller-appended final role=tool message, never in the
+        frozen "Earlier tool results" block."""
+        store = self._make_store([("user", "hi"), ("bot", "hello")])
+        os.environ.pop("HARNESS_MEMORY_DIR", None)
+        store.add_tool_result("read_file", "earlier content", "earlier content")
+        tail = context.snapshot_tool_results(store)
+        a = build(store, "Bot", model_window=8192, tail=tail)
+
+        # A mid-turn result lands: _note_tool writes it to the store's table.
+        store.add_tool_result("shell", "MIDTURN-RESULT", "MIDTURN-RESULT")
+        b = build(store, "Bot", model_window=8192, tail=tail)
+
+        self.assertEqual(a, b, "a frozen tail must keep every earlier byte identical")
+        self.assertNotIn("MIDTURN-RESULT", "\n".join(m["content"] for m in b),
+                         "a mid-turn result must not enter the frozen tail block")
+        # The caller appends it at the end instead, and nothing before moves.
+        appended = a + [{"role": "tool", "tool_call_id": "c1",
+                         "content": "MIDTURN-RESULT"}]
+        self.assertEqual(appended[:-1], b)
+
     def test_tool_results_stubbed_before_summary(self):
         """Old tool results are stubs at every turn's end, before the summary trigger fires:
         the next request carries a stub for them, not the whole result, and the newest
