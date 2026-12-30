@@ -23,6 +23,8 @@ from harness.agent.context import (
     BUDGET_CHARS,
     CONTEXT_TOKENS,
     RESULT_STUB,
+    _adaptive_result_keep,
+    _adaptive_result_share,
     _adaptive_schema_budget,
     _token_window,
     build,
@@ -651,6 +653,81 @@ class TestAdaptiveResultShare(unittest.TestCase):
         low, _ = context_module._tool_result_pool(store, budget=10000, result_keep=1, used=0)
         self.assertLess(len(high), len(low),
                         "the remembered high fill must shrink the pool the next build sees")
+
+
+# ── Test: adaptive result limits by context window ────────────────────────
+
+class TestAdaptiveResultWindow(unittest.TestCase):
+    """RESULT_KEEP and RESULT_SHARE scale with the model's reported window:
+    a 16K model gets tighter limits than a 128K one, and both helpers are
+    monotonic in the window."""
+
+    def setUp(self):
+        os.environ.pop("HARNESS_CONTEXT_TOKENS", None)
+
+    def test_fallback_and_default_window_keep_the_defaults(self):
+        """Unknown and 32K windows keep RESULT_KEEP=6 and RESULT_SHARE=0.3."""
+        self.assertEqual(_adaptive_result_keep(0), 6)
+        self.assertEqual(_adaptive_result_keep(32000), 6)
+        self.assertEqual(_adaptive_result_share(0), 0.3)
+        self.assertEqual(_adaptive_result_share(32000), 0.3)
+
+    def test_share_and_keep_are_monotonic_in_the_window(self):
+        """Larger windows never shrink either limit, and 16K is tighter than 128K."""
+        windows = (1024, 4096, 8192, 16384, 32000, 65536, 128000, 256000)
+        shares = [_adaptive_result_share(w) for w in windows]
+        keeps = [_adaptive_result_keep(w) for w in windows]
+        self.assertEqual(shares, sorted(shares), f"shares must be monotonic: {shares}")
+        self.assertEqual(keeps, sorted(keeps), f"keeps must be monotonic: {keeps}")
+        self.assertLess(_adaptive_result_share(16384), _adaptive_result_share(128000))
+        self.assertLess(_adaptive_result_keep(16384), _adaptive_result_keep(128000))
+        self.assertTrue(all(0.05 <= share <= 0.5 for share in shares))
+        self.assertTrue(all(keep >= 1 for keep in keeps))
+
+    def test_fill_ratio_still_adjusts_the_window_share(self):
+        """At the default window the fill tiers match result_share(); they stay
+        ordered (and window-monotonic) at other windows."""
+        self.assertEqual(_adaptive_result_share(32000, 0.9), 0.15)
+        self.assertEqual(_adaptive_result_share(32000, 0.2), 0.45)
+        self.assertLess(_adaptive_result_share(128000, 0.9), _adaptive_result_share(128000, 0.2))
+        self.assertLess(_adaptive_result_share(16384, 0.9), _adaptive_result_share(128000, 0.9))
+
+    def test_pool_holds_less_for_a_small_window(self):
+        """The same budget and results give a smaller pool at 16K than at 128K."""
+        folder = tempfile.mkdtemp()
+        self.addCleanup(shutil.rmtree, folder, True)
+        store = SessionStore(folder)
+        self.addCleanup(store.close)
+        for _ in range(100):
+            store.add_tool_result("shell", "word " * 200, "word " * 200, consumed=False)
+        small, _ = context_module._tool_result_pool(store, budget=10000, result_keep=1, used=0,
+                                                    model_window=16384)
+        large, _ = context_module._tool_result_pool(store, budget=10000, result_keep=1, used=0,
+                                                    model_window=128000)
+        self.assertLess(len(small), len(large),
+                        "a 16K window must hold less earlier-result text than a 128K one")
+
+    def test_build_uses_the_adaptive_share(self):
+        """build() consults _adaptive_result_share: forcing a tiny share shrinks
+        the earlier-results block the build sends."""
+        from unittest.mock import patch
+
+        folder = tempfile.mkdtemp()
+        self.addCleanup(shutil.rmtree, folder, True)
+        store = SessionStore(folder)
+        self.addCleanup(store.close)
+        store.add("user", "What is 2+2?")
+        store.add("bot", "4.")
+        for i in range(20):
+            store.add_tool_result("shell", f"MARK{i} " + "word " * 200, f"MARK{i} " + "word " * 200)
+        with patch.object(context_module, "_adaptive_result_share", return_value=0.01):
+            tight = build(store, "Bench", model_window=32000)
+        with patch.object(context_module, "_adaptive_result_share", return_value=0.45):
+            roomy = build(store, "Bench", model_window=32000)
+        tight_text = "\n".join(m.get("content", "") for m in tight)
+        roomy_text = "\n".join(m.get("content", "") for m in roomy)
+        self.assertLess(len(tight_text), len(roomy_text),
+                        "build() must shrink with a forced tiny adaptive share")
 
 
 if __name__ == "__main__":
