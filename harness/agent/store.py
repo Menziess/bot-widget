@@ -249,6 +249,53 @@ class SessionStore:
     def set_summary(self, text: str) -> None:
         self.set("summary", text)
 
+    @property
+    def pending_summary(self) -> str:
+        """A summary whose model call finished but which no request has used yet."""
+        return self.get("pending_summary")
+
+    def set_pending_summary(self, text: str, upto: int | None = None) -> None:
+        text = (text or "").strip()
+        if not text:
+            return
+        self.set("pending_summary", text)
+        if upto is not None:
+            self.set("pending_summary_upto", str(upto))
+
+    def _append_summary_text(self, text: str) -> None:
+        text = (text or "").strip()
+        if not text:
+            return
+        self.set("summary", "\n".join(filter(None, (self.summary, text))))
+
+    def fold_pending_summary(self) -> bool:
+        """Append a pending summary to the stored one and clear it. Idempotent."""
+        pending = self.pending_summary
+        if not pending:
+            return False
+        self._append_summary_text(pending)
+        try:
+            upto = int(self.get("pending_summary_upto") or 0)
+        except ValueError:
+            upto = 0
+        if upto:
+            try:
+                current = int(self.get("summary_upto") or 0)
+            except ValueError:
+                current = 0
+            self.set("summary_upto", str(max(current, upto)))
+        self.set("pending_summary", "")
+        self.set("pending_summary_upto", "")
+        return True
+
+    def append_summary(self, text: str) -> bool:
+        """Append *text* to the one summary, folding any pending summary first."""
+        if not (text or "").strip():
+            return False
+        self.fold_pending_summary()
+        self._append_summary_text(text)
+        return True
+
     def usage(self, line: dict) -> None:
         """One turn's numbers, in the same folder, for the measurement in phase 5."""
         with open(os.path.join(self.folder, "usage.jsonl"), "a") as fh:

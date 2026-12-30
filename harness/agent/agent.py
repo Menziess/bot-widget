@@ -3,9 +3,10 @@ behind it.
 
 No tools yet. A turn is: store the message, build the request, stream the answer into the bubble,
 store the answer, write a usage line, and only then let a summary run. This turn does not wait
-for it. The next request waits up to context.SUMMARY_WAIT_S, then sends anyway. A summary that
-already finished does not add that wait. A summary never runs while an answer streams; one that
-finishes late is stored before a later turn. It starts when the answer filled FILL_SUMMARISE of
+for it. The next request is built from the last stored summary and does not wait for a pending
+one; a pending summary is appended when it finishes, before a later request. A summary never
+runs while an answer streams; one that finishes late is stored before a later turn. It starts
+when the answer filled FILL_SUMMARISE of
 the window, or when the chat holds more than SUMMARY_AFTER messages.
 """
 
@@ -290,7 +291,7 @@ class LeanAgent:
         self._prompt_cache: dict[str, tuple[str, str]] = {}  # per session: (prompt digest, last plain answer)
         self.router_classifier = None  # a callable text -> route name; None uses router.classify locally
         self._route = "main"  # the route of the turn in progress, for the usage line
-        self._summary_task = None  # compaction from the previous turn, awaited before the next request
+        self._summary_task = None  # compaction from the previous turn, running in the background
         self._last_request = None  # the messages just sent, so a summary can extend them instead of re-prefilling
         self.conn = None
         self._cancelled: set[str] = set()
@@ -772,7 +773,7 @@ class LeanAgent:
         answer = LiveAnswer(self, session_id, SKILL_ENDINGS if skill_on else ())
         if (ack := router.first_reply(self._route)):
             await self._chunk(session_id, "thought", ack)  # visible at once; the main model still answers
-        await self._wait_for_summary()
+        await self._fold_pending(store)  # a finished pending summary folds in now, no wait for one in flight
         self._stream_idle.clear()
         self._streaming = True
 
@@ -1017,7 +1018,7 @@ class LeanAgent:
                 self.model.complete, context.condense_request(messages, older[:4]))
             store.db.execute("delete from messages where id in (select id from messages order by id limit 4)")
             store.db.commit()
-            store.set_summary("\n".join(filter(None, (store.summary, summary.strip()))))
+            store.append_summary(summary)  # appends, never replaces the earlier summary
             # The mark counts stored messages from the oldest, so it moves down with the four that left.
             store.set("summary_upto", str(max(0, int(store.get("summary_upto") or 0) - 4)))
         except Exception:
@@ -1118,8 +1119,9 @@ class LeanAgent:
         # Old tool results become stubs at every turn's end, before the summary trigger fires.
         # The keep is the one the next request's build() uses: the agent builds with model_window=0.
         store.stub_old_results(context._adaptive_result_keep(0))
-        # After the answer is stored, and only then. This turn does not wait. The next request does,
-        # briefly, unless this summary has already finished. A summary still in flight keeps the task.
+        # After the answer is stored, and only then. This turn does not wait, and neither does
+        # the next request: it builds from the last stored summary and folds a finished
+        # pending one in at its build. A summary still in flight keeps the task.
         # One request, not the turn's total: usage["prompt_tokens"] sums every step, so a
         # multi-step turn trips FILL_SUMMARISE even when no single request was near full.
         # The largest step's prompt is the fullest request the window ever saw.
@@ -1145,19 +1147,20 @@ class LeanAgent:
                 if listing := self.jobs.wake_listing():
                     messages.append({"role": "user", "content": listing})
 
-    async def _wait_for_summary(self) -> None:
-        """Give the previous turn's compaction SUMMARY_WAIT_S to finish before this request is built.
+    async def _fold_pending(self, store: SessionStore) -> None:
+        """Fold a finished pending summary into the stored one, before this request is built.
 
-        On timeout the request is sent anyway. The summary keeps running and is stored once no
-        answer is streaming, so a later turn sees it.
+        A summary still in flight is left alone: this request uses the last stored summary,
+        and the pending one folds in at a later build. Folding is idempotent, so the
+        summary task and this call never both report it.
         """
-        task = self._summary_task
-        if task is None or task.done():
-            return
-        # wait, not wait_for: a timeout must leave the summary running.
-        done, _pending = await asyncio.wait({task}, timeout=context.SUMMARY_WAIT_S)
-        if task in done:
-            task.result()
+        try:
+            folded = store.fold_pending_summary()
+        except Exception:
+            folded = False
+        if folded:
+            for session_id in self.stores:
+                await self._usage(session_id, store, compacted=True)
 
     def _pin(self, store: SessionStore) -> Tool:
         """A fact the user wants kept: written to the store, so it rides along after the summary folds
@@ -2168,7 +2171,13 @@ class LeanAgent:
                 # finish once the answer ends.
                 if session_id in self._cancelled or retries >= 2 or other_retried:
                     raise
-                if not str(error).startswith("The model sent no data") and (
+                text = str(error)
+                # A client error (401, 403, ...) does not heal while a summary runs, so it
+                # surfaces at once; only a stall or a server-side failure gets the one retry,
+                # and only while a summary is still in flight.
+                if text.startswith("HTTP 4") and not text.startswith("HTTP 429:"):
+                    raise
+                if not text.startswith("The model sent no data") and (
                         self._summary_task is None or self._summary_task.done()):
                     raise
                 other_retried = True
@@ -2293,10 +2302,14 @@ class LeanAgent:
             while self._streaming:
                 await self._stream_idle.wait()
             if summary.strip():
-                store.set_summary(summary.strip())
-                store.set("summary_upto", str(upto))
-                for session_id in self.stores:
-                    await self._usage(session_id, store, compacted=True)
+                # Stage it as pending, then fold it in: a request built in between uses the
+                # last stored summary and picks this one up at its next build, without waiting
+                # for this task. Folding here (once no answer streams) is a no-op when a
+                # request already folded it, so the compacted notice goes out once.
+                store.set_pending_summary(summary, upto)
+                if store.fold_pending_summary():
+                    for session_id in self.stores:
+                        await self._usage(session_id, store, compacted=True)
         except ModelError:
             if older and upto is not None:
                 try:

@@ -3,8 +3,10 @@
 The request is the stable prefix, the summary that is already there, the facts that must never
 be lost, and as many recent turns as the budget holds. Older turns are folded into the summary
 between turns: after an answer is stored, and before the next request is built. That request
-waits up to SUMMARY_WAIT_S, then sends anyway. A summary never runs while an answer is
-streaming, and one that finishes late is applied before a later turn. It starts when the last
+is built from the last stored summary and does not wait for a pending one; a pending summary
+is appended to the stored one at the next build, so the prefix only ever appends. A summary
+never runs while an answer is streaming, and one that finishes late is applied before a later
+turn. It starts when the last
 answer filled at least FILL_SUMMARISE of the window, or when the chat holds more than
 SUMMARY_AFTER messages. The count stays so a long thread of short turns still folds, and the
 fill line so a shorter thread of long turns folds before it reaches that count.
@@ -201,9 +203,6 @@ PRE_FINISH_CHECKLIST = (
 )
 # Above this fill, build() first drops the lowest-scored memories instead of waiting for a summary.
 TRIM_FILL = 0.9
-# Seconds the next request waits for that compaction. Then it is sent, and the summary is stored
-# once no answer is streaming, before a later turn. A summary that already finished does not wait.
-SUMMARY_WAIT_S = 20
 RESULT_KEEP = 6  # tool results from earlier turns offered to the next request
 RESULT_SHARE = 0.3  # of the room left after the pinned prefix; older results shrink to stubs beyond it
 RESULT_STUB = 160  # characters of a shortened result
@@ -923,6 +922,12 @@ def build_prefix(store, bot: str, model=None, workspace: str | None = None,
     def _push(text: str) -> None:
         messages.append({"role": "system", "text": text})
 
+    # A finished summary that no request used yet folds in here, appended, so building
+    # never waits for a summary still in flight.
+    try:
+        store.fold_pending_summary()
+    except Exception:
+        pass  # a store without pending summaries builds from the stored summary
     _push(system_text(bot) + "\n\n" + OBLIGATIONS)
     if resolve_workspace(ws_path):
         _push(JOB_RULES)
@@ -1274,7 +1279,7 @@ def to_summarise(store, *, filled: bool = False) -> list[dict]:
     keep = store.get("summary_upto")
     start = int(keep or 0)
     end = len(messages) - KEEP_TURNS * 2
-    # A summary of two new messages costs a model call, and the next request waits for it: fold in batches.
+    # A summary of two new messages costs a model call, so fold in batches.
     if end - start < (1 if filled else SUMMARY_BATCH):
         return []
     return messages[start:end]
