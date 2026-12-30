@@ -682,8 +682,9 @@ def build(store, bot: str, model_window: int = 0, model=None, workspace: str | N
     cacheable part; the date rides on the newest user message. `fill_conversation` appends the
     newest turns the budget holds. An earlier tool call stays a native assistant tool_calls
     message and a role=tool result; it is not folded into the next user line. `add_tail`
-    appends the reminder, then the runtime facts (model, provider, location), after the cache
-    boundary, so a restart with a different model never moves the prefix either.
+    appends the runtime facts (model, provider, location), then the earlier tool results,
+    then the reminder last, after the cache boundary, so a restart with a different model
+    never moves the prefix either, and only a reminder change moves the final block.
 
     The tool names ride as one line in the prefix. When the set changes, the previous line stays
     in the prefix and only the new line goes to the tail, as a user message, so the cacheable part
@@ -714,9 +715,10 @@ def build(store, bot: str, model_window: int = 0, model=None, workspace: str | N
     if model is not None:
         _anchor_date(messages)
     tail_start = len(messages)
-    add_tail(store, messages, budget, model_window, model=model)
     if tail_names:
+        # Before add_tail, so the reminder stays the last message.
         messages.append({"role": "user", "text": "Available tools: " + ", ".join(tail_names)})
+    add_tail(store, messages, budget, model_window, model=model)
     _enforce_hard_cap(messages, tail_start, model_window, model, store)
     if names:
         # A build without tools (meter) must not clear the set: the next real build still
@@ -982,28 +984,31 @@ def _tool_result_pool(store, budget: int, result_keep: int, used: int) -> tuple[
 
 
 def add_tail(store, messages: list[dict], budget: int, model_window: int = 0, model=None) -> None:
-    """Append the per-turn tail: the reminder, the runtime facts, then stored tool-result rows.
+    """Append the per-turn tail: the runtime facts, stored tool-result rows, then the reminder last.
     Everything before this is the stable prefix and carries cache: True; the tail changes per
     turn and stays unmarked. The runtime facts (model, provider, location) change on every
-    bot start, so they ride here, after the reminder, never in the prefix.
+    bot start, so they ride here, never in the prefix. The reminder is the most volatile
+    field in the tail, so it goes last: a change to it only moves the final system
+    message, and everything before it stays byte-identical for the provider cache.
 
     A call the model made stays a role=tool message in the conversation. This block is only
     the table of stored results, shortened when they are old or large, so the full output is
     not sent again. build() stubs those rows in the DB first, so `shown` is already a stub here."""
     result_keep = _adaptive_result_keep(model_window)
     reminder = store.get("reminder")
-    if reminder:
-        messages.append({"role": "system", "text": reminder})
     facts_about_runtime = runtime_facts(model)
     if facts_about_runtime:
         messages.append({"role": "system", "text": facts_about_runtime})
 
     # As in fill_conversation, budget already reserves SYSTEM_TOKENS for the pinned block.
+    # The reminder rides after the results, so count its length here as well.
     used = max(0, sum(len(message["text"]) for message in messages if message["role"] == "system")
-                - SYSTEM_TOKENS * 4)
+                - SYSTEM_TOKENS * 4) + len(reminder or "")
     text, _token_cost = _tool_result_pool(store, budget, result_keep, used)
     if text:
         messages.append({"role": "system", "text": text})
+    if reminder:
+        messages.append({"role": "system", "text": reminder})
 
 
 def _wire(message: dict) -> dict | None:

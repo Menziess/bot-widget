@@ -164,8 +164,8 @@ class _RemoteModel:
 
 
 class TailAnchoredRuntimeFacts(unittest.TestCase):
-    """Runtime facts (model, provider, host) ride in the tail after the reminder, so two
-    builds with different model facts share every message before the reminder."""
+    """Runtime facts (model, provider, host) ride in the tail before the reminder, so two
+    builds with different model facts share every message before the runtime facts."""
 
     def setUp(self):
         self.dir = tempfile.mkdtemp()
@@ -176,26 +176,26 @@ class TailAnchoredRuntimeFacts(unittest.TestCase):
         self.store.add("bot", "hello")
         self.store.set("reminder", "Stay brief.")
 
-    def _before_reminder(self, built):
+    def _before_facts(self, built):
         return built[:next(i for i, message in enumerate(built)
-                          if message["content"] == "Stay brief.")]
+                          if message["content"].startswith("Runtime facts"))]
 
-    def test_prefix_before_reminder_is_identical_when_model_facts_change(self):
-        """Should keep everything before the reminder byte-identical when only the model changes."""
+    def test_prefix_before_facts_is_identical_when_model_facts_change(self):
+        """Should keep everything before the runtime facts byte-identical when only the model changes."""
         first = context.build(self.store, "Ada", model=_LocalModel())
         second = context.build(self.store, "Ada", model=_RemoteModel())
-        self.assertEqual(self._before_reminder(first), self._before_reminder(second))
+        self.assertEqual(self._before_facts(first), self._before_facts(second))
         self.assertIn("Model: local", "\n".join(m["content"] for m in first))
         self.assertIn("Model: anthropic/claude-sonnet-4", "\n".join(m["content"] for m in second))
 
-    def test_runtime_facts_ride_after_the_reminder(self):
-        """Should put the facts block after the reminder, unmarked, never in the prefix."""
+    def test_runtime_facts_ride_before_the_reminder(self):
+        """Should put the facts block before the reminder, unmarked, never in the prefix."""
         built = context.build(self.store, "Ada", model=_LocalModel())
         reminder_at = next(i for i, m in enumerate(built) if m["content"] == "Stay brief.")
         facts_at = next(i for i, m in enumerate(built) if m["content"].startswith("Runtime facts"))
-        self.assertGreater(facts_at, reminder_at)
+        self.assertLess(facts_at, reminder_at)
         self.assertNotIn("cache", built[facts_at])
-        self.assertNotIn("Runtime facts", "\n".join(m["content"] for m in built[:reminder_at]))
+        self.assertNotIn("Runtime facts", "\n".join(m["content"] for m in built[:facts_at]))
         self.assertEqual(context.build_prefix(self.store, "Ada", model=_LocalModel()),
                          context.build_prefix(self.store, "Ada", model=_RemoteModel()))
 

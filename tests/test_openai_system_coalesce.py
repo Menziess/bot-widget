@@ -88,8 +88,8 @@ class CoalesceSystem(unittest.TestCase):
         self.assert_qwen_ok(sent)
 
     def test_a_tool_turn_with_lean_ack_and_loop_detector_paths_obeys_the_qwen_rule(self):
-        """context.build emits several system messages, then reminder and earlier tool results
-        after the turns. A tool-call step appends assistant tool_calls and tool results. Ack-first
+        """context.build emits several system messages, then earlier tool results and the
+        reminder last, after the turns. A tool-call step appends assistant tool_calls and tool results. Ack-first
         and LoopDetector run in _answer on every such turn; they must not be able to leave a second
         system message on the wire."""
         LoopDetector(3, 4)  # constructed the way _answer does; it never injects role=system

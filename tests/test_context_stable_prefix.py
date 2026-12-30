@@ -220,6 +220,24 @@ class TestReminderAtEnd(unittest.TestCase):
         self.assertIn("Remember to check the diff.", context[-1]["content"],
                       "the reminder must be in the last message")
 
+    def test_skill_marker_change_only_moves_the_last_message(self):
+        """Should keep everything before the reminder byte-identical when only its
+        skill-active marker changes, with earlier tool results riding before it."""
+        store = self._make_store([("user", "hi"), ("bot", "hello")])
+        store.add_tool_result("read_file", "file content", "file content")
+        store.set("reminder", "Skill active: none.")
+        os.environ.pop("HARNESS_MEMORY_DIR", None)
+        a = build(store, "Bot", model_window=8192)
+        store.set("reminder", "Skill active: browser-act.")
+        b = build(store, "Bot", model_window=8192)
+        self.assertEqual(a[:-1], b[:-1],
+                         "only the final reminder block may change when only its marker changes")
+        self.assertNotEqual(a[-1], b[-1])
+        self.assertIn("Skill active: browser-act.", b[-1]["content"])
+        results_at = next(i for i, m in enumerate(b) if "Earlier tool results" in m["content"])
+        self.assertLess(results_at, len(b) - 1,
+                        "the earlier tool results must ride before the reminder")
+
 
 if __name__ == "__main__":
     unittest.main()
