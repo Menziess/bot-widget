@@ -279,8 +279,11 @@ class ResultStubThroughBuild(unittest.TestCase):
 
     def _build_with_oldest(self, shown: str, name: str = "read_file"):
         self.store.add_tool_result(name, shown, shown)
+        # The kept results are padded so the total crosses the RESULT_SHARE
+        # pool threshold: only then does the oldest flip to a stub in one batch.
         for i in range(context.RESULT_KEEP):
-            self.store.add_tool_result(f"new{i}", f"new{i} ok.", f"new{i} ok.")
+            body = f"new{i} ok. " + "y" * 6000
+            self.store.add_tool_result(f"new{i}", body, body)
         return context.build(self.store, "b", model_window=32000)
 
     def test_build_keeps_a_300_char_old_result_whole(self):

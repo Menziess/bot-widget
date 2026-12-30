@@ -1155,7 +1155,9 @@ class LeanAgent:
                      "cancelled": cancelled})
         # Old tool results become stubs at every turn's end, before the summary trigger fires.
         # The keep is the one the next request's build() uses: the agent builds with model_window=0.
-        store.stub_old_results(context._adaptive_result_keep(0))
+        # Batched on the same pool threshold as build(): below it nothing flips.
+        store.stub_old_results(context._adaptive_result_keep(0),
+                               threshold=int(context._budget_chars(0) * context._adaptive_result_share(0)))
         # After the answer is stored, and only then. This turn does not wait, and neither does
         # the next request: it builds from the last stored summary and folds a finished
         # pending one in at its build. A summary still in flight keeps the task.

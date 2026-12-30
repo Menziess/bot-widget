@@ -157,9 +157,9 @@ class ToolResultPool(unittest.TestCase):
         self.assertEqual(context._tool_result_pool(self.store, budget=10000, result_keep=2, used=0),
                          ("", 0))
 
-        # Generous pool: newest two verbatim, the older large one as a stub.
+        # Pool exceeded: newest two verbatim, the older large one as a stub.
         store = self._fresh()
-        store.add_tool_result("read_file", "old " + "word " * 200, "old " + "word " * 200)
+        store.add_tool_result("read_file", "old " + "word " * 2000, "old " + "word " * 2000)
         store.add_tool_result("shell", "middle body", "middle body")
         store.add_tool_result("read_file", "newest body", "newest body")
         text, cost = context._tool_result_pool(store, budget=10000, result_keep=2, used=0)
