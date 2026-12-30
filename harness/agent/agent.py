@@ -1717,7 +1717,12 @@ class LeanAgent:
         restart still says what happened, and is not kept in the tool-results table.
         """
         from harness.agent.spill import spill
+        from harness.agent.tools import _cap_path
         shown, path = spill(answer, name) if isinstance(answer, str) else (answer, "")
+        if not path and isinstance(answer, str):
+            # The tool already capped the result and wrote the spill file; spill() saw only
+            # the capped text, so take the path from its marker instead of losing it.
+            path = _cap_path(answer)
         text = shown if isinstance(shown, str) else str(shown)
         store.add("tool", text, call_id=call_id)
         if outcome == "ok" and isinstance(answer, str) and answer:

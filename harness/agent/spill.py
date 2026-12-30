@@ -44,6 +44,26 @@ def _prune(folder: str) -> None:
         pass
 
 
+def save(text: str, name: str = "tool") -> str:
+    """Write *text* whole to the spill folder and return its path, or '' when it cannot be written.
+
+    The digest alone keys the file, so identical output reuses one path. A volatile name here
+    makes every repeat look like a new answer and blinds the loop detector's repeat budget."""
+    folder = spill_dir()
+    try:
+        os.makedirs(folder, mode=0o700, exist_ok=True)
+        _prune(folder)
+        safe = "".join(ch if ch.isalnum() else "-" for ch in name)[:24] or "tool"
+        digest = hashlib.sha256(text.encode(errors="replace")).hexdigest()[:8]
+        path = os.path.join(folder, f"{safe}-{digest}.txt")
+        fd = os.open(path, os.O_WRONLY | os.O_CREAT | os.O_TRUNC, 0o600)
+        with os.fdopen(fd, "w") as fh:
+            fh.write(text)
+    except OSError:
+        return ""
+    return path
+
+
 def spill(text: str, name: str = "tool") -> tuple[str, str]:
     """Return ``(shown, path)``. *shown* is *text* itself when it is small (path is ''), else the head,
     a note with the path and the tail. When the file cannot be written, the head and tail are still shown."""
@@ -52,21 +72,7 @@ def spill(text: str, name: str = "tool") -> tuple[str, str]:
         return text, ""
     head, tail = text[:int(cap * HEAD_SHARE)], text[-int(cap * TAIL_SHARE):]
     omitted = len(text) - len(head) - len(tail)
-    path = ""
-    folder = spill_dir()
-    try:
-        os.makedirs(folder, mode=0o700, exist_ok=True)
-        _prune(folder)
-        safe = "".join(ch if ch.isalnum() else "-" for ch in name)[:24] or "tool"
-        digest = hashlib.sha256(text.encode(errors="replace")).hexdigest()[:8]
-        # No timestamp: the digest alone keys the file, so identical output reuses one path. A volatile name here
-        # makes every repeat look like a new answer and blinds the loop detector's repeat budget.
-        path = os.path.join(folder, f"{safe}-{digest}.txt")
-        fd = os.open(path, os.O_WRONLY | os.O_CREAT | os.O_TRUNC, 0o600)
-        with os.fdopen(fd, "w") as fh:
-            fh.write(text)
-    except OSError:
-        path = ""
+    path = save(text, name)
     lines = text.count("\n") + 1
     where = (f"The full output ({len(text)} characters, {lines} lines) is in {path}. Read part of it with "
              f"read_file (offset and limit are line numbers) or search it with rg."
