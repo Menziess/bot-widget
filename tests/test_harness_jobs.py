@@ -97,8 +97,13 @@ class RecordingModel(ScriptModel):
 
     def stream(self, messages, tools=None, stop=None, opened=None):
         self.seen.append(json.dumps(messages))
-        self.tool_names = [tool["function"]["name"] for tool in tools or []]
-        self.specs = json.dumps(tools or [])
+        parsed = []
+        for message in messages:
+            if message.get("tool_defs") and message.get("content"):
+                parsed.extend(json.loads(message["content"].split("\n", 1)[1]))
+        self.tool_names = [spec["function"]["name"] for spec in parsed] or [
+            tool["function"]["name"] for tool in tools or []]
+        self.specs = json.dumps(parsed or tools or [])
         return super().stream(messages, tools, stop, opened)
 
 
