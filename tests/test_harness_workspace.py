@@ -547,6 +547,40 @@ class WorkspaceRules(unittest.TestCase):
         # Should be capped at MAX_RULE_CHARS (8000) plus header.
         self.assertLess(len(rules), 20000)
 
+    def test_subdir_rules_appear_labelled_and_depth_two_is_skipped(self):
+        folder = tempfile.mkdtemp()
+        self.addCleanup(shutil.rmtree, folder, True)
+        _write(os.path.join(folder, "AGENTS.md"), "ROOT RULE")
+        _write(os.path.join(folder, "api", "CLAUDE.md"), "API RULE")
+        _write(os.path.join(folder, "web", "AGENTS.md"), "WEB RULE")
+        _write(os.path.join(folder, "api", "deep", "AGENTS.md"), "DEEP RULE")
+        rules = load_workspace_rules(folder)
+        self.assertIn("# Project guidance (AGENTS.md):\nROOT RULE", rules)
+        self.assertIn("# Project guidance (CLAUDE.md in api):\nAPI RULE", rules)
+        self.assertIn("# Project guidance (AGENTS.md in web):\nWEB RULE", rules)
+        self.assertLess(rules.index("ROOT RULE"), rules.index("API RULE"))
+        self.assertLess(rules.index("API RULE"), rules.index("WEB RULE"))
+        self.assertNotIn("DEEP RULE", rules)
+
+    def test_subdir_rules_share_the_budget_most_specific_first(self):
+        folder = tempfile.mkdtemp()
+        self.addCleanup(shutil.rmtree, folder, True)
+        _write(os.path.join(folder, "AGENTS.md"), "R" * 20)
+        _write(os.path.join(folder, "api", "AGENTS.md"), "x" * 20)
+        _write(os.path.join(folder, "web", "AGENTS.md"), "y" * 20)
+        os.environ["HARNESS_RULES_MAX_CHARS"] = "45"
+        self.addCleanup(os.environ.pop, "HARNESS_RULES_MAX_CHARS", None)
+        rules = load_workspace_rules(folder)
+        self.assertEqual(rules.count("x"), 20)
+        self.assertEqual(rules.count("y"), 20)
+        self.assertEqual(rules.count("R"), 5)
+
+    def test_subdirs_without_rules_mean_unchanged_empty_output(self):
+        folder = tempfile.mkdtemp()
+        self.addCleanup(shutil.rmtree, folder, True)
+        os.makedirs(os.path.join(folder, "api"))
+        self.assertEqual(load_workspace_rules(folder), "")
+
 
 # ── Builtins ──────────────────────────────────────────────────────────
 

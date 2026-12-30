@@ -1085,16 +1085,37 @@ def _rules_in(folder: str) -> tuple[str, str] | None:
     return None
 
 
+def _child_rule_folders(workspace: str) -> list[str]:
+    """Immediate subdirectories of *workspace*, sorted, that may hold rules: real directories only,
+    so a symlink cannot pull rules from outside the workspace."""
+    try:
+        entries = sorted(os.scandir(workspace), key=lambda entry: entry.name)
+    except OSError:
+        return []
+    folders = []
+    for entry in entries:
+        if entry.name.startswith(".") or entry.name in SKIP_WHILE_FINDING or _is_secret_dir(entry.name):
+            continue
+        try:
+            if entry.is_dir(follow_symlinks=False):
+                folders.append(entry.path)
+        except OSError:
+            continue
+    return folders
+
+
 def load_workspace_rules(workspace: str) -> str:
-    """Rules files from the project root down to *workspace*, root first, so the nearest folder
-    reads last and wins. One file per folder (AGENTS.md, else CLAUDE.md, else .clinerules). The total is
-    capped at HARNESS_RULES_MAX_CHARS (default MAX_RULE_CHARS); when it does not fit, the files nearest
-    the workspace are kept."""
+    """Rules files from the project root down to *workspace*, then the immediate subdirectories of
+    *workspace* (depth 1, sorted), root first, so the nearest folder reads last and wins. One file
+    per folder (AGENTS.md, else CLAUDE.md, else .clinerules). The total is capped at
+    HARNESS_RULES_MAX_CHARS (default MAX_RULE_CHARS); when it does not fit, the most specific files
+    (subdirectories, then *workspace*) are kept."""
     try:
         limit = int(os.environ.get("HARNESS_RULES_MAX_CHARS") or MAX_RULE_CHARS)
     except ValueError:
         limit = MAX_RULE_CHARS
-    folders = []
+    # Reversed, so the final reversed(parts) prints subdirectories in sorted order after the ancestors.
+    folders = list(reversed(_child_rule_folders(workspace)))
     here = workspace
     root = project_root(workspace)
     while True:
@@ -1189,6 +1210,10 @@ def rules_fingerprint(workspace: str) -> tuple:
             if here == root or os.path.dirname(here) == here:
                 break
             here = os.path.dirname(here)
+        for child in _child_rule_folders(workspace):
+            found = _rules_in(child)
+            if found:
+                add(found[1])
         if in_git_repo(workspace) and agent:
             resolved = os.path.realpath(os.path.expanduser(agent))
             if os.path.isdir(resolved):
