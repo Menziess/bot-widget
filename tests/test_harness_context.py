@@ -177,6 +177,51 @@ class ToolResultPool(unittest.TestCase):
         text, _cost = context._tool_result_pool(store, budget=10000, result_keep=1, used=0)
         self.assertLess(len(text), 10000 * context.RESULT_SHARE * 1.1)
 
+    def test_older_results_become_one_line_pointers_when_the_stub_does_not_fit(self):
+        """Eight large results with paths, pool too small for any stub: every
+        result rides as a one-line pointer naming its path, with no body text."""
+        store = self._fresh()
+        for i in range(8):
+            body = f"result {i} " + "word " * 1000
+            store.add_tool_result("read_file", body, body, path=f"/tmp/spill/result-{i}.txt")
+        text, _cost = context._tool_result_pool(store, budget=1000, result_keep=1, used=0)
+        for i in range(8):
+            self.assertIn(f"/tmp/spill/result-{i}.txt", text)
+        self.assertIn("read_file it if needed", text)
+        self.assertNotIn("(shortened)", text)
+        self.assertEqual(text.count("word"), 0)
+        self.assertLess(len(text), 1000)
+
+    def test_build_with_eight_large_results_names_paths_and_keeps_full_text(self):
+        """build() at a small window names every spill path in the earlier-results
+        section, fits the budget, and leaves the full text in the store."""
+        self.store.add("user", "What was in those files?")
+        for i in range(8):
+            body = f"result {i} " + "word " * 1000
+            self.store.add_tool_result("read_file", body, body, path=f"/tmp/spill/result-{i}.txt")
+        built = context.build(self.store, "Ada", model_window=4000)
+        sections = [m["content"] for m in built
+                    if m["content"].startswith("Earlier tool results")]
+        self.assertEqual(len(sections), 1)
+        for i in range(8):
+            self.assertIn(f"/tmp/spill/result-{i}.txt", sections[0])
+        self.assertLessEqual(len(sections[0]), context._budget_chars(4000))
+        self.assertEqual([len(row["full"]) for row in self.store.tool_results(None)],
+                         [5009] * 8)
+
+    def test_two_results_are_not_stubbed_or_pointed(self):
+        """Two small results ride verbatim: no stub, no pointer, nothing shrunk."""
+        self.store.add_tool_result("read_file", "first result", "first result",
+                                  path="/tmp/spill/first.txt")
+        self.store.add_tool_result("read_file", "second result", "second result",
+                                   path="/tmp/spill/second.txt")
+        built = context.build(self.store, "Ada", model_window=32000)
+        blob = "\n".join(m["content"] for m in built)
+        self.assertIn("[read_file]\nfirst result", blob)
+        self.assertIn("[read_file]\nsecond result", blob)
+        self.assertNotIn("(shortened)", blob)
+        self.assertNotIn("read_file it if needed", blob)
+
 
 if __name__ == "__main__":
     unittest.main()
