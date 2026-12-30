@@ -358,6 +358,8 @@ class AcpLink:
         with self._lock:
             running = self._sending or self._followup
             client = self._client
+            if running and self._halted:
+                return False, "still answering the last message"
             if running and client is None:
                 return False, "the agent is not running"
         if not running:

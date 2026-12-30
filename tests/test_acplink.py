@@ -684,6 +684,7 @@ class AcpTurns(unittest.TestCase):
         link._halted = True
         link._client = object()  # steering is possible, but a stopped turn takes none
         self.assertFalse(link.send("too late")[0], "a stopped turn takes no steering")
+        self.assertFalse(link.steer("too late")[0], "a stopped turn takes no steering either")
         link._halted = False
         link._client = None
         ok, why = link.send("not yet")

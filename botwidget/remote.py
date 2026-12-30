@@ -107,7 +107,16 @@ def serve(faces) -> ThreadingHTTPServer:
             files, error = _store_images(images)
             if error:
                 return self._reply(400, {"ok": False, "error": error})
-            ok, error = face.link.send(attachments.message_with(text, files), wake=wake)
+            # Steer into a running turn instead of rejecting it; a link without steer
+            # (and steer itself, when idle) falls back to a plain send.
+            message = attachments.message_with(text, files)
+            if hasattr(face.link, "steer"):
+                ok, error = face.link.steer(message, wake=wake)
+            else:
+                try:
+                    ok, error = face.link.send(message, wake=wake)
+                except TypeError:  # a link whose send takes no wake flag
+                    ok, error = face.link.send(message)
             self._reply(200 if ok else 409, {"ok": ok, "error": error})
 
         def do_GET(self):
