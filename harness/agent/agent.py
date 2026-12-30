@@ -1251,7 +1251,10 @@ class LeanAgent:
             reported, counted=bool(reported), store=store, bot=self.bot, model=self.model,
             workspace=self._workspace) >= context.FILL_SUMMARISE
         if not cancelled and not self._summarising:
-            self._summary_task = asyncio.create_task(self.summarise(store, filled=filled))
+            # Reported tokens size a fold the fill trigger already started; a long chat
+            # with a small reported prompt still folds by message count.
+            self._summary_task = asyncio.create_task(
+                self.summarise(store, filled=filled, reported_tokens=reported if filled else None))
 
     async def _drain_steers(self, session_id: str, store: SessionStore, messages: list) -> None:
         """Play in what was steered into this turn: stored and in the next request.
@@ -2396,7 +2399,8 @@ class LeanAgent:
             update = AgentThoughtChunk(session_update="agent_thought_chunk", content=content)
         await self.conn.session_update(session_id=session_id, update=update)
 
-    async def summarise(self, store: SessionStore, filled: bool = False) -> None:
+    async def summarise(self, store: SessionStore, filled: bool = False,
+                        reported_tokens: int | None = None) -> None:
         """Fold older turns once the window is FILL_SUMMARISE full, or SUMMARY_AFTER is passed.
 
         Runs after an answer is stored and before the next request. A second one at a time
@@ -2411,11 +2415,12 @@ class LeanAgent:
         try:
             while self._streaming:
                 await self._stream_idle.wait()
-            older = context.to_summarise(store, filled=filled)
+            older = context.to_summarise(store, filled=filled, reported_tokens=reported_tokens,
+                                         model_window=getattr(self.model, "context_size", 0) or 0)
             if not older:
                 return
             # The messages this summary covers. A turn that lands while it runs must not move the mark.
-            upto = store.count() - context.KEEP_TURNS * 2
+            upto = int(store.get("summary_upto") or 0) + len(older)
             summary = await asyncio.to_thread(
                 self.model.complete,
                 context.summary_request(self._last_request, older, store.summary))

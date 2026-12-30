@@ -14,6 +14,8 @@ import unittest
 sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 
 from harness.agent.context import (
+    _COMPLETION_MARGIN,
+    FILL_SUMMARISE,
     JOB_RULES,
     OBLIGATIONS,
     RESULT_KEEP,
@@ -22,8 +24,11 @@ from harness.agent.context import (
     SYSTEM_TOKENS,
     _budget_chars,
     _build_background,
+    _token_window,
     build,
+    estimate,
     meter,
+    to_summarise,
 )
 from harness.agent.store import SessionStore
 
@@ -508,6 +513,53 @@ class TestPreBuildStubbing(unittest.TestCase):
         self.assertIn(f"[tool0] (shortened) [{original_len} chars]", text)
         self.assertNotIn("TAIL0", text)
         self.assertIn(f"TAIL{RESULT_KEEP + 1}", text, "the newest result stays verbatim")
+
+
+class TestReportedTokensFold(unittest.TestCase):
+    """to_summarise with reported_tokens folds by token size, not message count."""
+
+    def _window(self):
+        had_key = "HARNESS_CONTEXT_TOKENS" in os.environ
+        original = os.environ.pop("HARNESS_CONTEXT_TOKENS", None)
+        self.addCleanup(lambda: os.environ.__setitem__("HARNESS_CONTEXT_TOKENS", original)
+                        if had_key else os.environ.pop("HARNESS_CONTEXT_TOKENS", None))
+        return _token_window()
+
+    def _store(self, count=30):
+        folder = tempfile.mkdtemp()
+        self.addCleanup(shutil.rmtree, folder, True)
+        store = SessionStore(folder)
+        for number in range(count):
+            store.add("user" if number % 2 == 0 else "bot", f"line {number} " + "x" * 400)
+        return store
+
+    def test_under_the_fill_trigger_no_batch_is_returned(self):
+        window = self._window()
+        store = self._store()
+        self.assertEqual(to_summarise(store, reported_tokens=int(FILL_SUMMARISE * window) - 1), [])
+        self.assertEqual(to_summarise(store, reported_tokens=0), [])
+
+    def test_over_the_trigger_folds_exactly_the_oldest_messages_to_window_minus_margin(self):
+        window = self._window()
+        store = self._store()
+        messages = store.messages()
+        first_three = sum(estimate(message["text"]) for message in messages[:3])
+        reported = window - _COMPLETION_MARGIN + first_three
+        folded = to_summarise(store, reported_tokens=reported)
+        self.assertEqual(folded, messages[:3],
+                         "fold the oldest messages until the reported sum fits window - margin")
+        self.assertLessEqual(reported - sum(estimate(m["text"]) for m in folded),
+                            window - _COMPLETION_MARGIN)
+        self.assertGreater(reported - sum(estimate(m["text"]) for m in folded[:-1]),
+                           window - _COMPLETION_MARGIN)
+
+    def test_fold_starts_after_summary_upto(self):
+        window = self._window()
+        store = self._store()
+        messages = store.messages()
+        store.set("summary_upto", "2")
+        reported = window - _COMPLETION_MARGIN + sum(estimate(m["text"]) for m in messages[2:4])
+        self.assertEqual(to_summarise(store, reported_tokens=reported), messages[2:4])
 
 
 class TestObligationsBlock(unittest.TestCase):

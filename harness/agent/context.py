@@ -1391,18 +1391,38 @@ def _build_background(older: list[dict], budget: int | None = None) -> str:
     return "\n".join([_BACKGROUND_PREFIX, *pick_lines(older, budget), _BACKGROUND_SUFFIX])
 
 
-def to_summarise(store, *, filled: bool = False) -> list[dict]:
+def to_summarise(store, *, filled: bool = False, reported_tokens: int | None = None,
+                 model_window: int = 0) -> list[dict]:
     """The older half of the conversation, and nothing newer than the part that stays verbatim.
 
     `filled` is the window trigger. The message count stays as the other trigger. Either way the
     newest KEEP_TURNS are left as they are, so a full window with nothing older returns nothing.
+
+    `reported_tokens` is the fullest request's real prompt count from the model. Under the fill
+    trigger it skips the summary entirely; over it the oldest messages are folded by token size
+    until the reported count would fall under `window - _COMPLETION_MARGIN`, not by message count.
     """
     messages = store.messages()
-    if not filled and len(messages) <= SUMMARY_AFTER:
-        return []
     keep = store.get("summary_upto")
     start = int(keep or 0)
     end = len(messages) - KEEP_TURNS * 2
+    if reported_tokens is not None:
+        window = _token_window(model_window)
+        if not filled and reported_tokens < FILL_SUMMARISE * window:
+            return []
+        excess = reported_tokens - (window - _COMPLETION_MARGIN)
+        if excess > 0 and end > start:
+            folded: list[dict] = []
+            remaining = excess
+            for message in messages[start:end]:
+                if remaining <= 0:
+                    break
+                folded.append(message)
+                remaining -= estimate(message["text"])
+            if folded:
+                return folded
+    if not filled and len(messages) <= SUMMARY_AFTER:
+        return []
     # A summary of two new messages costs a model call, so fold in batches.
     if end - start < (1 if filled else SUMMARY_BATCH):
         return []
