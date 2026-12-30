@@ -4,6 +4,7 @@ The widget serves a few calls on localhost; the commands here are the client. Th
 are in a file only the owner can read, so another user on the machine cannot talk to your bots.
 """
 
+import base64
 import json
 import os
 import secrets
@@ -13,12 +14,47 @@ import threading
 import time
 import urllib.error
 import urllib.request
+import uuid
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
+from pathlib import Path
+
+from botwidget import attachments
 
 INFO = os.path.join(tempfile.gettempdir(), "bot_widget_remote.json")
 ASK_WAIT_S = 300
 # The one list of remote subcommands. The widget entry and the usage line read it from here.
 COMMANDS = ("bots", "read", "ask", "wake", "reply", "approve", "decline", "interrupt", "reset")
+
+
+IMAGE_EXT = {"image/png": ".png", "image/jpeg": ".jpg", "image/gif": ".gif", "image/webp": ".webp"}
+MAX_IMAGE_BYTES = 5 * 1024 * 1024
+
+
+def _store_images(raw):
+    """Store dashboard-sent images (`[{name, data}]` data URLs, or bare data URLs) as local files; (files, error)."""
+    if not raw:
+        return [], None
+    if not isinstance(raw, list):
+        return None, "images must be a list"
+    decoded = []
+    for entry in raw:
+        data = entry.get("data") or entry.get("data_url") if isinstance(entry, dict) else entry
+        if not isinstance(data, str):
+            return None, "image entries must be names or data URLs"
+        header, _, encoded = data.partition(",")
+        mime = header.removeprefix("data:").split(";")[0]
+        ext = IMAGE_EXT.get(mime)
+        if not header.startswith("data:image/") or ext is None or not encoded:
+            return None, "only a PNG, JPEG, GIF or WebP image can be sent"
+        try:
+            payload = base64.b64decode(encoded, validate=True)
+        except ValueError:
+            return None, "the image could not be read"
+        if len(payload) > MAX_IMAGE_BYTES:
+            return None, "the image is over 5 MB"
+        name = Path(str(entry.get("name") or "")).name if isinstance(entry, dict) else ""
+        decoded.append((f"{Path(name).stem or uuid.uuid4().hex[:12]}{ext}", payload))
+    return [attachments.store_bytes(name, payload) for name, payload in decoded], None
 
 
 def serve(faces) -> ThreadingHTTPServer:
@@ -37,7 +73,7 @@ def serve(faces) -> ThreadingHTTPServer:
             self.wfile.write(data)
 
         def _handle(self, bot: str, text, decision: dict | None = None, interrupt: bool = False, reset: bool = False,
-                    wake: bool = False):
+                    wake: bool = False, images=None):
             if self.headers.get("Authorization") != f"Bearer {token}":
                 return self._reply(403, {"error": "bad token"})
             if bot == "":
@@ -59,7 +95,10 @@ def serve(faces) -> ThreadingHTTPServer:
             if text is None:
                 chat = face.link.chat()
                 return self._reply(200, {**chat, "active": face.link.active(), "note": face.link.note()})
-            ok, error = face.link.send(text, wake=wake)
+            files, error = _store_images(images)
+            if error:
+                return self._reply(400, {"ok": False, "error": error})
+            ok, error = face.link.send(attachments.message_with(text, files), wake=wake)
             self._reply(200 if ok else 409, {"ok": ok, "error": error})
 
         def do_GET(self):
@@ -70,7 +109,7 @@ def serve(faces) -> ThreadingHTTPServer:
             decision = ({"id": str(body["id"]), "accept": bool(body["accept"]), "by": str(body["by"])}
                         if "accept" in body else None)
             self._handle(str(body.get("bot") or ""), str(body.get("text") or ""), decision, bool(body.get("interrupt")),
-                         bool(body.get("reset")), bool(body.get("wake")))
+                         bool(body.get("reset")), bool(body.get("wake")), body.get("images") or body.get("files"))
 
     server = ThreadingHTTPServer(("127.0.0.1", 0), Handler)
     fd = os.open(INFO, os.O_WRONLY | os.O_CREAT | os.O_TRUNC, 0o600)

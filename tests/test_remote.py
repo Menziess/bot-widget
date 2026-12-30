@@ -72,6 +72,56 @@ class RemoteTest(unittest.TestCase):
                 server.shutdown()
                 server.server_close()
 
+    def test_send_with_images_stores_them_and_forwards_attached_local_files(self):
+        """Should store each dashboard image as a local file and hand the bot `Attached local files:`, as the widget does."""
+        import base64
+        from pathlib import Path
+
+        from botwidget import attachments
+
+        png = "data:image/png;base64," + base64.b64encode(b"png-bytes").decode()
+        link = FakeLink()
+        faces = SimpleNamespace(faces={"acp:x": SimpleNamespace(link=link)})
+        with tempfile.TemporaryDirectory() as folder, mock.patch.object(remote, "INFO", os.path.join(folder, "i")), \
+                mock.patch.object(attachments, "TRANSFERS", Path(folder) / "transfers"):
+            server = remote.serve(faces)
+            try:
+                self.assertTrue(remote._call("send", {"bot": "acp:x", "text": "look",
+                                                      "images": [{"name": "pic.png", "mime": "image/png", "data": png},
+                                                                 png]})["ok"])
+                self.assertEqual(remote._call("acp:x")["messages"][0]["text"].splitlines()[0], "look")
+                sent = link.messages[0]["text"]
+                self.assertIn("Attached local files:", sent)
+                for line in sent.splitlines():
+                    if line.startswith("- "):
+                        self.assertEqual(Path(line.split(":", 1)[1].strip()).read_bytes(), b"png-bytes")
+                self.assertTrue(remote._call("send", {"bot": "acp:x", "text": "[afbeelding]",
+                                                      "images": [{"name": "only.png", "data": png}]})["ok"])
+                self.assertTrue(link.messages[1]["text"].startswith("[afbeelding]\n\nAttached local files:"))
+            finally:
+                server.shutdown()
+                server.server_close()
+
+    def test_send_rejects_bad_or_oversized_images_without_sending(self):
+        """Should reject a bad mime, undecodable data and payloads over 5 MB, and send nothing."""
+        import base64
+
+        link = FakeLink()
+        faces = SimpleNamespace(faces={"acp:x": SimpleNamespace(link=link)})
+        with tempfile.TemporaryDirectory() as folder, mock.patch.object(remote, "INFO", os.path.join(folder, "i")):
+            server = remote.serve(faces)
+            try:
+                for bad in ({"name": "x.html", "data": "data:text/html;base64,AAAA"},
+                            {"name": "x.png", "data": "data:image/png;base64,!!!"},
+                            {"name": "big.png", "data": "data:image/png;base64," +
+                             base64.b64encode(b"0" * (5 * 1024 * 1024 + 1)).decode()}):
+                    self.assertFalse(remote._call("send", {"bot": "acp:x", "text": "x", "images": [bad]})["ok"])
+                self.assertEqual(link.messages, [])
+            finally:
+                server.shutdown()
+                server.server_close()
+
+
     def test_interrupt_stops_the_turn_through_the_cli(self):
         link = FakeLink()
         stop = FakeStopSignal()
