@@ -99,6 +99,27 @@ def coalesce_system_messages(messages: list[dict]) -> list[dict]:
     return [merged, *rest]
 
 
+def _build_request(messages: list[dict], tools: list[dict] | None, tool: str, stabilizer) -> dict:
+    """Normalize once for both adapters, so the decisions are made in one place: the tool
+    list is stabilized in the caller's given order, the system messages coalesce into one
+    leading message (``wire``, for Chat Completions), cache marks and tool_choice are decided
+    here. Each adapter only renders its wire shape from the result; transport stays separate.
+
+    ``system`` keeps one entry per original system message, in order, with ``cache`` set
+    unless that message carried ``cache: False``: Anthropic marks a stable block without
+    marking a volatile one beside it, where Chat's merged message can only carry the flag
+    when every merged message did. ``tool_choice`` is ``"none"`` when asked, else the named
+    tool only when a tools array is sent; the adapters render those two shapes themselves.
+    """
+    wire = coalesce_system_messages(messages)
+    return {"system": [{"text": message.get("content") or "", "cache": message.get("cache") is not False}
+                       for message in messages if message.get("role") == "system"],
+            "conversation": [message for message in messages if message.get("role") != "system"],
+            "wire": wire, "tools": stabilizer(tools) if tools else None,
+            "tool_choice": "none" if tool == "none" else (tool if tool and tools else ""),
+            "prompt_caching": any(message.get("cache") is True for message in wire)}
+
+
 def http_error(error: urllib.error.HTTPError, key: str = "") -> ModelError:
     """The provider's refusal, with what it said (cut short). A chat template that cannot take tools or this message
     order comes back as a 400 about the template: that is a choice of model or server, so the message says so."""
@@ -216,19 +237,17 @@ class ChatCompletions:
         self._stable_tools = _ToolsStabilizer()
 
     def _request(self, messages: list[dict], stream: bool, tools: list[dict] | None = None, tool: str = ""):
+        built = _build_request(messages, tools, tool, self._stable_tools)
         # Tools first so the provider sees a stable prefix before the conversation.
         payload: dict = {"model": self.model}
-        if tools:
-            payload["tools"] = self._stable_tools(tools)
-        if tool == "none":
+        if built["tools"]:
+            payload["tools"] = built["tools"]
+        if built["tool_choice"] == "none":
             payload["tool_choice"] = "none"  # forbid tool calls: the frozen last step answers in text
-        elif tool and tools:
-            payload["tool_choice"] = {"type": "function", "function": {"name": tool}}
-        payload["messages"] = coalesce_system_messages(messages)
-        if any(message.get("cache") is True for message in payload["messages"]):
-            # A cache-marked stable prefix (context.build(cached=True)): ask the provider to
-            # cache it. The merged system message loses the flag when per-turn system text
-            # joins it, so the conversation flags carry the signal then.
+        elif built["tool_choice"]:
+            payload["tool_choice"] = {"type": "function", "function": {"name": built["tool_choice"]}}
+        payload["messages"] = built["wire"]
+        if built["prompt_caching"]:
             payload["prompt_caching"] = True
         payload["stream"] = stream
         if stream:
@@ -547,28 +566,28 @@ class AnthropicMessages:
         self.context_size = 0  # filled from the server's /props, when it has one
 
     def _body(self, messages: list[dict], stream: bool, tools: list[dict] | None, tool: str = "") -> dict:
-        system, conversation = [], []
-        for message in messages:
-            if message["role"] == "system":
-                block: dict = {"type": "text", "text": message["content"]}
-                if message.get("cache") is not False:  # a volatile block must not poison the cached prefix
-                    block["cache_control"] = {"type": "ephemeral"}
-                system.append(block)
-                continue
+        built = _build_request(messages, tools, tool, self._stable_tools)
+        system = []
+        for entry in built["system"]:
+            block: dict = {"type": "text", "text": entry["text"]}
+            if entry["cache"]:  # a volatile block must not poison the cached prefix
+                block["cache_control"] = {"type": "ephemeral"}
+            system.append(block)
+        conversation = []
+        for message in built["conversation"]:
             blocks = _anthropic_content(message)
             role = "assistant" if message["role"] == "assistant" else "user"
             if conversation and conversation[-1]["role"] == role:
                 conversation[-1]["content"].extend(blocks)
             else:
                 conversation.append({"role": role, "content": blocks})
-        if conversation:
+        if conversation and conversation[-1]["content"]:
             conversation[-1]["content"][-1]["cache_control"] = {"type": "ephemeral"}
         body = {"model": self.model, "max_tokens": self.max_tokens, "system": system,
                 "messages": conversation, "stream": stream}
-        if tools:
-            tools = self._stable_tools(tools)
+        if built["tools"]:
             body["tools"] = []
-            for spec in tools:
+            for spec in built["tools"]:
                 function = spec["function"]
                 converted = {"name": function["name"], "description": function["description"],
                              "input_schema": function["parameters"]}
@@ -577,10 +596,10 @@ class AnthropicMessages:
                 body["tools"].append(converted)
             # One mark on the last tool caches the whole tools array; the API caps breakpoints at four.
             body["tools"][-1]["cache_control"] = {"type": "ephemeral"}
-            if tool == "none":
+            if built["tool_choice"] == "none":
                 body["tool_choice"] = {"type": "none"}
-            elif tool:
-                body["tool_choice"] = {"type": "tool", "name": tool}
+            elif built["tool_choice"]:
+                body["tool_choice"] = {"type": "tool", "name": built["tool_choice"]}
         return body
 
     def _request(self, body: dict) -> urllib.request.Request:
