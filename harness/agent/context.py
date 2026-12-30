@@ -190,6 +190,8 @@ SUMMARY_AFTER = 40  # messages on disk; a second trigger for many short turns
 SUMMARY_BATCH = 10  # new messages a summary has to cover; a full window does not wait for them
 # Share of the context window. At or above this, the summary starts as soon as the answer is stored.
 FILL_SUMMARISE = 0.8
+# Above this fill, build() first drops the lowest-scored memories instead of waiting for a summary.
+TRIM_FILL = 0.9
 # Seconds the next request waits for that compaction. Then it is sent, and the summary is stored
 # once no answer is streaming, before a later turn. A summary that already finished does not wait.
 SUMMARY_WAIT_S = 20
@@ -346,6 +348,15 @@ def _token_window(model_window: int = 0) -> int:
     if model_window:
         return int(model_window)
     return int(os.environ.get("HARNESS_CONTEXT_TOKENS") or CONTEXT_TOKENS)
+
+
+def _trim_fill() -> float:
+    """The fill above which the memory block is trimmed first: HARNESS_TRIM_FILL, else TRIM_FILL."""
+    import os
+    try:
+        return float(os.environ.get("HARNESS_TRIM_FILL") or TRIM_FILL)
+    except ValueError:
+        return TRIM_FILL
 
 
 def _budget_chars(model_window: int = 0) -> int:
@@ -870,24 +881,47 @@ def build_prefix(store, bot: str, model=None, workspace: str | None = None,
                 except OSError:
                     stamp.append((path, None))
         key = (query, ws_path or None, tuple(stamp))
-        cached = _cached_block(store, "memory", key)
-        if cached is not None:
-            _push(cached)
-        else:
+
+        def _render(memories: list[dict]) -> str:
+            mem_lines = [
+                f"[{m['scope']}{' [' + m['topic'] + ']' if m.get('topic') else ''}] ({m['id']}"
+                f"{', ' + _age(m['ts']) if m.get('ts') else ''}) {m['text']}"
+                for m in memories
+            ]
+            twin_ids = memory_mod.overlapping(memories)
+            merge = (f"\nThese overlap, ids {', '.join(twin_ids)}: merge them with memory_write and one id, then "
+                     "memory_forget the others." if twin_ids else "")
+            return ("Relevant memories (leads from the past, possibly out of date: check one with a tool before relying on it):\n"
+                    + "\n".join(mem_lines) + merge)
+
+        # Fill without the memory block, from the prefix pushed so far plus the kept turns.
+        # meter() cannot be used here: it calls build(), which is what is running.
+        window = _token_window(model_window)
+        threshold = _trim_fill()
+        base = 0
+        if window:
+            base = (sum(estimate(m["text"], model) for m in messages)
+                    + sum(estimate(m["text"], model) for m in all_messages[-keep_turns * 2:]))
+        if window and base / window > threshold:
+            # Near-full: drop the lowest-scored memories (retrieve returns them last)
+            # until the prefix fits or only the top one is left. Facts and summary
+            # were pushed before this block and stay whole. Trimmed bytes are not
+            # cached: the next build re-decides from its own fill.
             memories = memory_mod.retrieve_memories(query, workspace=ws_path or None)
+            while len(memories) > 1 and (base + estimate(_render(memories), model)) / window > threshold:
+                memories = memories[:-1]
             if memories:
-                mem_lines = [
-                    f"[{m['scope']}{' [' + m['topic'] + ']' if m.get('topic') else ''}] ({m['id']}"
-                    f"{', ' + _age(m['ts']) if m.get('ts') else ''}) {m['text']}"
-                    for m in memories
-                ]
-                twin_ids = memory_mod.overlapping(memories)
-                merge = (f"\nThese overlap, ids {', '.join(twin_ids)}: merge them with memory_write and one id, then "
-                         "memory_forget the others." if twin_ids else "")
-                text = ("Relevant memories (leads from the past, possibly out of date: check one with a tool before relying on it):\n"
-                        + "\n".join(mem_lines) + merge)
-                _remember_block(store, "memory", key, text)
-                _push(text)
+                _push(_render(memories))
+        else:
+            cached = _cached_block(store, "memory", key)
+            if cached is not None:
+                _push(cached)
+            else:
+                memories = memory_mod.retrieve_memories(query, workspace=ws_path or None)
+                if memories:
+                    text = _render(memories)
+                    _remember_block(store, "memory", key, text)
+                    _push(text)
     except Exception:
         pass  # memory errors must never break the turn
     ws_now = resolve_workspace(ws_path)
