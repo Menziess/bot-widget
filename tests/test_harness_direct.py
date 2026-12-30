@@ -277,6 +277,34 @@ class DirectAgent(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(model.completed, [], "no single request reached the fill line")
         self.assertEqual(store.summary, "")
 
+    async def test_record_turn_stubs_old_results_only_when_the_cache_is_cold(self):
+        """Should keep old tool results verbatim at a turn's end while the cache is warm,
+        and stub them when the turn's usage shows a cache miss, like build() does."""
+        from harness.agent import context as context_mod
+
+        def record(cached_tokens):
+            folder = tempfile.mkdtemp()
+            self.addCleanup(shutil.rmtree, folder, True)
+            store = SessionStore(folder)
+            for i in range(context_mod.RESULT_KEEP + 3):
+                text = f"head{i} " + "x" * 4000 + f" TAIL{i}"
+                store.add_tool_result(f"tool{i}", text, text)
+            agent = LeanAgent("Ada", ScriptModel(), folder=folder, tools=Tools("", workspace=folder))
+            agent._summarising = True  # the stub pass is what is under test, not a summary
+            usage = {"prompt_tokens": 1000, "completion_tokens": 1, "cached_tokens": cached_tokens,
+                     "steps_detail": []}
+            agent._record_turn(store, said="ok", cancelled=False, started=time.monotonic(), first=0.0,
+                               steps=1, last={}, usage=usage, messages=[])
+            return store
+
+        warm = record(900)
+        self.assertIn("TAIL0", warm.tool_results(None)[0]["shown"],
+                      "a warm cache keeps the oldest result verbatim at the turn's end")
+        cold = record(0)
+        self.assertIn("(shortened)", cold.tool_results(None)[0]["shown"])
+        self.assertNotIn("TAIL0", cold.tool_results(None)[0]["shown"])
+        self.assertIn("TAIL8", cold.tool_results(None)[-1]["shown"], "the newest result stays verbatim")
+
     async def test_compaction_lowers_the_next_request(self):
         """Should send a smaller request after folding fat job turns than before folding them."""
         from harness.agent import context as context_mod
