@@ -1120,8 +1120,13 @@ class LeanAgent:
         store.stub_old_results(context._adaptive_result_keep(0))
         # After the answer is stored, and only then. This turn does not wait. The next request does,
         # briefly, unless this summary has already finished. A summary still in flight keeps the task.
+        # One request, not the turn's total: usage["prompt_tokens"] sums every step, so a
+        # multi-step turn trips FILL_SUMMARISE even when no single request was near full.
+        # The largest step's prompt is the fullest request the window ever saw.
+        reported = max((step.get("prompt_tokens") or 0 for step in usage.get("steps_detail") or []),
+                       default=usage["prompt_tokens"])
         filled = context.fill_ratio(
-            usage["prompt_tokens"], counted=counted, store=store, bot=self.bot, model=self.model,
+            reported, counted=bool(reported), store=store, bot=self.bot, model=self.model,
             workspace=self._workspace) >= context.FILL_SUMMARISE
         if not cancelled and not self._summarising:
             self._summary_task = asyncio.create_task(self.summarise(store, filled=filled))

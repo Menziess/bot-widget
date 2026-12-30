@@ -257,6 +257,50 @@ class DirectAgent(unittest.IsolatedAsyncioTestCase):
                                    workspace=quiet.folder), FILL_SUMMARISE)
         self.assertEqual(quiet.model.completed, [])
 
+    async def test_a_multi_step_turn_compacts_on_the_largest_request_not_the_sum(self):
+        """Should not summarise when every step was under FILL_SUMMARISE but their sum passes it."""
+        folder = tempfile.mkdtemp()
+        self.addCleanup(shutil.rmtree, folder, True)
+        model = ScriptModel()
+        model.context_size = 100
+        agent = LeanAgent("Ada", model, folder=folder, tools=Tools("", workspace=folder))
+        store = SessionStore(folder)
+        # Below SUMMARY_AFTER, so only the fill line can start a summary here.
+        for number in range(SUMMARY_AFTER - 4):
+            store.add("user" if number % 2 == 0 else "bot", f"line {number} " + ("x" * 20))
+        usage = {"prompt_tokens": 80, "completion_tokens": 2, "cached_tokens": 0,
+                "steps_detail": [{"prompt_tokens": 40, "completion_tokens": 1, "cached_tokens": 0},
+                                 {"prompt_tokens": 40, "completion_tokens": 1, "cached_tokens": 0}]}
+        agent._record_turn(store, said="ok", cancelled=False, started=time.monotonic(), first=0.0,
+                           steps=2, last={}, usage=usage, messages=[])
+        await agent._summary_task
+        self.assertEqual(model.completed, [], "no single request reached the fill line")
+        self.assertEqual(store.summary, "")
+
+    async def test_compaction_lowers_the_next_request(self):
+        """Should send a smaller request after folding fat job turns than before folding them."""
+        from harness.agent import context as context_mod
+
+        folder = tempfile.mkdtemp()
+        self.addCleanup(shutil.rmtree, folder, True)
+        store = SessionStore(folder)
+        job = ("Background job j1 finished.\ncommand: make test\nexit_code: 0\nduration_s: 12.0\n"
+               "stdout:\n" + "output line from the job\n" * 210
+               + "stderr:\n" + "warning line\n" * 210)
+        for _ in range(269):
+            store.add("user", job)
+            store.add("bot", "Job done, moving on.")
+        for number in range(6):
+            store.add_tool_result("shell", f"result {number}\n" + "data line\n" * 800, "full", "/tmp/x")
+        before, window = context_mod.meter(store, "Ada", 0)
+        self.assertEqual(context_mod.to_summarise(store, filled=True).__len__(), 514)
+        store.set_summary("## Objective\nSupervise jobs.\n## Work State\nJobs done.")
+        store.set("summary_upto", str(store.count() - KEEP_TURNS * 2))
+        after, window_after = context_mod.meter(store, "Ada", 0)
+        self.assertEqual(window, window_after)
+        self.assertLess(after, before, "folding older turns must shrink the next request")
+        self.assertEqual(store.get("warning"), "", "the pool must not overfill into the hard cap")
+
     async def test_a_fill_summary_never_runs_while_the_answer_streams(self):
         """Should start the model call only between answers, and store it once the stream has stopped."""
         gate = threading.Event()
