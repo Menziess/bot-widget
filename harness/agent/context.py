@@ -712,6 +712,15 @@ def build(store, bot: str, model_window: int = 0, model=None, workspace: str | N
     if model is not None:
         messages.append({"role": "system", "text": volatile_runtime_facts(), "cache": False})
     messages = fill_conversation(store, messages, budget, model_window, tools)
+    # A tool result rides only while its turn is in the kept conversation: drop rows
+    # older than the oldest message fill_conversation drew from. The spill files stay,
+    # so a dropped row's full output is still readable by path.
+    try:
+        cutoff = store.oldest_message_ts(_adaptive_keep_turns(model_window) * 2)
+        if cutoff is not None:
+            store.drop_tool_results_before(cutoff)
+    except Exception:
+        pass  # a store without the table must not break the turn, as in add_tail
     if model is not None:
         _anchor_date(messages)
     tail_start = len(messages)
