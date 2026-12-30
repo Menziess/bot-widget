@@ -224,6 +224,31 @@ class AcpTurns(unittest.TestCase):
             self.assertTrue(wait_for(lambda: not link.active()))
         self.assertEqual(link.note(), "HTTP 401: invalid api key")
 
+    def test_a_wake_send_marks_the_prompt_and_a_user_send_does_not(self):
+        from harness.acp_client import Turn
+        link = self.link()
+        seen = []
+
+        class Stub:
+            async def prompt(self, text, wake=False):
+                seen.append((text, wake))
+                return Turn(stop_reason="end_turn")
+
+        async def fake_ensure():
+            try:
+                return Stub()
+            finally:
+                with link._lock:
+                    link._booting = False
+
+        link._ensure = fake_ensure
+        with mock.patch.object(acplink, "login_path", return_value=("/usr/bin", "")):
+            link.send("wake up", wake=True)
+            self.assertTrue(wait_for(lambda: not link.active()))
+            link.send("hello")
+            self.assertTrue(wait_for(lambda: not link.active()))
+        self.assertEqual(seen, [("wake up", True), ("hello", False)])
+
     def test_a_cancel_with_nothing_running_never_reaches_the_agent(self):
         link = self.link()
 

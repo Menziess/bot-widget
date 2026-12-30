@@ -12,8 +12,8 @@ class FakeLink:
     def __init__(self):
         self.messages = []
 
-    def send(self, text):
-        self.messages.append({"role": "user", "text": text})
+    def send(self, text, wake=False):
+        self.messages.append({"role": "user", "text": text, "wake": wake})
         return True, ""
 
     def chat(self):
@@ -54,6 +54,20 @@ class RemoteTest(unittest.TestCase):
                 self.assertTrue(remote._call("decide", {"bot": "acp:x", "id": "r1", "accept": True, "by": "claude"})["ok"])
                 self.assertEqual(link.decided, ("r1", True, "cli", "claude"))
                 self.assertFalse(remote._call("decide", {"bot": "acp:x", "id": "r2", "accept": True, "by": "c"})["ok"])
+            finally:
+                server.shutdown()
+                server.server_close()
+
+    def test_a_wake_send_marks_the_message_as_a_wake(self):
+        link = FakeLink()
+        faces = SimpleNamespace(faces={"acp:x": SimpleNamespace(link=link)})
+        with tempfile.TemporaryDirectory() as folder, mock.patch.object(remote, "INFO", os.path.join(folder, "i")):
+            server = remote.serve(faces)
+            try:
+                self.assertTrue(remote._call("send", {"bot": "acp:x", "text": "hi", "wake": True})["ok"])
+                self.assertTrue(link.messages[0]["wake"])
+                self.assertTrue(remote._call("send", {"bot": "acp:x", "text": "hi"})["ok"])
+                self.assertFalse(link.messages[1]["wake"])
             finally:
                 server.shutdown()
                 server.server_close()
