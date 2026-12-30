@@ -3,6 +3,7 @@ import json
 import os
 import shutil
 import tempfile
+import time
 import unittest
 from unittest import mock
 
@@ -423,6 +424,65 @@ class StaleToolResultsDropped(unittest.TestCase):
         self.assertNotIn("shell", [row["name"] for row in self.store.tool_results(None)])
         self.assertTrue(os.path.exists(path), "dropping the row must not delete the spill file")
         self.assertEqual(_ws_read(ws, path, 5, 2), "5: line 5\n6: line 6\n")
+
+
+class CacheGatedStubbing(unittest.TestCase):
+    """Stubbing older tool results waits for the prompt cache to be cold: idle past
+    CACHE_IDLE_SECONDS, or a cache miss on the previous request. While the cache
+    is warm the results stay verbatim, so the cached bytes do not move."""
+
+    def setUp(self):
+        self.dir = tempfile.mkdtemp()
+        self.addCleanup(shutil.rmtree, self.dir, True)
+        self.store = SessionStore(self.dir)
+        self.addCleanup(self.store.close)
+
+    def _seed(self, count=context.RESULT_KEEP + 3):
+        for i in range(count):
+            text = f"head{i} " + "x" * 4000 + f" TAIL{i}"
+            self.store.add_tool_result(f"tool{i}", text, text)
+
+    def _block(self, built):
+        return [m["content"] for m in built if "Earlier tool results" in m["content"]]
+
+    def test_warm_cache_keeps_results_verbatim_and_stable(self):
+        self._seed()
+        self.store.usage({"at": time.time(), "bot": "b", "model": "m",
+                          "prompt_tokens": 1000, "cached_tokens": 900})
+        before = self.store.tool_results(None)
+        first = self._block(context.build(self.store, "b", model_window=32000))
+        second = self._block(context.build(self.store, "b", model_window=32000))
+        self.assertEqual(first, second)
+        self.assertTrue(first)
+        self.assertIn("TAIL0", first[0], "oldest result stays verbatim while the cache is warm")
+        self.assertNotIn("(shortened)", first[0])
+        self.assertEqual(self.store.tool_results(None), before,
+                         "no row may be stubbed while the cache is warm")
+
+    def test_idle_past_cache_lifetime_stubs_old_results(self):
+        self._seed()
+        self.store.usage({"at": time.time(), "bot": "b", "model": "m",
+                          "prompt_tokens": 1000, "cached_tokens": 900})
+        old = time.time() - context.CACHE_IDLE_SECONDS - 1
+        self.store.db.execute("update tool_results set ts = ?", (old,))
+        self.store.db.commit()
+        first = self._block(context.build(self.store, "b", model_window=32000))
+        self.assertTrue(first)
+        self.assertNotIn("TAIL0", first[0])
+        self.assertIn("(shortened)", first[0])
+        rows = self.store.tool_results(None)
+        self.assertIn("(shortened)", rows[0]["shown"])
+        self.assertIn("TAIL8", rows[-1]["shown"], "the newest result stays verbatim")
+
+    def test_previous_cache_miss_stubs_old_results(self):
+        self._seed()
+        self.store.usage({"at": time.time(), "bot": "b", "model": "m",
+                          "prompt_tokens": 1000, "cached_tokens": 0})
+        first = self._block(context.build(self.store, "b", model_window=32000))
+        self.assertTrue(first)
+        self.assertNotIn("TAIL0", first[0])
+        self.assertIn("(shortened)", first[0])
+        self.assertIn("(shortened)", self.store.tool_results(None)[0]["shown"])
 
 
 if __name__ == "__main__":

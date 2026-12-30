@@ -140,7 +140,7 @@ class SessionStore:
                 for row_id, n, sh, fl, pa, consumed in rows[::-1]]
 
     @_locked
-    def stub_old_results(self, keep: int, threshold: int | None = None) -> int:
+    def stub_old_results(self, keep: int, threshold: int | None = None, stub_older: bool = True) -> int:
         """Rewrite the *shown* of tool results older than the newest *keep* with the
         token-aware stub from `context._short_result`, so a later build sees the tool
         name, return type, original length and first sentence instead of a raw cut.
@@ -166,6 +166,10 @@ class SessionStore:
                 self.db.execute("update tool_results set shown = ? where id = ?",
                                 (stub, row_id))
                 stubbed += 1
+        if not stub_older:
+            if stubbed:
+                self.db.commit()
+            return stubbed  # the cache is still warm: the older-than-keep pass stays verbatim
         rows = self.db.execute(
             "select id, name, shown, path from tool_results order by id desc limit -1 offset ?",
             (keep,)).fetchall()
@@ -209,6 +213,13 @@ class SessionStore:
         else:
             rows = self.db.execute("select ts from messages order by id").fetchall()
         return rows[-1][0] if rows else None
+
+    @_locked
+    def last_activity(self) -> float | None:
+        """Newest `ts` over messages and tool results, or None when both are empty."""
+        stamps = [self.db.execute("select max(ts) from messages").fetchone()[0],
+                  self.db.execute("select max(ts) from tool_results").fetchone()[0]]
+        return max((stamp for stamp in stamps if stamp is not None), default=None)
 
     @_locked
     def drop_tool_results_before(self, cutoff: float) -> int:
