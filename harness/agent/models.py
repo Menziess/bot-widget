@@ -64,6 +64,18 @@ def _guard_key(base_url: str) -> None:
                          "address may not hold a user name or password.")
 
 
+def tool_definitions_text(specs: list[dict]) -> str:
+    """The tool definitions as one system-message body: stable JSON, so the same list
+    renders byte-identically every turn."""
+    return "Tool definitions:\n" + json.dumps(specs, indent=2)
+
+
+def _before_conversation(messages: list[dict]) -> int:
+    """The index of the first non-system message: tool definitions go just before it."""
+    return next((index for index, message in enumerate(messages)
+                 if message.get("role") != "system"), len(messages))
+
+
 def coalesce_system_messages(messages: list[dict]) -> list[dict]:
     """One leading system message, or none. Qwen (and similar Jinja chat templates) raise
     'System message must be at the beginning' when a second role=system appears after the first
@@ -79,24 +91,36 @@ def coalesce_system_messages(messages: list[dict]) -> list[dict]:
     merged system message carried it, because per-turn text (a reminder, newest tool results)
     merged in would change the merged text on every turn, and a changing prefix is not worth
     caching.
+
+    A system message marked ``tool_defs`` is not merged: the frozen tool list must stay
+    byte-identical when a later message adds one tool, so the deferred definition stays its own
+    system message, right after the merged prefix and before the conversation.
     """
     texts: list[str] = []
     rest: list[dict] = []
+    deferred: list[dict] = []
     stable = True
     for message in messages:
         if message.get("role") == "system":
+            if message.get("tool_defs"):
+                deferred.append(message)
+                continue
             stable = stable and bool(message.get("cache"))
             content = message.get("content") or ""
             if content:
                 texts.append(content)
         else:
             rest.append(message)
-    if not texts:
-        return list(rest)
-    merged = {"role": "system", "content": "\n\n".join(texts)}
-    if stable:
-        merged["cache"] = True
-    return [merged, *rest]
+    out: list[dict] = []
+    if texts:
+        merged = {"role": "system", "content": "\n\n".join(texts)}
+        if stable:
+            merged["cache"] = True
+        out.append(merged)
+    # Deferred definitions go on the wire as plain system messages: the internal
+    # tool_defs/cache flags stay in the caller's list, not in the request body.
+    return [*out, *({"role": "system", "content": message.get("content") or ""}
+                    for message in deferred), *rest]
 
 
 def http_error(error: urllib.error.HTTPError, key: str = "") -> ModelError:
@@ -216,13 +240,20 @@ class ChatCompletions:
         self._stable_tools = _ToolsStabilizer()
 
     def _request(self, messages: list[dict], stream: bool, tools: list[dict] | None = None, tool: str = ""):
-        # Tools first so the provider sees a stable prefix before the conversation.
-        payload: dict = {"model": self.model}
+        # Tool definitions ride as system messages, not payload["tools"]: a tools field
+        # that changes invalidates the provider's cached prefix, while a frozen definition
+        # message after the merged prefix does not move it. Callers that already froze the
+        # list (the agent) pass tools=None and the definitions are already in `messages`.
+        wire = list(messages)
         if tools:
-            payload["tools"] = self._stable_tools(tools)
-            if tool:
-                payload["tool_choice"] = {"type": "function", "function": {"name": tool}}
-        payload["messages"] = coalesce_system_messages(messages)
+            text = tool_definitions_text(tools)
+            if not any(message.get("tool_defs") and message.get("content") == text for message in wire):
+                wire.insert(_before_conversation(wire),
+                            {"role": "system", "tool_defs": True, "content": text})
+        payload: dict = {"model": self.model}
+        if tool:
+            payload["tool_choice"] = {"type": "function", "function": {"name": tool}}
+        payload["messages"] = coalesce_system_messages(wire)
         if any(message.get("cache") is True for message in payload["messages"]):
             # A cache-marked stable prefix (context.build(cached=True)): ask the provider to
             # cache it. The merged system message loses the flag when per-turn system text
@@ -547,6 +578,8 @@ class AnthropicMessages:
     def _body(self, messages: list[dict], stream: bool, tools: list[dict] | None, tool: str = "") -> dict:
         system, conversation = [], []
         for message in messages:
+            if message.get("tool_defs"):
+                continue  # OpenAI-path definition messages; Anthropic uses the tools array
             if message["role"] == "system":
                 block: dict = {"type": "text", "text": message["content"]}
                 if message.get("cache") is not False:  # a volatile block must not poison the cached prefix

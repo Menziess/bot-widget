@@ -68,7 +68,13 @@ class ScriptModel:
 
     def stream(self, messages, tools=None, stop=None, opened=None):
         self.seen.append(list(messages))  # fit() mutates in place, so keep a copy of this request
-        self.tool_seen.append(tools or [])
+        # Tool definitions ride as system messages now, not a tools field: read the specs
+        # the model saw back out of the definition messages, in order.
+        seen: list = []
+        for message in messages:
+            if message.get("tool_defs") and message.get("content"):
+                seen.extend(json.loads(message["content"].split("\n", 1)[1]))
+        self.tool_seen.append(seen if seen else (tools or []))
         step = self.scripts.pop(0)
         if opened is not None and self.reply is not None:
             opened(self.reply)
@@ -397,11 +403,11 @@ async def task_tool_specs_trim():
 
 
 async def task_tool_specs_domain_trim():
-    """H: a file turn after a browser turn carries no browser or desktop schema.
+    """H: a file turn after a browser turn adds the file tools without moving the frozen list.
 
-    The first turn names the browser, the second only a file, so the second request must drop
-    the browser and computer families the first one carried. The built context itself holds no
-    tool specs at all: the schemas travel only in the API request's tools array.
+    The tool list is frozen at the first turn and sent as system messages, so the second
+    request keeps the first turn's definitions byte-identical and adds the file tools as
+    a deferred definition message. The built context itself holds no tool specs at all.
     """
     folder = tempfile.mkdtemp()
     try:
@@ -422,8 +428,7 @@ async def task_tool_specs_domain_trim():
         second = {spec["function"]["name"] for spec in model.tool_seen[-1]}
         built = build(agent.stores[session], "Bench", tools=tools.specs())
         spec_text = json.dumps(built)
-        ok = "browser_tabs" in first and "read_file" in second and not any(
-            name.startswith(("browser_", "computer_")) for name in second) and all(
+        ok = "browser_tabs" in first and "read_file" in second and first <= second and all(
             spec["function"]["description"] not in spec_text for spec in tools.specs())
         return {"ok": ok, "answer": answer, "path_steps": path_steps,
                 "reason": "" if ok else f"domain trim failed: first={sorted(first)} second={sorted(second)}",

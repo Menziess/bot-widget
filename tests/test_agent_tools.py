@@ -7,6 +7,7 @@ needed to run a command. A turn that names no tool, a skill turn, and a finished
 keep every spec, so the model is never left without a tool it needs.
 """
 
+import json
 import os
 import shutil
 import sys
@@ -138,7 +139,11 @@ class TurnRequestTrim(unittest.IsolatedAsyncioTestCase):
                                   "HARNESS_WORKSPACE": self.folder}) as client:
             await client.start()
             await client.prompt("Read note.txt and tell me what is in it")
-        offered = {tool["function"]["name"] for tool in self.model.requests[-1]["tools"]}
+        offered = set()
+        for message in self.model.requests[-1]["messages"]:
+            if str(message.get("content", "")).startswith("Tool definitions:"):
+                offered.update(spec["function"]["name"]
+                               for spec in json.loads(message["content"].split("\n", 1)[1]))
         self.assertIn("read_file", offered, "the turn names reading: read_file is offered")
         self.assertNotIn("browser_tabs", offered, "the turn says nothing about a browser")
         self.assertNotIn("computer_click", offered, "the turn says nothing about the desktop")
