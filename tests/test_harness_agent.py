@@ -618,6 +618,33 @@ class Steer(unittest.IsolatedAsyncioTestCase):
         await agent._drain_steers("s", store, messages)
         self.assertEqual(messages, [{"role": "user", "content": "Steer me"}], "drained once, not twice")
 
+    async def test_a_wake_steer_carries_the_job_listing_to_the_next_step_and_a_plain_steer_does_not(self):
+        from harness.agent.agent import LeanAgent
+        from harness.agent.store import SessionStore
+
+        folder = tempfile.mkdtemp()
+        self.addCleanup(shutil.rmtree, folder, True)
+        agent = LeanAgent("Test", object(), folder=folder)
+        store = SessionStore(folder)
+        self.addCleanup(store.close)
+        agent.stores["s"] = store
+        agent._tool_session = "s"
+
+        class Jobs:
+            def wake_listing(self):
+                return "Background jobs still running at this wake:\n- j1 (running 45s): sleep"
+
+        agent.jobs = Jobs()
+        await agent.ext_method("steer", {"text": "Wake up", "wake": True})
+        await agent.ext_method("steer", {"text": "Plain"})
+        messages = []
+        await agent._drain_steers("s", store, messages)
+        self.assertEqual(messages, [
+            {"role": "user", "content": "Wake up"},
+            {"role": "user", "content": "Background jobs still running at this wake:\n- j1 (running 45s): sleep"},
+            {"role": "user", "content": "Plain"},
+        ])
+
     async def test_a_steer_with_no_conversation_is_refused(self):
         from harness.agent.agent import LeanAgent
 

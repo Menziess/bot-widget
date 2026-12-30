@@ -310,7 +310,7 @@ class LeanAgent:
         self._tool_session = ""
         self._workspace = ""
         self._inbox: dict[str, list[str]] = {}
-        self._steers: dict[str, list[str]] = {}  # a message played into a running turn: read at the next model step
+        self._steers: dict[str, list[tuple[str, bool]]] = {}  # (text, wake) played into a running turn: read at the next model step
         self._locks: dict[str, asyncio.Lock] = {}
         self._aio = None
         self._shutting = False
@@ -488,7 +488,7 @@ class LeanAgent:
             if not text:
                 return {"error": "nothing to steer"}
             # Drained by the running turn at its next model step, or by the next turn as its opener.
-            self._steers.setdefault(self._tool_session, []).append(text)
+            self._steers.setdefault(self._tool_session, []).append((text, bool(params.get("wake"))))
             return {"text": "steering"}
         if method != "tool":
             return {"error": f"unknown question {method}"}
@@ -785,7 +785,7 @@ class LeanAgent:
             messages = context.build(store, self.bot, model=self.model, workspace=self._workspace,
                                      tools=self.tools.specs(turn))
             if wake_note:
-                messages.append({"role": "user", "text": wake_note})
+                messages.append({"role": "user", "content": wake_note})
             turn.budget_warning = store.get("warning")
             digest = self._prompt_digest(messages)
             cached = self._prompt_cache.get(session_id)
@@ -806,7 +806,7 @@ class LeanAgent:
                 messages = context.build(store, self.bot, model=self.model, workspace=self._workspace,
                                          tools=self.tools.specs(turn))
                 if wake_note:
-                    messages.append({"role": "user", "text": wake_note})
+                    messages.append({"role": "user", "content": wake_note})
                 turn.budget_warning = store.get("warning")
                 digest = self._prompt_digest(messages)
             await self._usage(session_id, store)
@@ -1133,9 +1133,12 @@ class LeanAgent:
         so a user chunk here would append it a second time.
         """
         steers = self._steers.pop(session_id, [])
-        for text in steers:
+        for text, wake in steers:
             store.add("user", text)
             messages.append({"role": "user", "content": text})
+            if wake and self.jobs:
+                if listing := self.jobs.wake_listing():
+                    messages.append({"role": "user", "content": listing})
 
     async def _wait_for_summary(self) -> None:
         """Give the previous turn's compaction SUMMARY_WAIT_S to finish before this request is built.

@@ -601,6 +601,25 @@ class AcpTurns(unittest.TestCase):
         link._sending = False
         link._client = None
 
+    def test_a_wake_steered_into_a_running_turn_keeps_its_wake_marking(self):
+        link = self.link()
+        self.assertTrue(wait_for(lambda: not link.active()))
+        asked = []
+
+        class Stub:
+            async def ask(self, method, params):
+                asked.append((method, params))
+                return {}
+
+        link._client = Stub()
+        link._sending = True
+        self.assertTrue(link.send("wake up", wake=True)[0])
+        self.assertEqual(asked, [("steer", {"text": "wake up", "wake": True})])
+        self.assertTrue(link.steer("plain")[0])
+        self.assertEqual(asked[-1], ("steer", {"text": "plain"}))
+        link._sending = False
+        link._client = None
+
     def test_steer_reports_a_failed_delivery_instead_of_losing_the_message(self):
         link = self.link()
         self.assertTrue(wait_for(lambda: not link.active()))
@@ -624,7 +643,14 @@ class AcpTurns(unittest.TestCase):
         self.assertTrue(wait_for(lambda: not link.active()))
         with mock.patch.object(link, "send", return_value=(True, "")) as send:
             self.assertEqual(link.steer("Hello"), (True, ""))
-        send.assert_called_once_with("Hello")
+        send.assert_called_once_with("Hello", wake=False)
+
+    def test_a_wake_steer_with_no_turn_running_is_a_wake_send(self):
+        link = self.link()
+        self.assertTrue(wait_for(lambda: not link.active()))
+        with mock.patch.object(link, "send", return_value=(True, "")) as send:
+            self.assertEqual(link.steer("Wake up", wake=True), (True, ""))
+        send.assert_called_once_with("Wake up", wake=True)
 
     def test_send_during_a_followup_turn_steers_instead_of_starting_a_second_turn(self):
         """Should steer a send into a follow-up turn (background job), not reject it or prompt twice."""
