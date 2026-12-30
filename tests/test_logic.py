@@ -3178,15 +3178,15 @@ class BubbleHover(unittest.TestCase):
         self.where["at"] = (page.center().x(), page.bottom() - 30)
         bubble._tick()
         bubble.command.emit("page/commands")
-        # The shrink is an animation: let queued growth/layout settle before asserting, so the card
-        # has actually shrunk to the list instead of racing the animation's last step.
-        for _ in range(20):
-            self.app.processEvents()
-            if bubble._growth is None:
-                break
+        # The list is laid out at once, but the card then trails to its final spot under _tick, and the
+        # pointer only falls outside it once it has travelled: drive that settling step by step, finishing
+        # any growth synchronously, until the card no longer covers the pointer.
+        for _ in range(60):
             self.finish_growth()
-        self.finish_growth()
-        self.app.processEvents()
+            self.app.processEvents()
+            if not bubble.card().contains(QPoint(*self.where["at"])):
+                break
+            bubble._tick()
         self.assertFalse(bubble.card().contains(QPoint(*self.where["at"])), "the list is smaller")
         return bubble, page
 
