@@ -251,7 +251,9 @@ class ChatCompletions:
                 wire.insert(_before_conversation(wire),
                             {"role": "system", "tool_defs": True, "content": text})
         payload: dict = {"model": self.model}
-        if tool:
+        # A named tool_choice needs a tools array: strict endpoints reject it alone,
+        # and the agent path carries definitions as messages instead (tools is None).
+        if tool and tools:
             payload["tool_choice"] = {"type": "function", "function": {"name": tool}}
         payload["messages"] = coalesce_system_messages(wire)
         if any(message.get("cache") is True for message in payload["messages"]):
