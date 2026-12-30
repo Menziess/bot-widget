@@ -1146,6 +1146,21 @@ SUMMARY_PROMPT = ("Summarise this part of a conversation as notes for whoever co
                   "block, update it: keep what still holds, move finished items to Completed, drop what is "
                   "obsolete, and do not repeat the block.\n\n"
                   "Remove BACKGROUND markers if they appear.")
+def summary_request(last_request: list[dict] | None, older: list[dict], previous_summary: str = "") -> list[dict]:
+    """The rolling-summary request: the request just sent, plus one final user message.
+
+    Reusing the live prefix keeps the system block and history byte-identical, so a local
+    server with a prompt cache re-prefills only the appended instruction. With no live
+    request (a summary asked for directly), fall back to the fresh two-message form.
+    """
+    text = "\n".join(f"{message['role']}: {message['text']}" for message in older)
+    previous = (f"<previous-summary>\n{previous_summary}\n</previous-summary>\n" if previous_summary else "")
+    if not last_request:
+        return [{"role": "system", "content": SUMMARY_PROMPT},
+                {"role": "user", "content": previous + text}]
+    return list(last_request) + [{"role": "user", "content": SUMMARY_PROMPT + "\n\n" + previous + text}]
+
+
 # Condense prompt for API refusal retry: one line, plain text, no fluff.
 CONDENSE_PROMPT = ("Summarise these two turns in one short sentence. Keep only the key fact "
                    "that matters for continuing the conversation. Plain text, no labels.")

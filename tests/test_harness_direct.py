@@ -192,10 +192,13 @@ class DirectAgent(unittest.IsolatedAsyncioTestCase):
         await over._summary_task
         over.store.set("summary_upto", "0")
         await over.summarise(over.store)
-        system, user = over.model.completed[-1]
-        self.assertIn("## Next Move", system["content"])
-        self.assertEqual(system["content"], SUMMARY_PROMPT)
-        self.assertTrue(user["content"].startswith("<previous-summary>\nnotes\n</previous-summary>\n"))
+        # The summary extends the request just sent, so the instruction rides in the final
+        # user message, with the previous summary in its own block ahead of the older turns.
+        user = over.model.completed[-1][-1]
+        self.assertEqual(user["role"], "user")
+        self.assertIn("## Next Move", user["content"])
+        self.assertIn(SUMMARY_PROMPT, user["content"])
+        self.assertIn("<previous-summary>\nnotes\n</previous-summary>\n", user["content"])
 
     async def test_a_summary_waits_for_a_batch_unless_the_window_is_full(self):
         """Two new messages are not worth a model call that the next request waits for."""
