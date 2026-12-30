@@ -321,8 +321,15 @@ class MicButton(PointerWatch, QAbstractButton):
     """Hold to talk, drawn like the / beside it. While it records it is a filled disc with a pulsing ring; while
     the words are worked out the microphone pulses."""
 
+    # The glyph, centred on (11, 11) in the 22x22 box, as heavy as the / and the stop square.
+    CAPSULE = QRectF(8, 4.5, 6, 8)
+    STAND = QRectF(6, 8.5, 10, 7)
+    STEM_TOP, STEM_BOTTOM = 14.5, 17.5
+    PEN_W = 2.0
+
     def __init__(self, parent=None):
         super().__init__(parent)
+        self.setToolTip("Hold to talk")
         self.state = ""  # "", "recording" or "busy"
         self.hot = False
         self.shown = True
@@ -385,9 +392,9 @@ class MicButton(PointerWatch, QAbstractButton):
         ink = color(SAND_ACCENT)
         painter.setPen(Qt.NoPen)
         if self.state == "recording":
-            painter.setBrush(QColor(11, 109, 211, 40 + int(70 * wave)))
+            painter.setBrush(QColor(214, 58, 43, 40 + int(70 * wave)))
             painter.drawEllipse(self.rect())
-            painter.setBrush(ink)
+            painter.setBrush(QColor(214, 58, 43))
             painter.drawEllipse(self.rect().adjusted(2, 2, -2, -2))
             ink = QColor("white")
         elif self.isDown() or self.hot:
@@ -395,11 +402,14 @@ class MicButton(PointerWatch, QAbstractButton):
             painter.drawEllipse(self.rect())
         if self.state == "busy":
             painter.setOpacity(self._opacity * (0.3 + 0.7 * wave))
-        painter.setPen(QPen(ink, 1.5, Qt.SolidLine, Qt.RoundCap))
+        # A filled capsule: an outline alone reads as two pillars at this size.
+        painter.setPen(Qt.NoPen)
+        painter.setBrush(ink)
+        painter.drawRoundedRect(self.CAPSULE, 3, 3)
+        painter.setPen(QPen(ink, self.PEN_W, Qt.SolidLine, Qt.RoundCap))
         painter.setBrush(Qt.NoBrush)
-        painter.drawRoundedRect(QRectF(8.5, 5, 5, 8.5), 2.5, 2.5)
-        painter.drawArc(QRectF(6.5, 7, 9, 8.5), 180 * 16, 180 * 16)
-        painter.drawLine(QPointF(11, 15.5), QPointF(11, 17))
+        painter.drawArc(self.STAND, 180 * 16, 180 * 16)
+        painter.drawLine(QPointF(11, self.STEM_TOP), QPointF(11, self.STEM_BOTTOM))
 
 
 class SlashList(PointerWatch, QWidget):
