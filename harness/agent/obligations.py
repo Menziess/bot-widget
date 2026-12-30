@@ -338,6 +338,10 @@ class Governor:
                                  EffectGuard(), ReceiptGuard(), SkillGuard(), ReviewGuard())
         self.used = Counter()
 
+    def reset(self) -> None:
+        """Clear the per-turn usage, so guards that hit their limit fire again on the next turn."""
+        self.used.clear()
+
     def review(self, turn, step):
         # H8: empty or just 👍 — the user is done, no nudge needed.
         text = step.text.strip()

@@ -301,6 +301,7 @@ class LeanAgent:
         self._stream_idle.set()  # set while no answer is streaming; a late summary waits on it
         self._instant_last: dict = {}  # per session: the last instant action, for "again"
         self._prompt_cache: dict[str, tuple[str, str]] = {}  # per session: (prompt digest, last plain answer)
+        self._governors: dict[str, Governor] = {}  # per session: guard limits, reset at each new prompt
         self._frozen_tools: dict[str, list[dict]] = {}  # per session: the tool list frozen at first use
         self.router_classifier = None  # a callable text -> route name; None uses router.classify locally
         self._route = "main"  # the route of the turn in progress, for the usage line
@@ -627,6 +628,7 @@ class LeanAgent:
         self._cancelled.discard(session_id)
         self._aio = asyncio.get_running_loop()
         read_stub.reset(self)  # a new turn: the per-turn read-count starts at zero
+        self._governors.setdefault(session_id, Governor()).reset()  # a new turn: guard limits start again
         # The lock keeps a job result out of this turn. It is delivered after the lock drops.
         async with self._session_lock(session_id):
             self._turns.add(session_id)
@@ -764,7 +766,8 @@ class LeanAgent:
                     earlier=tuple(m["text"] for m in history if m["role"] == "bot"),
                     prior_user=earlier_users[-2] if len(earlier_users) >= 2 else "",
                     offered=offered, skill_on=skill_on)
-        governor = Governor()
+        governor = self._governors.setdefault(session_id, Governor())
+        governor.reset()  # direct _answer callers (job follow-ups) get a fresh limit too
         goal_judge = GoalJudge() if goal_judge_enabled() else None
         required = ""
         capped = False  # the step cap was hit: one more step, final_answer only, then the turn ends
