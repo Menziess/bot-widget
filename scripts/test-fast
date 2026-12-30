@@ -7,6 +7,14 @@ import sys
 import unittest
 from concurrent.futures import ThreadPoolExecutor
 
+# The tests need the project dependencies (PySide6, tiktoken, ...), which only the repo .venv
+# has; running this with a bare python would fail tests that pass in the .venv. Restart with
+# it when it exists, so `python3 scripts/test-fast` and `./scripts/test-fast` work too.
+_venv_python = os.path.join(os.path.dirname(os.path.dirname(os.path.realpath(__file__))),
+                           ".venv", "bin", "python")
+if os.path.exists(_venv_python) and os.path.realpath(sys.executable) != os.path.realpath(_venv_python):
+    os.execv(_venv_python, [_venv_python, os.path.realpath(__file__), *sys.argv[1:]])
+
 JOBS = int(os.environ.get("TEST_JOBS") or min(os.cpu_count() or 2, 8))
 
 

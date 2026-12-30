@@ -5,8 +5,14 @@ from types import SimpleNamespace
 
 from harness.agent import context
 
+try:
+    import tiktoken
+except ImportError:  # tiktoken is a project dependency; without it only the fallback counts
+    tiktoken = None
+
 
 class TestEstimate(unittest.TestCase):
+    @unittest.skipIf(tiktoken is None, "tiktoken is not installed")
     def test_estimate_matches_tiktoken_en(self):
         """Should match tiktoken's count for an English sentence on a known OpenAI model."""
         import tiktoken
@@ -16,6 +22,7 @@ class TestEstimate(unittest.TestCase):
         self.assertEqual(context.estimate(text, "gpt-4o"), expected)
         self.assertEqual(context.estimate(text, SimpleNamespace(model="gpt-4o")), expected)
 
+    @unittest.skipIf(tiktoken is None, "tiktoken is not installed")
     def test_estimate_matches_cjk(self):
         """Should match tiktoken's count for CJK text, which four-per-token under-counts."""
         import tiktoken
