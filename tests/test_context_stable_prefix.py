@@ -234,6 +234,15 @@ class TestReminderAtEnd(unittest.TestCase):
                          "only the final reminder block may change when only its marker changes")
         self.assertNotEqual(a[-1], b[-1])
         self.assertIn("Skill active: browser-act.", b[-1]["content"])
+        # The cache prefix itself: same length, same bytes, and only the final
+        # (unmarked) block differs, so a marker change cannot bust the cache.
+        cached_a = [m for m in a if m.get("cache") is True]
+        cached_b = [m for m in b if m.get("cache") is True]
+        self.assertEqual(len(cached_a), len(cached_b),
+                         "cache prefix length must be invariant when only the marker changes")
+        self.assertEqual(cached_a, cached_b)
+        self.assertNotIn("cache", a[-1])
+        self.assertNotIn("cache", b[-1])
         # Tool results and the reminder share the single trailing ledger, results first.
         self.assertLess(b[-1]["content"].index("Earlier tool results"),
                         b[-1]["content"].index("Skill active: browser-act."),
