@@ -65,6 +65,23 @@ class BudgetHardCap(unittest.TestCase):
         self.assertTrue(warning)
         self.assertIn("pinned prefix alone still exceeds the window", warning)
 
+    def test_hard_cap_shortens_tool_results_past_a_bullet_inside_them(self):
+        """Should shorten the whole Tool results section, not stop at a '- ' line inside it."""
+        ledger = (context.LEDGER_HEADER
+                  + "\n- Tool results:\nintro\n- bullet inside the result\n"
+                  + "word " * 2000
+                  + "\n- Reminder:\nkeep this")
+        messages = [
+            {"role": "system", "text": "pinned"},
+            {"role": "user", "text": "LAST-QUESTION-123"},
+            {"role": "system", "text": ledger},
+        ]
+        context._enforce_hard_cap(messages, 2, 1000, None, self.store)
+        self.assertLessEqual(context._prompt_tokens(messages, None)
+                             + context._hard_cap_margin(1000), 1000)
+        self.assertIn("keep this", messages[2]["text"])
+        self.assertIn("…", messages[2]["text"])
+
     def test_no_warning_when_prompt_fits(self):
         """Should leave no warning when the prompt fits the window."""
         self.store.add("user", "hi")
