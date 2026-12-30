@@ -17,6 +17,7 @@ from harness.agent import context
 from harness.agent.models import AnthropicMessages, ChatCompletions, _nearest_effort
 from harness.agent.store import SessionStore
 from tests.fake_anthropic import FakeAnthropic
+from tests.fake_model import FakeModel
 
 # Tool definitions like the agent sends: identical across turns, worth caching.
 TOOLS = [{"type": "function",
@@ -131,6 +132,75 @@ class CacheAwareBuild(unittest.TestCase):
         body = self.anthropic._body(built, stream=False, tools=None)
         self.assertFalse(any(block.get("cache_control") for block in body["system"]),
                          "no system block is marked when cached=False")
+
+
+class SharedRequestBuilder(unittest.TestCase):
+    """One builder, two transports: a fake Chat Completions server and a fake Anthropic
+    server capture the same messages, and the payloads must agree on tool order, cache
+    marks and tool_choice. Chat coalesces the system messages; Anthropic keeps one
+    block per system message, so a volatile block can stay unmarked beside a stable
+    one — the builder decides both, each adapter renders its own shape."""
+
+    def _capture(self, messages, tools=TOOLS, tool="read_file"):
+        chat_server, anthropic_server = FakeModel(), FakeAnthropic()
+        self.addCleanup(chat_server.close)
+        self.addCleanup(anthropic_server.close)
+        list(ChatCompletions(chat_server.base_url, "fake-model").stream(messages, tools=tools, tool=tool))
+        list(AnthropicMessages("claude-test", "sk-test", anthropic_server.base_url).stream(
+            messages, tools=tools, tool=tool))
+        return chat_server.requests[-1], anthropic_server.requests[-1]
+
+    def test_both_adapters_keep_tool_order_and_mark_the_system(self):
+        messages = [{"role": "system", "content": "You are Test.", "cache": True},
+                    {"role": "system", "content": "Stable rules.", "cache": True},
+                    {"role": "user", "content": "Hello"}]
+        chat, anthropic = self._capture(messages)
+        self.assertEqual(chat["messages"][0]["content"], "You are Test.\n\nStable rules.",
+                         "Chat coalesces the system messages into one leading message")
+        self.assertEqual(anthropic["system"],
+                         [{"type": "text", "text": "You are Test.", "cache_control": {"type": "ephemeral"}},
+                          {"type": "text", "text": "Stable rules.", "cache_control": {"type": "ephemeral"}}],
+                         "Anthropic keeps one block per system message, each marked")
+        self.assertEqual([spec["function"]["name"] for spec in chat["tools"]],
+                         [tool["name"] for tool in anthropic["tools"]], "same tool order on both wires")
+        self.assertEqual(chat["tool_choice"], {"type": "function", "function": {"name": "read_file"}})
+        self.assertEqual(anthropic["tool_choice"], {"type": "tool", "name": "read_file"})
+
+    def test_a_volatile_system_block_unmarks_only_itself_on_both_wires(self):
+        messages = [{"role": "system", "content": "You are Test.", "cache": True},
+                    {"role": "system", "content": "Volatile.", "cache": False},
+                    {"role": "user", "content": "Hello"}]
+        chat, anthropic = self._capture(messages)
+        self.assertEqual(chat["messages"][0]["content"], "You are Test.\n\nVolatile.")
+        self.assertNotIn("prompt_caching", chat,
+                         "Chat's merged message loses the flag when volatile text joins it")
+        self.assertEqual(anthropic["system"],
+                         [{"type": "text", "text": "You are Test.", "cache_control": {"type": "ephemeral"}},
+                          {"type": "text", "text": "Volatile."}],
+                         "the stable block stays marked; the volatile one does not")
+
+    def test_a_stable_prefix_marks_on_both_wires(self):
+        messages = [{"role": "system", "content": "You are Test.", "cache": True},
+                    {"role": "user", "content": "Hello"}]
+        chat, anthropic = self._capture(messages)
+        self.assertIs(chat["prompt_caching"], True)
+        self.assertEqual(anthropic["system"][-1]["cache_control"], {"type": "ephemeral"})
+
+    def test_tool_choice_needs_tools_on_both_wires(self):
+        messages = [{"role": "user", "content": "Hello"}]
+        chat, anthropic = self._capture(messages, tools=None, tool="read_file")
+        self.assertNotIn("tool_choice", chat)
+        self.assertNotIn("tool_choice", anthropic)
+
+    def test_tool_choice_none_renders_in_each_wire_shape(self):
+        messages = [{"role": "user", "content": "Hello"}]
+        chat, anthropic = self._capture(messages, tool="none")
+        self.assertEqual(chat["tool_choice"], "none")
+        self.assertEqual(anthropic["tool_choice"], {"type": "none"})
+        # Chat forbids tools even without a tools array; Anthropic drops it there.
+        chat, anthropic = self._capture(messages, tools=None, tool="none")
+        self.assertEqual(chat["tool_choice"], "none")
+        self.assertNotIn("tool_choice", anthropic)
 
 
 if __name__ == "__main__":
