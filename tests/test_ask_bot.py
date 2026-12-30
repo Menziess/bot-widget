@@ -233,7 +233,7 @@ class Offered(unittest.TestCase):
         self.assertIn("Nia", text)
         self.assertNotIn("General", text)
         self.assertIn("refused", text)
-        self.assertLessEqual(len(tool.short_description), len(tool.description))
+        self.assertEqual(text, tool.description)
 
 
 if __name__ == "__main__":

@@ -223,32 +223,31 @@ def _who(others: list[dict], outside: list[str]) -> str:
     return "; ".join(parts)
 
 
-def wording_for(others: list[dict], outside: list[str]) -> tuple[str, str, str]:
-    """Long description, the short one the model sees, and the context line.
+def wording_for(others: list[dict], outside: list[str]) -> tuple[str, str]:
+    """The description the model sees, and the context line.
 
-    All three are empty when there is nobody to ask, so the tool and the line stay hidden together.
+    Both are empty when there is nobody to ask, so the tool and the line stay hidden together.
     """
     who = _who(others, outside)
     if not who:
-        return "", "", ""
+        return "", ""
     short = (
         f"Ask another bot ({who}). A bot of this widget is asked in its own chat. An outside name is asked "
         "through gbot, then the wake webhook only if gbot does not accept it. Any other name is refused. "
         "The reply arrives in this chat. Needs permission."
     )
-    description = short + " This turn does not wait. A bot cannot ask itself."
     line = f"To ask another bot, use ask_bot with its name ({who}). The reply comes back into this chat."
-    return description, short, line
+    return short, line
 
 
-def ask_wording() -> tuple[str, str, str]:
+def ask_wording() -> tuple[str, str]:
     others, outside, _self = split_roster()
     return wording_for(others, outside)
 
 
 def ask_context_line() -> str:
     """The system line that names ask_bot, or "" when the tool is not offered."""
-    return ask_wording()[2]
+    return ask_wording()[1]
 
 
 def _find(name: str, bots: list[dict]) -> dict | None:
