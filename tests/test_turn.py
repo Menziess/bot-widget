@@ -294,6 +294,24 @@ class Loops(unittest.TestCase):
         self.assertEqual([bool(loop.check(step("", "search"), ["text"])) for _ in range(3)],
                          [False, False, True])
 
+    def test_search_step_count_exposes_and_resets(self):
+        loop = LoopDetector(3, search_steps=3)
+        self.assertEqual(loop.search_step_count, 0)
+        loop.check(step("", "search"), ["text"])
+        loop.check(step("", "search"), ["text"])
+        self.assertEqual(loop.search_step_count, 2)
+        loop.check(step("", "read_file"), ["text"])
+        self.assertEqual(loop.search_step_count, 0)
+
+    def test_a_search_hitting_the_limit_reports_how_many_steps_it_used(self):
+        loop = LoopDetector(3, search_steps=3)
+        for n in range(2):  # different results, so only the search budget trips, not the repeat one
+            self.assertEqual(loop.check(step("", "search"), [f"text{n}"]), [])
+        reasons = loop.check(step("", "search"), ["text2"])
+        self.assertEqual([reason.kind for reason in reasons], ["search"])
+        self.assertIn("Search phase used 3 steps.", reasons[0].notice)
+        self.assertEqual(loop.search_step_count, 3)
+
     def test_another_step_resets_the_search_count_and_zero_is_off(self):
         loop = LoopDetector(3, search_steps=3)
         for names in (("search",), ("search",), ("read_file",), ("search",), ("search",)):
