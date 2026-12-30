@@ -7,6 +7,7 @@ of the turn — which tools ran, in which order — and answer with their code o
 """
 
 import json
+import os
 import re
 from dataclasses import dataclass, field
 from typing import NamedTuple
@@ -48,6 +49,7 @@ __all__ = [
     "ReadGuard", "ReceiptGuard", "RepeatGuard", "ReviewGuard", "SkillGuard", "REVIEW_NUDGE",
     "named_tools", "run_skill_block", "skill_requested", "CLOSING", "READ_ASK", "READ_PATH", "QUOTED",
     "LoopDetector", "LoopReason", "StopRule", "STOP_RULES",
+    "GoalJudge", "goal_judge_enabled", "goal_judge_timeout", "goal_judge_messages", "parse_goal_judge",
 ]
 
 
@@ -392,3 +394,51 @@ def _verdict(turn: Turn, governor: Governor, loop: LoopDetector, step: Step, res
         return Verdict("continue")
     nudge = governor.review(turn, step)
     return Verdict("nudge", nudge=nudge) if nudge else Verdict("stop")
+
+
+def goal_judge_enabled() -> bool:
+    """Off unless HARNESS_GOAL_JUDGE says so; a judge call on every closing step is a cost, not a guard."""
+    return os.environ.get("HARNESS_GOAL_JUDGE", "").strip().lower() in ("1", "true", "yes", "on")
+
+
+def goal_judge_timeout() -> float:
+    """Seconds the judge may take; a slow judge must not hold a closing step open."""
+    try:
+        return max(float(os.environ.get("HARNESS_GOAL_JUDGE_TIMEOUT_S") or 10), 0.01)
+    except ValueError:
+        return 10.0
+
+
+def goal_judge_messages(request: str, answer: str) -> list[dict]:
+    """The cheap check: one short prompt, no tools, the same model answers yes or no."""
+    return [{"role": "system",
+             "content": "Judge whether a final answer satisfies the user's request. "
+                        "Reply with 'yes' or 'no', then a short reason on the same line."},
+            {"role": "user", "content": f"Request:\n{request}\n\nFinal answer:\n{answer}"}]
+
+
+def parse_goal_judge(raw: str) -> tuple[bool | None, str]:
+    """(True/False, reason) from the judge's first word; None when it did not answer yes/no."""
+    text = (raw or "").strip()
+    match = re.match(r"(yes|no)\b[^\w]?", text, re.IGNORECASE)
+    if not match:
+        return None, ""
+    reason = re.sub(r"^[^\w]+", "", text[match.end():]).strip()
+    return match.group(1).lower() == "yes", reason[:240]
+
+
+class GoalJudge:
+    """One retry per turn: a 'no' nudges the model back once, a second 'no' closes the turn anyway."""
+
+    limit = 1
+
+    def __init__(self):
+        self.used = 0
+
+    def review(self, raw: str) -> Nudge | None:
+        verdict, reason = parse_goal_judge(raw)
+        if verdict is not False or self.used >= self.limit:
+            return None
+        self.used += 1
+        return Nudge("Your final answer does not satisfy the request"
+                     + (f": {reason}" if reason else "") + ". Give an answer that does.")

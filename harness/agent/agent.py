@@ -48,7 +48,19 @@ from harness.agent.models import ModelError, ParseError
 from harness.agent.procs import CANCEL
 from harness.agent.store import SessionStore, agent_dir
 from harness.agent.tools import TOOL_OUTPUT, Tool, ToolError, Tools, repair_json
-from harness.agent.turn import Governor, LoopDetector, Step, Turn, _verdict, call_key, mark_referenced
+from harness.agent.turn import (
+    GoalJudge,
+    Governor,
+    LoopDetector,
+    Step,
+    Turn,
+    _verdict,
+    call_key,
+    goal_judge_enabled,
+    goal_judge_messages,
+    goal_judge_timeout,
+    mark_referenced,
+)
 from harness.agent.workspace import (
     _diff_text,
     _real_path,
@@ -751,6 +763,7 @@ class LeanAgent:
                     prior_user=earlier_users[-2] if len(earlier_users) >= 2 else "",
                     offered=offered, skill_on=skill_on)
         governor = Governor()
+        goal_judge = GoalJudge() if goal_judge_enabled() else None
         required = ""
         capped = False  # the step cap was hit: one more step, final_answer only, then the turn ends
         cap_notice = ""
@@ -859,6 +872,13 @@ class LeanAgent:
                     verdict = _verdict(turn, governor, loop, step, [])
                     if verdict.action == "nudge":
                         nudge = verdict.nudge
+                    elif (goal_judge is not None and not step.cancelled
+                          and step.text.strip() not in ("", "\U0001f44d")
+                          and session_id not in self._cancelled):
+                        nudge = await self._judge_final(goal_judge, turn, step)
+                    else:
+                        nudge = None
+                    if nudge is not None:
                         if not nudge.keeps_text:
                             await answer.back(mark)
                             await self._chunk(session_id, "thought", step.text)
@@ -983,6 +1003,19 @@ class LeanAgent:
                           usage=usage, messages=messages, first_action=first_action, route=self._route,
                           replayed=replayed_total)
         return PromptResponse(stop_reason="cancelled" if cancelled else "end_turn")
+
+    async def _judge_final(self, judge: GoalJudge, turn: Turn, step: Step):
+        """Ask the same model whether the closing text answers the request. Fail-open: a timeout, an
+        error, or an unparseable reply closes the turn, so a judge that cannot answer never holds it."""
+        if not hasattr(self.model, "complete"):
+            return None
+        try:
+            raw = await asyncio.wait_for(
+                asyncio.to_thread(self.model.complete, goal_judge_messages(turn.user_text, step.text)),
+                timeout=goal_judge_timeout())
+        except Exception:
+            return None
+        return judge.review(raw or "")
 
     async def _planning_checkpoint(self, store: SessionStore, messages: list, *, remaining: int,
                                    user_text: str) -> None:
