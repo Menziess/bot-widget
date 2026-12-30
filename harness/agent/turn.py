@@ -195,7 +195,7 @@ class LoopReason(NamedTuple):
             return (f"I stopped: {self.subject} failed {self.budget} times in a row, with different arguments "
                     "each time. Tell me what to try instead.")
         return (f"I stopped: {self.budget} searches in a row and no answer yet. Tell me where to look, or what to "
-                "try instead.")
+                f"try instead. Search phase used {self.budget} steps.")
 
 
 # This many steps in a row that only repeat earlier calls with earlier results, in any order, is going in circles.
@@ -226,6 +226,11 @@ class LoopDetector:
         # Budget kinds already nudged this turn: each kind gets one nudge; the second trip of the same kind stops.
         self.nudged: set[str] = set()
 
+    @property
+    def search_step_count(self) -> int:
+        """Steps in the current run of search-only steps; a non-search step resets it to 0."""
+        return self.searching
+
     def check(self, step: Step, results: list) -> list[LoopReason]:
         """Call once after the step's tools ran. Empty while every budget holds."""
         reasons: list[LoopReason] = []
@@ -253,7 +258,8 @@ class LoopDetector:
         only_search = bool(step.calls) and step.tool_names <= SEARCHES
         self.searching = self.searching + 1 if only_search else 0
         if self.search_steps > 0 and self.searching >= self.search_steps:
-            reasons.append(LoopReason("search", "search", self.search_steps))
+            # budget carries the actual search-phase length, so the notice reports the count, not just the limit.
+            reasons.append(LoopReason("search", "search", self.searching))
         return reasons
 
 
