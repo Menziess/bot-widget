@@ -1256,9 +1256,10 @@ class LeanAgent:
             workspace=self._workspace) >= context.FILL_SUMMARISE
         if not cancelled and not self._summarising:
             # Reported tokens size a fold the fill trigger already started; a long chat
-            # with a small reported prompt still folds by message count.
+            # with a small reported prompt still folds by message count. A 0 means no
+            # usage chunk, so an estimate-triggered fold keeps the message-count path.
             self._summary_task = asyncio.create_task(
-                self.summarise(store, filled=filled, reported_tokens=reported if filled else None))
+                self.summarise(store, filled=filled, reported_tokens=reported if filled and reported else None))
 
     async def _drain_steers(self, session_id: str, store: SessionStore, messages: list) -> None:
         """Play in what was steered into this turn: stored and in the next request.

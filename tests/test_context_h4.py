@@ -20,6 +20,7 @@ from harness.agent.context import (
     OBLIGATIONS,
     RESULT_KEEP,
     RESULT_STUB,
+    SUMMARY_AFTER,
     SYSTEM,
     SYSTEM_TOKENS,
     _budget_chars,
@@ -535,7 +536,12 @@ class TestReportedTokensFold(unittest.TestCase):
 
     def test_under_the_fill_trigger_no_batch_is_returned(self):
         window = self._window()
-        store = self._store()
+        # Past SUMMARY_AFTER, so only a reported-token skip (not the count check) can return [].
+        store = self._store(SUMMARY_AFTER + 10)
+        self.assertEqual(to_summarise(store, filled=True, reported_tokens=int(FILL_SUMMARISE * window) - 1), [])
+        # At FILL_SUMMARISE but at or under window - margin: no excess, so no fold, even filled.
+        self.assertEqual(to_summarise(store, filled=True, reported_tokens=int(FILL_SUMMARISE * window)), [])
+        self.assertEqual(to_summarise(store, filled=True, reported_tokens=window - _COMPLETION_MARGIN), [])
         self.assertEqual(to_summarise(store, reported_tokens=int(FILL_SUMMARISE * window) - 1), [])
         self.assertEqual(to_summarise(store, reported_tokens=0), [])
 
@@ -545,7 +551,7 @@ class TestReportedTokensFold(unittest.TestCase):
         messages = store.messages()
         first_three = sum(estimate(message["text"]) for message in messages[:3])
         reported = window - _COMPLETION_MARGIN + first_three
-        folded = to_summarise(store, reported_tokens=reported)
+        folded = to_summarise(store, filled=True, reported_tokens=reported)
         self.assertEqual(folded, messages[:3],
                          "fold the oldest messages until the reported sum fits window - margin")
         self.assertLessEqual(reported - sum(estimate(m["text"]) for m in folded),
