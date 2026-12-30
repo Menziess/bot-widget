@@ -234,8 +234,9 @@ class TestReminderAtEnd(unittest.TestCase):
                          "only the final reminder block may change when only its marker changes")
         self.assertNotEqual(a[-1], b[-1])
         self.assertIn("Skill active: browser-act.", b[-1]["content"])
-        results_at = next(i for i, m in enumerate(b) if "Earlier tool results" in m["content"])
-        self.assertLess(results_at, len(b) - 1,
+        # Tool results and the reminder share the single trailing ledger, results first.
+        self.assertLess(b[-1]["content"].index("Earlier tool results"),
+                        b[-1]["content"].index("Skill active: browser-act."),
                         "the earlier tool results must ride before the reminder")
 
 
