@@ -6,7 +6,8 @@ store the answer, write a usage line, and only then let a summary run. This turn
 for it. The next request waits up to context.SUMMARY_WAIT_S, then sends anyway. A summary that
 already finished does not add that wait. A summary never runs while an answer streams; one that
 finishes late is stored before a later turn. It starts when the answer filled FILL_SUMMARISE of
-the window, or when the chat holds more than SUMMARY_AFTER messages.
+the window, when the chat holds more than SUMMARY_AFTER messages, or when usage_growth()
+sees the newest input tokens spike above the median of the turns before it.
 """
 
 import asyncio
@@ -917,9 +918,12 @@ class LeanAgent:
             store.add("bot", said)
         if notice:
             store.add("bot", notice)
-        self._record_turn(store, said=said, cancelled=cancelled, started=started, first=answer.first, steps=steps, last=last,
-                          usage=usage, messages=messages, first_action=first_action, route=self._route,
-                          replayed=replayed_total)
+        if self._record_turn(store, said=said, cancelled=cancelled, started=started, first=answer.first, steps=steps, last=last,
+                             usage=usage, messages=messages, first_action=first_action, route=self._route,
+                             replayed=replayed_total):
+            note = "Context is growing fast — summarising now."
+            await self._chunk(session_id, "agent", note, uuid.uuid4().hex)
+            store.add("bot", note)
         return PromptResponse(stop_reason="cancelled" if cancelled else "end_turn")
 
     async def _condense(self, store: SessionStore, messages: list | None = None) -> bool:
@@ -1011,8 +1015,12 @@ class LeanAgent:
 
     def _record_turn(self, store: SessionStore, *, said: str, cancelled: bool, started: float, first: float, steps: int,
                      last: dict, usage: dict, messages: list, first_action: float = 0.0, route: str = "main",
-                     replayed: int = 0) -> None:
-        """What the turn cost, written down; and the summary of older turns, started once the answer is stored."""
+                     replayed: int = 0) -> bool:
+        """What the turn cost, written down; and the summary of older turns, started once the answer is stored.
+
+        Returns whether usage_growth() tripped on the line just written, so the turn can
+        say so; growth forces the summary as a filled window does, instead of waiting on it.
+        """
         if os.environ.get("HARNESS_DECISION_GRAPH") != "0":
             # The graph loaded at the start of this turn: learn_new() counts only new messages.
             self._decision_graph.learn_new(store.messages())
@@ -1039,8 +1047,10 @@ class LeanAgent:
         filled = context.fill_ratio(
             usage["prompt_tokens"], counted=counted, store=store, bot=self.bot, model=self.model,
             workspace=self._workspace) >= context.FILL_SUMMARISE
+        growth = context.usage_growth(store)
         if not cancelled and not self._summarising:
-            self._summary_task = asyncio.create_task(self.summarise(store, filled=filled))
+            self._summary_task = asyncio.create_task(self.summarise(store, filled=filled or growth))
+        return growth
 
     async def _drain_steers(self, session_id: str, store: SessionStore, messages: list) -> None:
         """Play in what was steered into this turn: stored and in the next request.
