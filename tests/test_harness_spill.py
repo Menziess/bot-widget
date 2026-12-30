@@ -10,7 +10,12 @@ import unittest
 
 from harness.agent import context, spill
 from harness.agent.agent import LeanAgent
-from harness.agent.store import SessionStore
+from harness.agent.store import (
+    TOOL_RESULTS_KEEP,
+    TOOL_RESULTS_MAX_ROWS,
+    TOOL_RESULTS_MAX_SHOWN,
+    SessionStore,
+)
 from harness.agent.tools import Tools
 from harness.agent.workspace import EditStore, _ws_read, is_read_only_command, workspace_builtins
 from tests.test_h7_diffs import ScriptModel, _Conn
@@ -142,6 +147,56 @@ class ShrinkingOldResults(unittest.TestCase):
         LeanAgent._note_tool(self.store, "shell", "declined by the user", "declined")
         LeanAgent._note_tool(self.store, "shell", "ok", "fine")
         self.assertEqual([r["full"] for r in self.store.tool_results()], ["fine"])
+
+
+class BoundedToolResults(unittest.TestCase):
+    def setUp(self):
+        self.dir = tempfile.mkdtemp()
+        self.addCleanup(shutil.rmtree, self.dir, True)
+        self.store = SessionStore(self.dir)
+        self.addCleanup(self.store.close)
+
+    def _spill_file(self, name):
+        path = os.path.join(self.dir, f"{name}.txt")
+        with open(path, "w") as fh:
+            fh.write("full output")
+        return path
+
+    def test_past_the_row_cap_the_oldest_rows_and_their_spill_files_go(self):
+        paths = {}
+        for i in range(TOOL_RESULTS_MAX_ROWS + 5):
+            path = self._spill_file(f"tool{i}")
+            paths[f"tool{i}"] = path
+            self.store.add_tool_result(f"tool{i}", f"shown {i}", f"full {i}", path)
+        rows = self.store.tool_results(None)
+        self.assertEqual(len(rows), TOOL_RESULTS_MAX_ROWS)
+        self.assertEqual([r["name"] for r in rows[-TOOL_RESULTS_KEEP:]],
+                          [f"tool{i}" for i in range(TOOL_RESULTS_MAX_ROWS + 5 - TOOL_RESULTS_KEEP,
+                                                    TOOL_RESULTS_MAX_ROWS + 5)])
+        for i in range(5):
+            self.assertFalse(os.path.exists(paths[f"tool{i}"]), f"tool{i}'s spill file must be removed")
+        for i in range(5, TOOL_RESULTS_MAX_ROWS + 5):
+            self.assertTrue(os.path.exists(paths[f"tool{i}"]), f"tool{i}'s spill file must survive")
+
+    def test_past_the_shown_cap_the_oldest_rows_go_and_the_newest_keep(self):
+        size = TOOL_RESULTS_MAX_SHOWN // 10  # 12 rows exceed the cap; the newest 8 fit under it
+        for i in range(12):
+            self.store.add_tool_result(f"tool{i}", f"{i:02d}" + "x" * (size - 2), f"full {i}")
+        rows = self.store.tool_results(None)
+        self.assertEqual([r["name"] for r in rows], [f"tool{i}" for i in range(2, 12)])
+        self.assertLessEqual(sum(len(r["shown"]) for r in rows), TOOL_RESULTS_MAX_SHOWN)
+        self.assertEqual([r["name"] for r in rows[-TOOL_RESULTS_KEEP:]],
+                         [f"tool{i}" for i in range(12 - TOOL_RESULTS_KEEP, 12)])
+
+    def test_a_spill_file_still_used_by_a_surviving_row_stays(self):
+        shared = self._spill_file("shared")
+        for i in range(TOOL_RESULTS_MAX_ROWS + 5):
+            # tool0 and tool100 share one spill file; tool0 is pruned, tool100 survives.
+            path = shared if i in (0, 100) else self._spill_file(f"tool{i}")
+            self.store.add_tool_result(f"tool{i}", f"shown {i}", f"full {i}", path)
+        self.assertNotIn("tool0", [r["name"] for r in self.store.tool_results(None)])
+        self.assertIn("tool100", [r["name"] for r in self.store.tool_results(None)])
+        self.assertTrue(os.path.exists(shared))
 
 
 if __name__ == "__main__":
