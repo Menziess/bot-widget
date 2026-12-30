@@ -1398,9 +1398,10 @@ def to_summarise(store, *, filled: bool = False, reported_tokens: int | None = N
     `filled` is the window trigger. The message count stays as the other trigger. Either way the
     newest KEEP_TURNS are left as they are, so a full window with nothing older returns nothing.
 
-    `reported_tokens` is the fullest request's real prompt count from the model. Under the fill
-    trigger it skips the summary entirely; over it the oldest messages are folded by token size
-    until the reported count would fall under `window - _COMPLETION_MARGIN`, not by message count.
+    `reported_tokens` is the fullest request's real prompt count from the model. At or below
+    `window - _COMPLETION_MARGIN` it needs no fold to fit, so it skips the summary entirely,
+    whether or not `filled` fired; over it the oldest messages are folded by token size until
+    the reported count would fall under `window - _COMPLETION_MARGIN`, not by message count.
     """
     messages = store.messages()
     keep = store.get("summary_upto")
@@ -1408,10 +1409,12 @@ def to_summarise(store, *, filled: bool = False, reported_tokens: int | None = N
     end = len(messages) - KEEP_TURNS * 2
     if reported_tokens is not None:
         window = _token_window(model_window)
-        if not filled and reported_tokens < FILL_SUMMARISE * window:
+        if reported_tokens < FILL_SUMMARISE * window:
             return []
         excess = reported_tokens - (window - _COMPLETION_MARGIN)
-        if excess > 0 and end > start:
+        if excess <= 0:
+            return []
+        if end > start:
             folded: list[dict] = []
             remaining = excess
             for message in messages[start:end]:
