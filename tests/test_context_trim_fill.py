@@ -30,16 +30,16 @@ class TrimFill(unittest.TestCase):
             else:
                 os.environ[name] = value
 
-    def _store(self) -> SessionStore:
+    def _small_store(self) -> SessionStore:
+        """One short turn: base alone sits under 0.9 at 1400, the full block tips it over."""
         folder = tempfile.mkdtemp()
         self.addCleanup(shutil.rmtree, folder, True)
         store = SessionStore(folder)
         self.addCleanup(store.close)
         store.set("facts", "FACT-KEEP-123")
         store.set_summary("SUMMARY-KEEP-456")
-        for _ in range(20):
-            store.add("user", "python scripts question " + "word " * 100)
-            store.add("bot", "python scripts answer " + "word " * 100)
+        store.add("user", "python scripts question")
+        store.add("bot", "python scripts answer")
         return store
 
     @staticmethod
@@ -47,17 +47,19 @@ class TrimFill(unittest.TestCase):
         return next(m["content"] for m in built
                     if m["content"].startswith("Relevant memories"))
 
-    def test_near_full_window_shortens_memory_block_keeping_facts_and_summary(self):
-        """Should keep fewer memories at a small window, with facts and summary whole."""
-        wide = context.build(self._store(), "Ada", model_window=32000)
-        wide_block = self._memory_block(wide)
-        self.assertEqual(wide_block.count("MARKER-"), 10,
+    def test_memory_block_tipping_over_threshold_trims_to_intermediate_top_k(self):
+        """Should drop the lowest-scored memories until the prefix fits, keeping facts and summary whole."""
+        store = self._small_store()
+        wide = context.build(store, "Ada", model_window=32000)
+        self.assertEqual(self._memory_block(wide).count("MARKER-"), 10,
                          "under the threshold nothing changes")
 
-        narrow = context.build(self._store(), "Ada", model_window=1024)
+        # Same store: the wide build cached the full block, the narrow one must re-check it.
+        narrow = context.build(store, "Ada", model_window=1400)
         narrow_block = self._memory_block(narrow)
-        self.assertLess(narrow_block.count("MARKER-"), 10,
-                        "near-full window must shorten the memory block")
+        kept = narrow_block.count("MARKER-")
+        self.assertGreater(kept, 1, "trimming stops as soon as the prefix fits, not at one memory")
+        self.assertLess(kept, 10, "base alone under the threshold, the memory block tips it over")
         self.assertIn("MARKER-0", narrow_block, "the top-scored memory stays")
         self.assertNotIn("MARKER-9", narrow_block, "the lowest-scored memory goes first")
         text = "\n".join(m["content"] for m in narrow)
@@ -66,7 +68,11 @@ class TrimFill(unittest.TestCase):
 
     def test_env_threshold_controls_trimming(self):
         """Should trim at a lowered HARNESS_TRIM_FILL even at a wide window."""
-        os.environ["HARNESS_TRIM_FILL"] = "0.05"
-        built = context.build(self._store(), "Ada", model_window=32000)
-        self.assertLess(self._memory_block(built).count("MARKER-"), 10,
-                        "a lowered threshold must trigger the trim")
+        os.environ["HARNESS_TRIM_FILL"] = "0.04"
+        built = context.build(self._small_store(), "Ada", model_window=32000)
+        block = self._memory_block(built)
+        kept = block.count("MARKER-")
+        self.assertGreater(kept, 1, "a lowered threshold trims to a top-k, not one memory")
+        self.assertLess(kept, 10, "a lowered threshold must trigger the trim")
+        self.assertIn("MARKER-0", block)
+        self.assertNotIn("MARKER-9", block)
