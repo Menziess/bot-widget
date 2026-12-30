@@ -9,8 +9,10 @@ import unittest
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 sys.path.insert(0, ROOT)
 
+from unittest import mock
+
 from harness.agent.memory import memory_tools_for
-from harness.agent.tools import Tool, builtins
+from harness.agent.tools import Tool, Tools, builtins
 from harness.agent.workspace import EditStore, workspace_builtins
 
 
@@ -52,6 +54,21 @@ class WorkspaceToolsSpecDescription(unittest.TestCase):
         self.addCleanup(shutil.rmtree, folder, True)
         total = sum(len(_spec_description(t)) for t in workspace_builtins(folder, EditStore()))
         self.assertLess(total, 3000, f"workspace tools spec description total: {total} chars")
+
+
+class OfferedAskBotSpecDescription(unittest.TestCase):
+    """Should keep the offered ask_bot spec at most 80 chars, roster and all."""
+
+    def test_offered_ask_bot_spec_is_at_most_80_chars(self):
+        others = [{"id": "acp:bea", "name": "Bea"}]
+        with mock.patch("botwidget.gbot_reply.split_roster",
+                         return_value=(others, ["Nia", "General"], {"id": "acp:ada", "name": "Ada"})):
+            tools = Tools()
+            self.assertIsNotNone(tools.find("ask_bot"))
+            for spec in tools.specs():
+                self.assertLessEqual(len(spec["function"]["description"]), 80,
+                                    f"{spec['function']['name']} offered spec exceeds 80 chars: "
+                                    f"{spec['function']['description']!r}")
 
 
 class MemoryToolsSpecDescription(unittest.TestCase):
