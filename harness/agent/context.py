@@ -920,6 +920,9 @@ def build_prefix(store, bot: str, model=None, workspace: str | None = None,
     facts = store.get("facts")
     if facts:
         _push("Facts to keep:\n" + facts)
+    plan = store.get("plan")
+    if plan:
+        _push("Current plan:\n" + plan)
     skill = store.get("skill")
     if skill:
         _push(skill)
