@@ -354,9 +354,49 @@ class EditStore:
     that was restored.
     """
 
-    def __init__(self):
+    def __init__(self, store=None):
         self._stack: list[tuple[str, bytes]] = []  # (path, previous bytes)
         self._cache: dict[str, bytes] = {}  # real_path -> bytes before last edit (for undo_edit tool)
+        self.store = store  # SessionStore: the per-path read state lives in its meta table
+        self._seen: dict[str, tuple[int, int]] = {}  # fallback when no store: real_path -> (mtime_ns, size)
+
+    def _seen_key(self, real_path: str) -> str:
+        return f"file_seen:{real_path}"
+
+    def seen(self, real_path: str) -> tuple[int, int] | None:
+        if self.store is not None:
+            raw = self.store.get(self._seen_key(real_path))
+            try:
+                mtime_ns, size = raw.split(":", 1)
+                return int(mtime_ns), int(size)
+            except (ValueError, AttributeError):
+                return None
+        return self._seen.get(real_path)
+
+    def remember(self, real_path: str) -> None:
+        """Record the file's mtime and size as last seen by a successful read or edit."""
+        try:
+            info = os.stat(real_path)
+        except OSError:
+            return
+        pair = (info.st_mtime_ns, info.st_size)
+        if self.store is not None:
+            self.store.set(self._seen_key(real_path), f"{pair[0]}:{pair[1]}")
+        else:
+            self._seen[real_path] = pair
+
+    def stale_notice(self, real_path: str) -> str | None:
+        """A refusal line when the file changed since it was last seen, else None."""
+        old = self.seen(real_path)
+        if old is None:
+            return None
+        try:
+            current = os.stat(real_path).st_mtime_ns
+        except OSError:
+            return None
+        if current == old[0]:
+            return None
+        return f"file changed since last read (mtime {old[0]} → {current}); re-read before editing"
 
     def record(self, real_path: str, previous: bytes) -> None:
         """Keep the bytes a write replaced."""
@@ -1331,13 +1371,31 @@ def load_context_paths(paths: str) -> str:
 
 # ── Tool builders ─────────────────────────────────────────────────────
 
-def workspace_builtins(workspace: str, edit: EditStore) -> list[Tool]:
+def workspace_builtins(workspace: str, edit: EditStore, store=None) -> list[Tool]:
     """Return the repo-scoped tools for *workspace* (str or None realpath).
 
-    When workspace is None (off) the list is empty.
+    When workspace is None (off) the list is empty. *store* binds the session
+    store whose meta table holds the per-path read state for the staleness guard.
     """
     if workspace is None:
         return []
+    if store is not None:
+        edit.store = store
+
+    def _read(a):
+        result = _ws_read(workspace, a["path"], int(a.get("offset") or 0), int(a.get("limit") or 0))
+        edit.remember(_real_path(workspace, a["path"]))
+        return result
+
+    def _edit(a):
+        real = _real_path(workspace, a["path"])
+        notice = edit.stale_notice(real)
+        if notice:
+            return notice  # a tool result, not an exception: the model re-reads, then retries
+        result = edit.write(workspace, a["path"], lambda: _ws_edit(
+            workspace, a["path"], a["old_string"], a.get("new_string", ""), bool(a.get("replace_all"))))
+        edit.remember(real)
+        return result
 
     return [
         # ── read ──
@@ -1352,7 +1410,7 @@ def workspace_builtins(workspace: str, edit: EditStore) -> list[Tool]:
                              "offset": {"type": "integer", "description": "First line to read, from 1. Default: 1."},
                              "limit": {"type": "integer", "description": "How many lines. Default: 2000, at most 2000 lines or 50 KiB per page."}},
               "required": ["path"]},
-             lambda a: _ws_read(workspace, a["path"], int(a.get("offset") or 0), int(a.get("limit") or 0))),
+             _read),
         # ── search ──
         Tool("search", "Search file contents by regex in the workspace. Read-only.",
              {"type": "object",
@@ -1378,7 +1436,7 @@ def workspace_builtins(workspace: str, edit: EditStore) -> list[Tool]:
               "required": ["path", "content"]},
              lambda a: edit.write(workspace, a["path"], lambda: _ws_write(workspace, a["path"], a["content"])),
              writes=True),
-        Tool("edit", "Edit exact text in a file. Returns diff. Needs permission.",
+        Tool("edit", "Edit exact text; returns diff. Stale edits need a re-read.",
              {"type": "object",
               "properties": {
                   "path": {"type": "string"},
@@ -1387,8 +1445,7 @@ def workspace_builtins(workspace: str, edit: EditStore) -> list[Tool]:
                   "replace_all": {"type": "boolean"},
               },
               "required": ["path", "old_string"]},
-             lambda a: edit.write(workspace, a["path"], lambda: _ws_edit(
-                 workspace, a["path"], a["old_string"], a.get("new_string", ""), bool(a.get("replace_all")))),
+             _edit,
              writes=True),
         Tool("delete_file", "Delete a file to trash. Needs permission.",
              {"type": "object",

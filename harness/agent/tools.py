@@ -697,6 +697,7 @@ class Tools:
         self._offered: set[str] = set()  # the tools this turn's requests have carried
         self._specs: list[dict] | None = None  # cached tool-spec list, rebuilt when the tool set changes
         self._edit = None  # EditStore for undo
+        self._store = None  # SessionStore for the workspace staleness guard
         self._stack = AsyncExitStack()
         self._session = None
         self._discovered = False  # the MCP server connected and its tools are registered
@@ -748,8 +749,10 @@ class Tools:
             return
         self.workspace = resolved
         if self._edit is None:
-            self._edit = EditStore()
-        for tool in workspace_builtins(resolved, self._edit):
+            self._edit = EditStore(self._store)
+        elif self._store is not None:
+            self._edit.store = self._store
+        for tool in workspace_builtins(resolved, self._edit, self._store):
             self.add(tool)
 
     async def start(self) -> None:

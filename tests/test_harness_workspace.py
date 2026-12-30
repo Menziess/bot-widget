@@ -10,6 +10,7 @@ import unittest
 import unittest.mock
 from pathlib import Path
 
+from harness.agent.store import SessionStore
 from harness.agent.tools import ToolError
 from harness.agent.workspace import (
     PERMISSION_MODES,
@@ -431,6 +432,71 @@ class EditWrite(unittest.TestCase):
         self.assertIn("+", diff)
         self.assertIn("line2", diff)
         self.assertIn("changed", diff)
+
+
+# ── Edit staleness guard ────────────────────────────────────────────
+
+def _bump_mtime(path):
+    info = os.stat(path)
+    os.utime(path, (info.st_atime + 2, info.st_mtime + 2))
+
+
+class EditStalenessGuard(unittest.TestCase):
+    def _tools(self, folder, store):
+        return {t.name: t for t in workspace_builtins(folder, EditStore(store), store)}
+
+    def test_edit_after_external_change_is_refused_once_and_succeeds_after_reread(self):
+        folder, store_dir = tempfile.mkdtemp(), tempfile.mkdtemp()
+        self.addCleanup(shutil.rmtree, folder, True)
+        self.addCleanup(shutil.rmtree, store_dir, True)
+        path = os.path.join(folder, "a.txt")
+        _write(path, "one\ntwo\n")
+        tools = self._tools(folder, SessionStore(store_dir))
+        self.assertIn("two", tools["read_file"].run({"path": "a.txt"}))
+        _write(path, "one\nTWO\n")
+        _bump_mtime(path)
+        # A fresh EditStore on the same session store still knows the read state: it is in meta, not memory.
+        tools = self._tools(folder, SessionStore(store_dir))
+        refused = tools["edit"].run({"path": "a.txt", "old_string": "two", "new_string": "2"})
+        self.assertTrue(refused.startswith("file changed since last read (mtime "), refused)
+        self.assertIn("re-read before editing", refused)
+        self.assertEqual(Path(path).read_text(), "one\nTWO\n")  # unchanged
+        # Retrying without a fresh read is still stale.
+        self.assertIn("file changed since last read", tools["edit"].run(
+            {"path": "a.txt", "old_string": "TWO", "new_string": "2"}))
+        tools["read_file"].run({"path": "a.txt"})
+        out = tools["edit"].run({"path": "a.txt", "old_string": "TWO", "new_string": "2"})
+        self.assertIn("+2", out)
+        self.assertEqual(Path(path).read_text(), "one\n2\n")
+        # A successful edit also refreshes the record: a later external change is guarded too.
+        _write(path, "one\n2\nthree\n")
+        _bump_mtime(path)
+        self.assertIn("file changed since last read",
+                      tools["edit"].run({"path": "a.txt", "old_string": "three", "new_string": "3"}))
+
+    def test_edit_without_any_prior_read_is_unaffected(self):
+        folder = tempfile.mkdtemp()
+        self.addCleanup(shutil.rmtree, folder, True)
+        _write(os.path.join(folder, "a.txt"), "one\ntwo\n")
+        tools = {t.name: t for t in workspace_builtins(folder, EditStore())}
+        out = tools["edit"].run({"path": "a.txt", "old_string": "two", "new_string": "2"})
+        self.assertIn("+2", out)
+        self.assertEqual(Path(os.path.join(folder, "a.txt")).read_text(), "one\n2\n")
+
+    def test_the_refusal_counts_as_a_tool_result_not_an_exception(self):
+        folder, store_dir = tempfile.mkdtemp(), tempfile.mkdtemp()
+        self.addCleanup(shutil.rmtree, folder, True)
+        self.addCleanup(shutil.rmtree, store_dir, True)
+        path = os.path.join(folder, "a.txt")
+        _write(path, "one\ntwo\n")
+        tools = self._tools(folder, SessionStore(store_dir))
+        tools["read_file"].run({"path": "a.txt"})
+        _write(path, "one\nTWO\n")
+        _bump_mtime(path)
+        result = tools["edit"].run({"path": "a.txt", "old_string": "two", "new_string": "2"})
+        self.assertIsInstance(result, str)
+        self.assertIn("file changed since last read", result)
+        self.assertEqual(Path(path).read_text(), "one\nTWO\n")
 
 
 # ── Git tools ─────────────────────────────────────────────────────────
