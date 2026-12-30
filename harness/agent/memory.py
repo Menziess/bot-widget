@@ -47,6 +47,11 @@ RETRIEVE_MAX_CHARS = 2048  # character cap for injected memory text
 # Two memories about one tool share most of the words of the shorter one; unrelated ones share almost none (measured on
 # real memories: 0.45 to 0.76 against 0.19 at most). shortcut: words, not meaning; upgrade to embeddings if it misfires.
 TWIN_OVERLAP = 0.4
+# Seconds a memory file's lines may be reused in-process before a re-read; an
+# mtime change re-reads at once, so this only bounds staleness when a write
+# lands in the same timestamp as the cached read.
+_LINES_CACHE_TTL = 5.0
+_LINES_CACHE: dict[str, tuple[float | None, float, list[dict]]] = {}
 
 
 # ── ID helpers ──────────────────────────────────────────────────────
@@ -148,6 +153,25 @@ def _read_lines(path: str) -> list[dict]:
     return lines
 
 
+def _cached_lines(path: str) -> list[dict]:
+    """_read_lines, cached per path for _LINES_CACHE_TTL seconds.
+
+    A hit needs the same mtime as the cached read and a fresh timestamp, so
+    a write between calls re-reads even inside the TTL. A missing file caches
+    as mtime None and re-reads once the file appears.
+    """
+    try:
+        mtime: float | None = os.stat(path).st_mtime
+    except OSError:
+        mtime = None
+    hit = _LINES_CACHE.get(path)
+    if hit and hit[0] == mtime and time.monotonic() - hit[1] < _LINES_CACHE_TTL:
+        return list(hit[2])
+    entries = _read_lines(path)
+    _LINES_CACHE[path] = (mtime, time.monotonic(), entries)
+    return list(entries)
+
+
 def _write_line(path: str, entry: dict) -> None:
     """Append one JSON object as a line to the memory file."""
     os.makedirs(os.path.dirname(path) or ".", exist_ok=True)
@@ -202,7 +226,7 @@ def retrieve_memories(query: str, top_k: int = RETRIEVE_TOP_K,
         path = _memory_path(scope, workspace)
         if path is None:
             continue
-        all_entries.extend(_read_lines(path))
+        all_entries.extend(_cached_lines(path))
 
     if not all_entries:
         return []
@@ -241,7 +265,7 @@ def _pick_topic(query: str, workspace: str | None = None) -> str:
         path = _memory_path(scope, workspace)
         if path is None:
             continue
-        all_entries.extend(_read_lines(path))
+        all_entries.extend(_cached_lines(path))
 
     if not all_entries:
         return ""

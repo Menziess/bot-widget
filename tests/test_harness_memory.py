@@ -12,8 +12,9 @@ import sys
 import tempfile
 import time
 import unittest
+from unittest import mock
 
-from harness.agent import context
+from harness.agent import context, memory
 from harness.agent.memory import (
     _overlap_score,
     _tokenise,
@@ -184,6 +185,56 @@ class Retrieve(unittest.TestCase):
         results = retrieve_memories("preference config")
         scopes = {r["scope"] for r in results}
         self.assertIn("user", scopes)
+
+
+# ── Read cache ─────────────────────────────────────────────────────
+
+
+class LinesCache(unittest.TestCase):
+    """Should serve repeated reads from the in-process cache, re-reading on mtime change or TTL expiry."""
+
+    def setUp(self):
+        self.memory_dir = tempfile.mkdtemp()
+        self.addCleanup(shutil.rmtree, self.memory_dir, True)
+        self._old = os.environ.get("HARNESS_MEMORY_DIR")
+        os.environ["HARNESS_MEMORY_DIR"] = self.memory_dir
+        memory._LINES_CACHE.clear()
+        self.addCleanup(memory._LINES_CACHE.clear)
+
+    def tearDown(self):
+        if self._old is not None:
+            os.environ["HARNESS_MEMORY_DIR"] = self._old
+        elif "HARNESS_MEMORY_DIR" in os.environ:
+            del os.environ["HARNESS_MEMORY_DIR"]
+
+    def test_second_pick_topic_reads_each_file_once(self):
+        entries = [{"id": "h1", "scope": "user", "topic": "login",
+                   "text": "login blue button", "ts": 1.0}]
+        with mock.patch.object(memory, "_read_lines", return_value=entries) as read:
+            self.assertEqual(memory._pick_topic("login blue button"), "login")
+            self.assertEqual(memory._pick_topic("login blue button"), "login")
+        # user and topic paths only (project needs a workspace): one read per
+        # file across both calls, the second call hits the cache.
+        self.assertEqual(read.call_count, 2)
+
+    def test_mtime_change_re_reads(self):
+        write_memory("Python scripts", "user")
+        self.assertEqual([r["text"] for r in retrieve_memories("Python")],
+                          ["Python scripts"])
+        write_memory("Python again", "user")
+        self.assertIn("Python again",
+                       [r["text"] for r in retrieve_memories("Python")])
+
+    def test_ttl_expiry_re_reads(self):
+        entries = [{"id": "h1", "scope": "user", "topic": "login",
+                   "text": "login blue button", "ts": 1.0}]
+        with mock.patch.object(memory, "_read_lines", return_value=entries) as read:
+            memory._pick_topic("login blue button")
+            first = read.call_count
+            for path, (mtime, _stamp, lines) in list(memory._LINES_CACHE.items()):
+                memory._LINES_CACHE[path] = (mtime, time.monotonic() - memory._LINES_CACHE_TTL - 1, lines)
+            memory._pick_topic("login blue button")
+        self.assertEqual(read.call_count, first * 2)
 
 
 # ── Topic assignment ───────────────────────────────────────────────
