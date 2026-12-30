@@ -297,6 +297,21 @@ def _adaptive_result_keep(model_window: int) -> int:
     return max(1, round(6 * window / 32000))
 
 
+def _adaptive_result_share(model_window: int = 0, fill_ratio_value: float | None = None) -> float:
+    """Share of the leftover room earlier tool results may take, scaled to the window.
+
+    The 32 000-token fallback (and an unknown window) keeps RESULT_SHARE. Square-root
+    scaling grows the share slower than the window, so a 16K model stays tighter than
+    a 128K one without the share ever approaching the whole room. A fill ratio adjusts
+    the window share exactly as result_share() adjusts RESULT_SHARE: above 0.7 it
+    halves, below 0.5 it grows by half.
+    """
+    base = min(0.45, max(0.05, RESULT_SHARE * (_token_window(model_window) / 32000) ** 0.5))
+    if fill_ratio_value is None:
+        return round(base, 6)
+    return round(min(0.5, max(0.05, base * result_share(fill_ratio_value) / RESULT_SHARE)), 6)
+
+
 def _adaptive_schema_budget(model_window: int) -> int:
     """Tokens the tool schemas may take, scaled to the model's context window.
 
@@ -1018,12 +1033,13 @@ def fill_conversation(store, messages: list[dict], budget: int, model_window: in
 
 
 def _tool_result_pool(store, budget: int, result_keep: int, used: int,
-                     fill_ratio_value: float | None = None) -> tuple[str, int]:
+                     fill_ratio_value: float | None = None, model_window: int = 0) -> tuple[str, int]:
     """The "Earlier tool results" block from stored tool results, shrunk to the pool.
 
     *used* is the system text already in the request beyond the SYSTEM_TOKENS reserve
-    (as in fill_conversation), so the pool is result_share(fill) of the room left after it;
-    with no explicit ratio the last fill_ratio() for this store tunes it.
+    (as in fill_conversation), so the pool is _adaptive_result_share(window, fill) of
+    the room left after it; with no explicit ratio the last fill_ratio() for this
+    store tunes it.
     Returns (text, token_cost): the block text ("" when there is nothing to show) and its
     estimated token cost, so a caller can charge it against a budget without re-estimating.
 
@@ -1039,7 +1055,8 @@ def _tool_result_pool(store, budget: int, result_keep: int, used: int,
         return "", 0  # a store without the table must not break the turn
     if not isinstance(results, list) or not results:
         return "", 0
-    share = result_share(fill_ratio_value if fill_ratio_value is not None else _last_fill(store))
+    share = _adaptive_result_share(
+        model_window, fill_ratio_value if fill_ratio_value is not None else _last_fill(store))
     pool = int(max(budget - used, 0) * share)
     key = (budget, result_keep, used, share,
            tuple((item.get("id"), item.get("name"), item.get("shown"),
@@ -1099,7 +1116,8 @@ def add_tail(store, messages: list[dict], budget: int, model_window: int = 0, mo
     # The reminder rides after the results, so count its length here as well.
     used = max(0, sum(len(message["text"]) for message in messages if message["role"] == "system")
                 - SYSTEM_TOKENS * 4) + len(reminder or "")
-    text, _token_cost = _tool_result_pool(store, budget, result_keep, used, fill_ratio_value)
+    text, _token_cost = _tool_result_pool(store, budget, result_keep, used, fill_ratio_value,
+                                          model_window=model_window)
     if text:
         messages.append({"role": "system", "text": text})
     if reminder:
