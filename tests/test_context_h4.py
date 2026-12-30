@@ -466,7 +466,9 @@ class TestPreBuildStubbing(unittest.TestCase):
         store = SessionStore(folder)
         self.addCleanup(store.close)
         for i in range(count):
-            text = f"head{i} " + "x" * 1000 + f" TAIL{i}"
+            # 5000 chars each puts the total over the RESULT_SHARE pool threshold,
+            # so the oldest flip to stubs in one batch instead of one per turn.
+            text = f"head{i} " + "x" * 5000 + f" TAIL{i}"
             store.add_tool_result(f"tool{i}", text, text)
         return store
 

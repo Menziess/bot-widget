@@ -140,7 +140,7 @@ class SessionStore:
                 for row_id, n, sh, fl, pa, consumed in rows[::-1]]
 
     @_locked
-    def stub_old_results(self, keep: int) -> int:
+    def stub_old_results(self, keep: int, threshold: int | None = None) -> int:
         """Rewrite the *shown* of tool results older than the newest *keep* with the
         token-aware stub from `context._short_result`, so a later build sees the tool
         name, return type, original length and first sentence instead of a raw cut.
@@ -149,7 +149,10 @@ class SessionStore:
 
         Unconsumed results are stubbed first, whatever their age: a step that
         completed without referencing them has already had its chance, so they
-        do not eat the *keep* room. Then the older-than-keep pass runs."""
+        do not eat the *keep* room. Then the older-than-keep pass runs. With a
+        *threshold*, that pass runs only when the consumed results' total
+        characters exceed it: below it every result stays verbatim, and the
+        flip stubs all older results in one pass instead of one per new result."""
         rows = self.db.execute(
             "select id, name, shown, path, consumed from tool_results order by id desc").fetchall()
         stubbed = 0
@@ -166,6 +169,13 @@ class SessionStore:
         rows = self.db.execute(
             "select id, name, shown, path from tool_results order by id desc limit -1 offset ?",
             (keep,)).fetchall()
+        if threshold is not None:
+            total = self.db.execute(
+                "select sum(length(shown)) from tool_results where consumed").fetchone()[0] or 0
+            if total <= threshold:
+                if stubbed:
+                    self.db.commit()
+                return stubbed
         for row_id, name, shown, path in rows:
             if len(shown) <= context.RESULT_STUB:
                 continue
