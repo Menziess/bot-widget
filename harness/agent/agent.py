@@ -64,6 +64,16 @@ from harness.agent.workspace import (
 from harness.stream_text import fold_chunk, note_raw, silent_nudge
 
 MAX_STEPS = 200  # default for HARNESS_MAX_STEPS: a tool loop that never settles must still end the turn
+FINAL_ANSWER_TOOL = "final_answer"  # the only tool offered once the step cap is hit
+FINAL_ANSWER_SPEC = {"type": "function", "function": {
+    "name": FINAL_ANSWER_TOOL,
+    "description": "Give the final answer for this turn. Call this when the step cap is reached: "
+                   "do not call any other tool. Put the whole answer in answer.",
+    "parameters": {"type": "object", "properties": {"answer": {"type": "string",
+                     "description": "The final answer to show the user, from what you already found."}},
+                   "required": ["answer"]}}}
+FINAL_ANSWER_NUDGE = ("Step cap reached: you have used {max_steps} steps in this turn. Do not call any "
+                       "other tool. Call final_answer with your final answer now, from what you already have.")
 PLANNING_INTERVAL = 0  # default for HARNESS_PLANNING_INTERVAL: every N tool steps, record a one-line plan; 0 is off
 TOOL_WRITE_STUB = 120  # characters of a spilled tool result the session keeps at write time; the whole output stays in the spill file
 SEARCH_STEPS = 10  # default for HARNESS_SEARCH_STEPS: this many steps of only searches in a row end the turn; 0 is off
@@ -190,6 +200,22 @@ def _env_int(name: str, default: int) -> int:
         return int(os.environ.get(name) or default)
     except ValueError:
         return default
+
+
+def _final_answer_text(step: Step) -> str:
+    """The answer a final_answer call carries, or "" when the step did not call it with one."""
+    for call in step.calls:
+        if ((call.get("function") or {}).get("name") or "") != FINAL_ANSWER_TOOL:
+            continue
+        raw = (call.get("function") or {}).get("arguments") or "{}"
+        try:
+            args = json.loads(repair_json(raw)) if isinstance(raw, str) else raw
+        except json.JSONDecodeError:
+            continue
+        text = str(args.get("answer") or args.get("text") or "").strip()
+        if text:
+            return text
+    return ""
 
 
 class LiveAnswer:
@@ -722,6 +748,8 @@ class LeanAgent:
                     offered=offered, skill_on=skill_on)
         governor = Governor()
         required = ""
+        capped = False  # the step cap was hit: one more step, final_answer only, then the turn ends
+        cap_notice = ""
         max_steps = max(_env_int("HARNESS_MAX_STEPS", MAX_STEPS), 1)
         loop = LoopDetector(_env_int("HARNESS_LOOP_REPEATS", LOOP_REPEATS), _env_int("HARNESS_SEARCH_STEPS", SEARCH_STEPS),
                             _env_int("HARNESS_FAIL_STEPS", FAIL_STEPS), max_steps=max_steps)
@@ -784,7 +812,8 @@ class LeanAgent:
                     prior_results = []
                 try:
                     step = await self._step_or_retry_stall(session_id, store, messages, usage, answer,
-                                                           governor.nudged, required)
+                                                           governor.nudged, required,
+                                                           specs=[FINAL_ANSWER_SPEC] if capped else None)
                 except ModelError as error:
                     # H8: the API refused the whole prompt: shorten the history and go on, once.
                     if retried or not _condense_worthy(error) or not await self._condense(store, messages):
@@ -803,6 +832,20 @@ class LeanAgent:
                 cancelled = cancelled or step.cancelled
                 last = {"finish": step.finish, "calls": len(step.calls), "thought_chars": step.thought_chars,
                         "text_tail": step.text[-200:], **({"condensed": True} if retried else {})}
+                if capped:
+                    # The one forced step after the cap: final_answer becomes the answer, plain text is
+                    # accepted as the answer, and any other call is dropped, not run — so the turn ends
+                    # here however the model answered, and no tool loop can continue past the cap.
+                    await self._abandon_pending(step)
+                    last["step_limit"] = max_steps
+                    if step.cancelled:
+                        break
+                    if final_text := _final_answer_text(step):
+                        await answer.back(mark)
+                        await answer.add(final_text, True)
+                    elif step.calls:
+                        notice = cap_notice
+                    break
                 if step.cancelled or not step.calls:
                     await self._abandon_pending(step)  # a cancel or a closing step keeps no reads running
                     verdict = _verdict(turn, governor, loop, step, [])
@@ -864,11 +907,18 @@ class LeanAgent:
                     required = verdict.nudge.tool
                     continue
                 if verdict.action == "stop":
-                    notice = verdict.reason.notice
                     if verdict.reason.kind == "max_steps":
+                        # Stop tool calling, but do not end on a notice alone: one forced step may
+                        # only call final_answer, so the turn still gets its answer.
+                        capped = True
+                        cap_notice = verdict.reason.notice
                         last["step_limit"] = verdict.reason.budget
-                    else:
-                        last["loop"] = verdict.reason.subject
+                        messages.append({"role": "user",
+                                          "content": FINAL_ANSWER_NUDGE.format(max_steps=max_steps)})
+                        required = FINAL_ANSWER_TOOL
+                        continue
+                    notice = verdict.reason.notice
+                    last["loop"] = verdict.reason.subject
                     break
                 if ending:
                     self._skill_ended = ending[0]
@@ -2079,7 +2129,7 @@ class LeanAgent:
 
     async def _step_or_retry_stall(self, session_id: str, store: SessionStore, messages: list, usage: dict,
                                    answer: "LiveAnswer",
-                                   nudged: bool, tool: str = "") -> Step:
+                                   nudged: bool, tool: str = "", specs: list | None = None) -> Step:
         """One step; a parse failure gets up to two more tries of the same step, and a silent model one more try
         before the error goes on. So does a failure while the background summary is still asking the same server:
         both share its memory. One shared retry budget caps the step at two retries in total, and a non-parse
@@ -2090,7 +2140,7 @@ class LeanAgent:
         other_retried = False
         while True:
             try:
-                return await self._step(session_id, store, messages, usage, answer, nudged, tool)
+                return await self._step(session_id, store, messages, usage, answer, nudged, tool, specs=specs)
             except ParseError:
                 if session_id in self._cancelled or retries >= 2:
                     raise
@@ -2109,7 +2159,7 @@ class LeanAgent:
                 retries += 1
 
     async def _step(self, session_id: str, store: SessionStore, messages: list, usage: dict,
-                    answer: "LiveAnswer", nudged: bool, tool: str = "") -> Step:
+                    answer: "LiveAnswer", nudged: bool, tool: str = "", specs: list | None = None) -> Step:
         """One request to the model, read to its end. Reasoning and words go out as they come. Whether the words were
         the answer or only progress depends on what else the step did, so the caller takes progress back.
 
@@ -2122,7 +2172,7 @@ class LeanAgent:
         step_usage = {"prompt_tokens": 0, "completion_tokens": 0, "cached_tokens": 0}
         note_raw({"source": "model", "kind": "nudge" if nudged else "step"})
         try:
-            async for kind, value in self._events(session_id, messages, tool):
+            async for kind, value in self._events(session_id, messages, tool, specs=specs):
                 step_first = step_first or time.monotonic()
                 await self._set_waking(session_id, False)  # the model answers, so it is loaded
                 if kind == "cancelled":

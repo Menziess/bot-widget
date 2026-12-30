@@ -728,3 +728,66 @@ class IdenticalPrompt(unittest.IsolatedAsyncioTestCase):
         store = agent.stores[session]
         self.assertEqual([m["text"] for m in store.messages() if m["role"] == "bot"],
                          ["Partial answer.", "Full answer."], "the partial answer is not replayed as the retry")
+
+
+def _cap_call(i, name="ping", **args):
+    return {"id": f"c{i}", "type": "function", "function": {"name": name, "arguments": json.dumps(args)}}
+
+
+class StepCap(unittest.IsolatedAsyncioTestCase):
+    """The step cap: at HARNESS_MAX_STEPS the turn stops calling tools and is forced to final_answer."""
+
+    async def _run(self, scripts, **env):
+        for key, value in env.items():
+            os.environ[key] = value
+            self.addCleanup(os.environ.pop, key, None)
+        os.environ["HARNESS_WORKSPACE"] = "off"
+        self.addCleanup(os.environ.pop, "HARNESS_WORKSPACE", None)
+        folder = tempfile.mkdtemp()
+        self.addCleanup(shutil.rmtree, folder, True)
+        from acp.schema import TextContentBlock
+
+        from harness.agent.agent import LeanAgent
+        from harness.agent.tools import Tool
+        from tests.test_h7_diffs import ScriptModel, _Conn
+
+        model = ScriptModel(scripts)
+        agent = LeanAgent("st", model, folder=folder)
+        conn = _Conn()
+        agent.on_connect(conn)
+        self.pings = []
+        agent.tools.add(Tool("ping", "x", {"type": "object", "properties": {"n": {"type": "integer"}}},
+                             lambda a: self.pings.append(a) or "pong"))
+        opened = await agent.new_session(cwd=folder)
+        await agent.prompt(opened.session_id, [TextContentBlock(type="text", text="go")])
+        return agent, model, on_screen(u for _s, u in conn.updates)
+
+    async def test_cap_hit_forces_the_final_answer_path(self):
+        scripts = [[("tool_calls", [_cap_call(i, n=i)]), ("finish", "tool_calls")] for i in range(2)]
+        scripts.append([("tool_calls", [_cap_call(9, "final_answer", answer="Final from cap.")]),
+                        ("finish", "tool_calls")])
+        agent, model, text = await self._run(scripts, HARNESS_MAX_STEPS="2")
+        self.assertEqual(len(self.pings), 2, "no tool runs after the cap")
+        self.assertEqual(model.required, ["", "", "final_answer"], "the forced step must call final_answer")
+        self.assertEqual(model.scripts, [])
+        self.assertIn("Final from cap.", text)
+        self.assertNotIn("I stopped after 2 steps", text, "final_answer replaces the stop notice")
+        store = agent.stores[next(iter(agent.stores))]
+        self.assertEqual([m["text"] for m in store.messages() if m["role"] == "bot" and m["text"]],
+                         ["Final from cap."])
+
+    async def test_under_cap_turn_finishes_normally(self):
+        scripts = [[("tool_calls", [_cap_call(0, n=1)]), ("finish", "tool_calls")],
+                    [("text", "all done"), ("finish", "stop")]]
+        _agent, model, text = await self._run(scripts, HARNESS_MAX_STEPS="10")
+        self.assertEqual(len(self.pings), 1)
+        self.assertEqual(model.required, ["", ""], "final_answer is not forced under the cap")
+        self.assertIn("all done", text)
+        self.assertNotIn("I stopped", text)
+
+    async def test_no_tool_loop_after_the_cap(self):
+        scripts = [[("tool_calls", [_cap_call(i, n=i)]), ("finish", "tool_calls")] for i in range(10)]
+        _agent, model, text = await self._run(scripts, HARNESS_MAX_STEPS="2")
+        self.assertEqual(len(self.pings), 2, "the forced step's tool call is dropped, not executed")
+        self.assertEqual(len(model.scripts), 7, "only two tool steps plus the one forced step ran")
+        self.assertIn("I stopped after 2 steps", text)
