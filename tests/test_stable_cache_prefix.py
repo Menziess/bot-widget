@@ -106,12 +106,37 @@ class TestFrozenToolDefinitions(unittest.TestCase):
         self.assertIn("write_file", second[2]["content"])
         self.assertNotIn("read_file", second[2]["content"],
                         "only the new tool arrives as a deferred definition")
-        # A repeat of the same list adds nothing.
+        # A fresh list re-sends the deferred definition: only the frozen message is
+        # per-session state, so a rebuild must not lose the tool added earlier.
         third = [{"role": "system", "content": "You are a bot."},
                  {"role": "user", "content": "once more"}]
         agent._ensure_tool_defs("s", third, [self._spec("read_file"), self._spec("write_file")])
-        self.assertEqual([m["role"] for m in third], ["system", "system", "user"])
+        self.assertEqual([m["role"] for m in third], ["system", "system", "system", "user"])
         self.assertEqual(third[1]["content"], first[1]["content"])
+        self.assertIn("write_file", third[2]["content"])
+        self.assertNotIn("read_file", third[2]["content"])
+        # Re-checking the same list adds nothing.
+        agent._ensure_tool_defs("s", third, [self._spec("read_file"), self._spec("write_file")])
+        self.assertEqual([m["role"] for m in third], ["system", "system", "system", "user"])
+
+    def test_a_second_use_app_run_resends_the_desktop_definitions(self):
+        """A fresh use_app list must carry the desktop definitions every time, not only
+        the first run: the frozen main list has use_app in place of them."""
+        agent = self._agent()
+        main = [{"role": "system", "content": "You are a bot."},
+                {"role": "user", "content": "hi"}]
+        agent._ensure_tool_defs("s", main, [self._spec("read_file"), self._spec("use_app")])
+        desktop = [self._spec("computer_press"), self._spec("accessibility")]
+        for task in ("open it", "open it again"):
+            messages = [{"role": "system", "content": "You carry out one task."},
+                        {"role": "user", "content": task}]
+            agent._ensure_tool_defs("s", messages, desktop)
+            self.assertEqual([m["role"] for m in messages], ["system", "system", "system", "user"])
+            self.assertEqual(messages[1]["content"], main[1]["content"],
+                             "the frozen main list stays byte-identical")
+            self.assertIn("computer_press", messages[2]["content"])
+            self.assertIn("accessibility", messages[2]["content"])
+            self.assertNotIn("use_app", messages[2]["content"])
 
 
 class TestAnthropicRequestPrefix(unittest.TestCase):

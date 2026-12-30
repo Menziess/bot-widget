@@ -302,7 +302,6 @@ class LeanAgent:
         self._instant_last: dict = {}  # per session: the last instant action, for "again"
         self._prompt_cache: dict[str, tuple[str, str]] = {}  # per session: (prompt digest, last plain answer)
         self._frozen_tools: dict[str, list[dict]] = {}  # per session: the tool list frozen at first use
-        self._tool_defs_sent: dict[str, dict[str, str]] = {}  # per session: tool name -> rendered spec already sent
         self.router_classifier = None  # a callable text -> route name; None uses router.classify locally
         self._route = "main"  # the route of the turn in progress, for the usage line
         self._summary_task = None  # compaction from the previous turn, running in the background
@@ -2140,40 +2139,42 @@ class LeanAgent:
         The first call freezes the list: one system message before the conversation, rendered
         once and re-inserted byte-identically on every later build. A spec that appears (or
         changes) afterwards — a ToolSearch promotion, a skill tool — arrives as its own system
-        message after the frozen one, so the frozen prefix never moves. The definitions are
-        tracked per session, so a step that only re-sends the same list adds nothing.
+        message after the frozen one, so the frozen prefix never moves. What the list already
+        carries is read back from the list itself, never a per-session flag, so a rebuilt list
+        (next turn, fold/condense, a second use_app run) re-sends the deferred definitions
+        instead of dropping them, while re-checking the same list adds nothing.
         Anthropic keeps its own tools array, so it never gets definition messages.
         """
         if isinstance(self.model, AnthropicMessages):
             return
-        preexisting = session_id in self._frozen_tools
         frozen = self._frozen_tools.setdefault(session_id, copy.deepcopy(specs))
         text = tool_definitions_text(frozen)
         if not any(message.get("tool_defs") and message.get("content") == text for message in messages):
             messages.insert(next((index for index, message in enumerate(messages)
                                   if message.get("role") != "system"), len(messages)),
                             {"role": "system", "tool_defs": True, "cache": True, "content": text})
-        sent = self._tool_defs_sent.setdefault(session_id, {})
-        if not preexisting:
-            for spec in frozen:
+        present: dict[str, str] = {}
+        for message in messages:
+            if not message.get("tool_defs"):
+                continue
+            try:
+                parsed = json.loads(message["content"].partition("\n")[2])
+            except (KeyError, TypeError, ValueError):
+                continue
+            for spec in parsed:
                 name = (spec.get("function") or {}).get("name") or spec.get("name")
                 if name:
-                    sent[str(name)] = json.dumps(spec, sort_keys=True, default=str)
-            return
-        new = []
+                    present[str(name)] = json.dumps(spec, sort_keys=True, default=str)
+        missing = []
         for spec in specs:
             name = (spec.get("function") or {}).get("name") or spec.get("name")
-            if not name:
-                continue
-            rendered = json.dumps(spec, sort_keys=True, default=str)
-            if sent.get(str(name)) != rendered:
-                sent[str(name)] = rendered
-                new.append(spec)
-        if new:
+            if name and present.get(str(name)) != json.dumps(spec, sort_keys=True, default=str):
+                missing.append(spec)
+        if missing:
             messages.insert(next((index for index, message in enumerate(messages)
                                   if message.get("role") != "system"), len(messages)),
                             {"role": "system", "tool_defs": True,
-                             "content": tool_definitions_text(new)})
+                             "content": tool_definitions_text(missing)})
 
     def _delegates(self) -> bool:
         skill_on = any(name in self.tools.tools for name in SKILL_ENDINGS)
