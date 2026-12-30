@@ -164,6 +164,35 @@ The baseline report (`suite: "h2"`, `mode: "scripted"`) includes per-task metric
 (`n`, `passed`, `failed`, `median_*`). Task D is expected to fail today so that
 later work (H4) can flip it and measure the improvement.
 
+### Coding-fix suite and external pilot (added 2026-12-30)
+
+`harness/benchmark_live.py` now carries a second suite next to the ten live
+tasks: 13 self-contained coding-fix tasks (`CODING_FIX_SPECS`), each a broken
+workspace whose check re-runs a real check (unittest, a grep, or a run) after
+the turn, so the answer text alone never passes. Categories: bug fix, missing
+guard, off-by-one, wrong import, failing test, and one multi-file edit. The
+suite is split into disjoint train (5), dev (4) and test (4) groups
+(`CODING_FIX_SPLIT`), run with `run_all_coding_fix(split=...)`; tuning stays
+on train, the reported score comes from test. The ten existing live tasks are
+unchanged. Offline proof of solvability: `tests/test_benchmark_coding_fix.py`
+applies each `solution` and re-runs its check, and confirms the broken state
+fails first.
+
+External validation is a separate, periodic-only pilot in
+`harness/benchmark_external.py` (SWE-bench Lite and Terminal-Bench subsets,
+fixed seed 1 and temperature 0.7, at least 5 runs per task), gated behind
+`HARNESS_EXTERNAL_PILOT=1` and the `--external` flag, so the normal live run
+stays fast and offline. Its reporting math (pass@1 from first runs, median
+steps and input tokens, flip rate between consecutive runs) is covered by
+`tests/test_benchmark_external.py` with fixtures only.
+
+No live or external-pilot run is recorded here yet: this environment has no
+model key, so the coding-fix suite and the pilot have not been measured
+against a real model. The scripted gate still passes 10/10
+(`python -m harness.benchmark --json`). A future pilot run should append its
+result to the gate log below in the usual trend format
+(`passed A->B/N mean steps X->Y mean input_tokens ...`).
+
 ## H3 workspace and permissions
 
 A bot has no filesystem tools until a workspace folder is set (widget field, or
@@ -399,7 +428,7 @@ Queued after **Stable cache prefix** (Stefan, 6 Dec 2026, via General, from the 
 order, each through the KEEP/DROP gate named in the item. The two measurement items come first because they change
 what the gate measures; the items after them are then A/B-gated on the larger suite. Each spec: what, why, gate, source.
 
-- **Coding-fix suite in benchmark_live** (suite): add about 13 tiny coding-fix tasks to harness/benchmark_live.py:
+- **Coding-fix suite in benchmark_live** (suite): DONE 2026-12-30 — 13 tasks added with train/dev/test splits and a gated external pilot (see H2 above); no live run recorded yet, so the gate still uses the 10 live tasks. Original spec: add about 13 tiny coding-fix tasks to harness/benchmark_live.py:
   each builds a throwaway git repo with a small module and a failing unittest, the prompt is 'make the tests pass',
   the check re-runs the tests (same pattern as _live_workspace: setup, prompt, check). They exercise read, edit, test.
   Why: the gate has 10 tasks and none is a coding fix, though that is where the tokens go; without them the items
