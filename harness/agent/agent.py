@@ -703,6 +703,7 @@ class LeanAgent:
         self._tool_session = session_id
         self._aio = asyncio.get_running_loop()
         self._workspace = self._workspace_for(session_id)
+        self.tools._store = store  # workspace staleness state lives in this session's meta table
         await self.tools.start()
         self._ensure_job_tools()
         self.tools.add(self._pin(store))
