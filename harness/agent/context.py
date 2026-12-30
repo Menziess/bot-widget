@@ -1014,10 +1014,10 @@ def _tool_result_pool(store, budget: int, result_keep: int, used: int,
                      fill_ratio_value: float | None = None, model_window: int = 0) -> tuple[str, int]:
     """The "Earlier tool results" block from stored tool results, shrunk to the pool.
 
-    *used* is the system text already in the request beyond the SYSTEM_TOKENS reserve
-    (as in fill_conversation), so the pool is _adaptive_result_share(window, fill) of
-    the room left after it; with no explicit ratio the last fill_ratio() for this
-    store tunes it.
+    *used* is all text already in the request beyond the SYSTEM_TOKENS reserve
+    (as in fill_conversation, kept turns included), so the pool is
+    _adaptive_result_share(window, fill) of the room left after it; with no explicit
+    ratio the last fill_ratio() for this store tunes it.
     Returns (text, token_cost): the block text ("" when there is nothing to show) and its
     estimated token cost, so a caller can charge it against a budget without re-estimating.
 
@@ -1185,9 +1185,12 @@ def add_tail(store, messages: list[dict], budget: int, model_window: int = 0, mo
     reminder = store.get("reminder")
 
     # As in fill_conversation, budget already reserves SYSTEM_TOKENS for the pinned block.
-    # The ledger sections other than the pool eat room too, so count them here as well.
-    used = max(0, sum(len(message.get("text") or "") for message in messages
-                       if message["role"] == "system") - SYSTEM_TOKENS * 4)
+    # Count every message already in the request, kept turns included: the pool is a share of the
+    # room left after them, not of the whole budget again, or build() overfills and the hard cap
+    # has to cut what compaction already folded away. The ledger sections other than the pool
+    # eat room too, so count them here as well.
+    used = max(0, sum(len(message.get("text") or "") for message in messages)
+                - SYSTEM_TOKENS * 4)
     used += len(runtime) + len(skill or "") + len(memory) + len(reminder or "")
     pool, _token_cost = _tool_result_pool(store, budget, _adaptive_result_keep(model_window),
                                          used, fill_ratio_value, model_window=model_window)
