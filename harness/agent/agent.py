@@ -1057,19 +1057,25 @@ class LeanAgent:
         turn = Turn("", set())
         files: list[str] = []
         last_command = ""
-        last_exit = ""
+        last_shell_id = ""
+        exits: dict[str, str] = {}
+        pending: set[str] = set()
         last_writer = ""
         last_writer_path = ""
         last_failed = False
-        awaiting_exit = False
         for message in messages:
             if message.get("role") == "tool":
                 text = str(message.get("text") or "")
-                last_failed = text.startswith("The tool failed") or bool(re.search(r"failed \(\d+\)", text))
-                if awaiting_exit:
-                    match = re.search(r"(?:failed \(|exit code[: ]+|returncode[: ]+)(\d+)", text)
-                    last_exit = match.group(1) if match else ""
-                    awaiting_exit = False
+                failed = text.startswith("The tool failed") or bool(re.search(r"failed \(\d+\)", text))
+                last_failed = failed
+                call_id = message.get("call_id") or ""
+                if call_id in pending:
+                    pending.discard(call_id)
+                    if failed:
+                        match = re.search(r"(?:failed \(|exit code[: ]+|returncode[: ]+)(\d+)", text)
+                        exits[call_id] = match.group(1) if match else ""
+                    else:
+                        exits[call_id] = "0"  # a non-failure shell result ran to completion
                 continue
             try:
                 calls = json.loads(message.get("calls") or "[]")
@@ -1093,8 +1099,11 @@ class LeanAgent:
                     last_writer, last_writer_path = name, str(arguments.get("path") or "")
                 if name == "shell":
                     last_command = str(arguments.get("command") or "")
-                    last_exit = ""
-                    awaiting_exit = True
+                    last_shell_id = call.get("id") or ""
+                    if last_shell_id:
+                        pending.add(last_shell_id)
+        # The exit belongs to the last shell call, not to whichever tool row came first.
+        last_exit = exits.get(last_shell_id, "") if last_shell_id else ""
         if not files and not last_command and not turn.needs_check and not last_failed:
             return ""
         obligations = []
@@ -1123,7 +1132,7 @@ class LeanAgent:
         try:
             summary = await asyncio.to_thread(
                 self.model.complete, context.condense_request(messages, older[:4]))
-            block = self._handover_block(older)
+            block = self._handover_block(older[:4])
             store.db.execute("delete from messages where id in (select id from messages order by id limit 4)")
             store.db.commit()
             # The handover rides in the summary, which build_prefix pushes in the pinned
@@ -2462,7 +2471,7 @@ class LeanAgent:
             while self._streaming:
                 await self._stream_idle.wait()
             if summary.strip():
-                if block := self._handover_block(store.messages()):
+                if block := self._handover_block(older):
                     summary = summary + "\n" + block
                 # Stage it as pending, then fold it in: a request built in between uses the
                 # last stored summary and picks this one up at its next build, without waiting
