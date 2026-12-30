@@ -117,6 +117,18 @@ class Guards(unittest.TestCase):
         self.assertIsNone(governor.review(turn(called={"edit", "shell"}), step("Done, the bug is fixed.")),
                           "the confirmation round goes only once")
 
+    def test_reset_clears_guard_limits_so_the_next_turn_fires_again(self):
+        governor = Governor()
+        self.assertIsNotNone(governor.review(turn(called={"write_file"}), step("The file is written.")))
+        self.assertIsNone(governor.review(turn(called={"write_file"}), step("The file is written.")),
+                           "within one turn the limit still holds")
+        governor.reset()
+        self.assertFalse(governor.nudged, "reset clears the used counts")
+        self.assertIsNotNone(governor.review(turn(called={"write_file"}), step("The file is written.")),
+                              "the next turn fires the guard again")
+        self.assertIsNone(governor.review(turn(called={"write_file"}), step("The file is written.")),
+                          "the limit holds again in the new turn")
+
     def test_a_failure_the_closing_words_do_not_mention_is_sent_back_unless_they_own_up(self):
         self.assertEqual(Governor().review(turn(tool_failed=True), step("It is in there.")).code, "failed_tool")
         self.assertIsNone(Governor().review(turn(tool_failed=True), step("It failed: file not found.")))
