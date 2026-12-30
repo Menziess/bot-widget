@@ -192,6 +192,13 @@ SUMMARY_BATCH = 10  # new messages a summary has to cover; a full window does no
 FILL_SUMMARISE = 0.8
 # Past this fill, condense before the first request of a turn instead of sending and failing.
 FILL_CONDENSE = 0.95
+# Above this fill, build() appends a pre-finish checklist to the last user message, so the
+# model re-reads its edits and runs the check before answering instead of rushing to finish.
+FILL_CHECKLIST = 0.85
+PRE_FINISH_CHECKLIST = (
+    "Context is nearly full — pre-finish checklist: re-read each file you modified, "
+    "run the project's check command, and only then answer. Do not rush or skip verification."
+)
 # Above this fill, build() first drops the lowest-scored memories instead of waiting for a summary.
 TRIM_FILL = 0.9
 # Seconds the next request waits for that compaction. Then it is sent, and the summary is stored
@@ -738,6 +745,22 @@ def _anchor_date(messages: list[dict]) -> None:
             return
 
 
+def _append_pre_finish_checklist(messages: list[dict], store, fill_ratio_value: float | None) -> None:
+    """Append the pre-finish checklist to the newest user message when the window is nearly full.
+
+    The explicit ratio wins; with none, the last fill_ratio() for this store decides, as in
+    add_tail. Below FILL_CHECKLIST, or with no user message, nothing changes.
+    """
+    effective = fill_ratio_value if fill_ratio_value is not None else _last_fill(store)
+    if effective is None or effective < FILL_CHECKLIST:
+        return
+    for index in range(len(messages) - 1, -1, -1):
+        if messages[index]["role"] in ("user", "notice"):
+            messages[index] = {**messages[index],
+                               "text": messages[index]["text"] + "\n\n" + PRE_FINISH_CHECKLIST}
+            return
+
+
 
 def build(store, bot: str, model_window: int = 0, model=None, workspace: str | None = None,
           tools: list[dict] | None = None, cached: bool = True,
@@ -796,6 +819,7 @@ def build(store, bot: str, model_window: int = 0, model=None, workspace: str | N
         pass  # a store without the table must not break the turn, as in add_tail
     if model is not None:
         _anchor_date(messages)
+    _append_pre_finish_checklist(messages, store, fill_ratio_value)
     tail_start = len(messages)
     if tail_names:
         # Before add_tail, so the reminder stays the last message.

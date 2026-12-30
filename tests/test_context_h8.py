@@ -730,5 +730,65 @@ class TestAdaptiveResultWindow(unittest.TestCase):
                         "build() must shrink with a forced tiny adaptive share")
 
 
+# ── Test: pre-finish checklist on high fill ──────────────────────────────
+
+class TestPreFinishChecklist(unittest.TestCase):
+    """Above FILL_CHECKLIST, build() appends a pre-finish checklist to the last
+    user message; below it, nothing changes."""
+
+    def _store(self) -> SessionStore:
+        folder = tempfile.mkdtemp()
+        self.addCleanup(shutil.rmtree, folder, True)
+        store = SessionStore(folder)
+        self.addCleanup(store.close)
+        return store
+
+    def _last_user(self, messages: list[dict]) -> str:
+        return next(m["content"] for m in reversed(messages) if m["role"] == "user")
+
+    def test_high_fill_appends_checklist_to_last_user_message(self):
+        """At 0.9 the last user message carries the checklist; earlier ones do not."""
+        store = self._store()
+        store.add("user", "First request.")
+        store.add("bot", "Done.")
+        store.add("user", "Second request.")
+        messages = build(store, "Bench", model_window=32000, fill_ratio_value=0.9)
+        self.assertIn(context_module.PRE_FINISH_CHECKLIST, self._last_user(messages))
+        checklist = context_module.PRE_FINISH_CHECKLIST
+        for phrase in ("re-read each file you modified", "run the project's check command",
+                       "only then answer"):
+            self.assertIn(phrase, checklist)
+        first = next(m["content"] for m in messages if m["role"] == "user")
+        self.assertNotIn(context_module.PRE_FINISH_CHECKLIST, first)
+
+    def test_low_fill_and_below_threshold_get_no_checklist(self):
+        """0.2 and 0.84 leave the last user message exactly as stored; 0.85 appends."""
+        store = self._store()
+        store.add("user", "Do the work.")
+        for ratio, expected in ((0.2, False), (0.84, False), (0.85, True)):
+            messages = build(store, "Bench", model_window=32000, fill_ratio_value=ratio)
+            self.assertEqual(context_module.PRE_FINISH_CHECKLIST in self._last_user(messages),
+                             expected, f"ratio {ratio}")
+
+    def test_remembered_fill_appends_without_explicit_ratio(self):
+        """The agent calls build() with no ratio: the last fill_ratio() for the store decides."""
+        import types
+
+        store = self._store()
+        store.add("user", "Do the work.")
+        self.assertEqual(fill_ratio(90, counted=True, store=store, bot="Bench",
+                                    model=types.SimpleNamespace(context_size=100)), 0.9)
+        messages = build(store, "Bench", model_window=32000)
+        self.assertIn(context_module.PRE_FINISH_CHECKLIST, self._last_user(messages))
+
+    def test_no_user_message_still_builds(self):
+        """High fill with no user message appends nothing and does not raise."""
+        store = self._store()
+        store.add("bot", "Hello.")
+        messages = build(store, "Bench", model_window=32000, fill_ratio_value=0.9)
+        self.assertNotIn(context_module.PRE_FINISH_CHECKLIST,
+                          "\n".join(m.get("content", "") for m in messages))
+
+
 if __name__ == "__main__":
     unittest.main()
