@@ -51,7 +51,6 @@ from PySide6.QtWidgets import (
     QGraphicsOpacityEffect,
     QLabel,
     QPlainTextEdit,
-    QPushButton,
     QScrollArea,
     QTextBrowser,
     QWidget,
@@ -96,6 +95,7 @@ from botwidget.qt_ui import desktops, glass, screens
 from botwidget.qt_ui.controls import (
     ActionButton,
     ItemRow,
+    MicButton,
     SlashButton,
     SlashList,
     Switch,
@@ -189,6 +189,8 @@ THINK_GAP = 12  # the extra distance of a thinking cloud from the face, for the 
 
 # A button of a menu page: the pill sits in the middle of its line.
 BUTTON_H = 28
+# How long the words that were spoken stay up after they went out.
+HEARD_S = 4
 
 def mark_before_show(widget) -> None:
     """Called right before a top-level window of ours is mapped; see system before_show."""
@@ -271,10 +273,7 @@ class BubbleEntry(QPlainTextEdit):
         self.slash_button.clicked.connect(
             lambda: (self.stop_asked if self.slash_button.stopping else self.slash_asked).emit())
         # Hold to talk: press starts a recording, release transcribes it into this field and sends it.
-        self.mic_button = QPushButton("🎤", self)
-        self.mic_button.setFixedSize(22, 22)
-        self.mic_button.setFocusPolicy(Qt.NoFocus)
-        self.mic_button.setToolTip("Hold to talk")
+        self.mic_button = MicButton(self)
         # Before the first resize: margins set later leave the text wrapped to the wider viewport.
         self.setViewportMargins(0, 0, self.slash_button.width() + self.mic_button.width() + 14, 0)
         self.history = lambda: []  # earlier prompts, oldest first
@@ -282,6 +281,7 @@ class BubbleEntry(QPlainTextEdit):
         self._draft = ""
         self._recalling = False
         self.textChanged.connect(self._typed)
+        self.textChanged.connect(self.show_mic)
         self.document().setDocumentMargin(0)
         self.setTabChangesFocus(True)
         self.setWordWrapMode(QTextOption.WrapAtWordBoundaryOrAnywhere)
@@ -294,6 +294,16 @@ class BubbleEntry(QPlainTextEdit):
         self.setVerticalScrollBarPolicy(Qt.ScrollBarAlwaysOff)
         self.setHorizontalScrollBarPolicy(Qt.ScrollBarAlwaysOff)
         self.document().documentLayout().documentSizeChanged.connect(self._document_resized)
+
+    def set_commands_open(self, on: bool):
+        """With the list of commands up, the field's buttons go."""
+        self.commands_open = on
+        self.slash_button.setVisible(not on)
+        self.show_mic()
+
+    def show_mic(self):
+        """Talking is for an empty field; a recording under way keeps its button."""
+        self.mic_button.fade(not self.commands_open and bool(self.mic_button.state or not self.text()))
 
     def resizeEvent(self, event):
         super().resizeEvent(event)
@@ -1056,7 +1066,13 @@ class BubbleWindow(QWidget):
     # ── Push-to-talk ────────────────────────────────────────────
 
     def _start_voice(self):
-        if self._transcribing or self._recording is not None:
+        if self._transcribing:
+            return
+        if self._recording is not None:
+            self._stop_voice()  # the release got lost (the bubble was rebuilt under the pointer): a press ends it
+            return
+        if speech.missing():
+            self.face.offer_voice_setup()
             return
         fd, path = tempfile.mkstemp(prefix="botwidget-voice-", suffix=".wav")
         os.close(fd)
@@ -1071,8 +1087,7 @@ class BubbleWindow(QWidget):
             self.face.warn(str(error))
             return
         self._recording, self._record_path = recorder, path
-        self._entry.mic_button.setText("●")
-        self._entry.mic_button.setToolTip("Release to send")
+        self._voice_state("recording", "Listening… release to send")
 
     def _stop_voice(self):
         if self._recording is None:
@@ -1080,8 +1095,7 @@ class BubbleWindow(QWidget):
         recorder, path = self._recording, self._record_path
         self._recording, self._record_path = None, None
         self._last_record_path = path
-        self._entry.mic_button.setText("🎤")
-        self._entry.mic_button.setToolTip("Hold to talk")
+        self._voice_state("busy", "Transcribing…")
         recorder.stop()
         self._transcribing = True
         threading.Thread(target=self._transcribe_now, args=(path,), daemon=True, name="speech").start()
@@ -1095,19 +1109,28 @@ class BubbleWindow(QWidget):
         else:
             self.transcribed.emit(text)
 
+    def _voice_state(self, state: str, hint: str = ""):
+        self._entry.mic_button.set_state(state)
+        self._entry.show_mic()
+        self._entry.setPlaceholderText(hint)
+
     def _on_transcribed(self, text: str):
         self._transcribing = False
+        self._voice_state("")
         spoken = text.strip()
         if not spoken:
             self._discard_record()
             return
         draft_text = self._entry.text().strip()
         self._entry.setText(f"{draft_text} {spoken}".strip())
+        sent = self._entry.text()
         self._send()
+        self.face.say_briefly(sent, HEARD_S, role="user")  # spoken words were never seen in the field
         self._discard_record()
 
     def _on_transcription_failed(self, message: str):
         self._transcribing = False
+        self._voice_state("")
         self.face.warn(message)
         self._discard_record()
 
@@ -1315,8 +1338,7 @@ class BubbleWindow(QWidget):
     def _show_commands(self, rows: list):
         """The list sits in the bubble right below the field, which makes room for it and hides the chat text."""
         before = len(self._slash.rows)
-        self._entry.commands_open = bool(rows) and self._input
-        self._entry.slash_button.setVisible(not self._entry.commands_open)
+        self._entry.set_commands_open(bool(rows) and self._input)
         self._slash.show_rows(rows if self._input else [])
         if self._geom is not None:
             if self._slash.rows:
@@ -1527,6 +1549,7 @@ class BubbleWindow(QWidget):
         been typed in: the bubble stays for as long as one of those lasts. Words typed in a field you left stay as a draft; the bubble may go."""
         typing = self._entry.hasFocus() and (not self._focus_from_hover or bool(self._entry.text()))
         return (self.face.pinned or self._tapped or (self._input and (typing or self._keep_draft)) or self._selecting()
+                or self._recording is not None or self._transcribing
                 or bool(self._attachments) or any(getattr(widget, "in_use", bool)() for widget in self._control_widgets))
 
     def _selecting(self) -> bool:
@@ -2144,8 +2167,7 @@ class BubbleWindow(QWidget):
         if self._commands_forced:
             # A page or a new cloud takes the list's place. Its rows must not stay drawn over that.
             self._slash.show_rows([])
-            self._entry.commands_open = False
-            self._entry.slash_button.show()
+            self._entry.set_commands_open(False)
             self._commands_forced = False
             # The list hid the text, and the same text is built again: without a new layout the text stays hidden.
             self._built = None

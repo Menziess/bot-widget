@@ -427,7 +427,7 @@ def _write_dev_app(command: list) -> None:
     with open(os.path.join(contents, "Info.plist"), "wb") as fh:
         plistlib.dump({"CFBundleIdentifier": BUNDLE_ID + ".dev", "CFBundleName": DEV_LAUNCHER_NAME,
                        "CFBundleExecutable": DEV_LAUNCHER_NAME, "CFBundlePackageType": "APPL",
-                       "LSUIElement": True}, fh)
+                       "LSUIElement": True, "NSMicrophoneUsageDescription": "Voice input for your bot."}, fh)
     subprocess.run(["cc", "-x", "c", "-", "-o", launcher], input=STUB.encode(), check=True)
     try:  # ad-hoc signing is best effort; codesign exists only on macOS
         subprocess.run(["codesign", "--force", "--sign", "-", bundle], capture_output=True)
@@ -500,8 +500,7 @@ def set_launch_at_login(command: list, on: bool) -> None:
 def restart_login_item(command: list) -> None:
     """Stop the widget and let launchd start it, as it does at login. Only the development LaunchAgent: a packaged
     app has no plist and restarts itself after an update."""
-    if not os.path.exists(_launch_agent()):
-        set_launch_at_login(command, True)
+    set_launch_at_login(command, True)  # written again every time, so a newer launcher or Info.plist takes effect
     # os.getuid is missing on Windows. This command only runs on macOS; the domain is still built wherever the
     # module is imported and the restart is called from a test.
     getuid = getattr(os, "getuid", None)

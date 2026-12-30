@@ -7,6 +7,7 @@ import subprocess
 import tempfile
 import time
 import unittest
+import wave
 from types import SimpleNamespace
 from unittest import mock
 
@@ -60,6 +61,17 @@ class PureSpeech(unittest.TestCase):
         self.assertEqual(text, "Open de deur.")
         self.assertEqual(seen["argv"], ["/usr/bin/whisper-cli", "-m", model.name, "-f", "/tmp/x.wav", "-l", "nl"])
 
+    def test_setup_request_installs_only_what_is_missing(self):
+        """Should name the missing brew packages and the chosen model, and detect the language by default."""
+        with mock.patch.object(speech, "find_whisper_cli", return_value=None), \
+             mock.patch.object(speech, "find_recorder", return_value="/usr/bin/rec"):
+            text = speech.setup_request("small", which=lambda name: "/opt/brew")
+        self.assertIn("`/opt/brew install whisper-cpp`", text)
+        self.assertIn("ggml-small.bin", text)
+        with mock.patch.dict(os.environ, {"WHISPER_LANGUAGE": ""}), \
+             mock.patch("botwidget.config.widget_config", return_value={}):
+            self.assertEqual(speech.whisper_language(), "auto")
+
     def test_transcribe_without_a_cli_or_model_says_so(self):
         """Should name the missing piece instead of sending anything."""
         with mock.patch.object(speech, "find_whisper_cli", return_value=None):
@@ -68,12 +80,26 @@ class PureSpeech(unittest.TestCase):
         with self.assertRaisesRegex(speech.SpeechError, "Speech model not found"):
             speech.transcribe_wav("/tmp/x.wav", executable="/usr/bin/whisper-cli", model="/tmp/no-such-model.bin")
 
+    def test_an_empty_or_silent_recording_says_why(self):
+        """Should name a too short press and a muted microphone instead of running the transcriber."""
+        with tempfile.TemporaryDirectory() as folder:
+            path = os.path.join(folder, "a.wav")
+            open(path, "wb").close()
+            with self.assertRaisesRegex(speech.SpeechError, "hold the button"):
+                speech.check_recording(path)
+            for frames, error in ((b"", "hold the button"), (b"\x01\x00" * 100, "only silence")):
+                with wave.open(path, "wb") as audio:
+                    audio.setparams((1, 2, speech.SAMPLE_RATE, 0, "NONE", ""))
+                    audio.writeframes(frames)
+                with self.assertRaisesRegex(speech.SpeechError, error):
+                    speech.check_recording(path)
+
     def test_transcribe_failure_and_silence_send_nothing(self):
         """Should turn a bad exit, a timeout, and an empty transcript into a SpeechError."""
         with tempfile.NamedTemporaryFile(suffix=".bin") as model:
             def failing(argv, timeout):
-                return SimpleNamespace(returncode=1, stderr="bad model\n")
-            with self.assertRaisesRegex(speech.SpeechError, "Transcription failed"):
+                return SimpleNamespace(returncode=1, stderr="load_backend: loaded BLAS\nerror: bad model\n")
+            with self.assertRaisesRegex(speech.SpeechError, "error: bad model"):
                 speech.transcribe_wav("/tmp/x.wav", executable="w", model=model.name, runner=failing)
             def silent(argv, timeout):
                 return SimpleNamespace(returncode=0, stdout="whisper_init: load\n")
@@ -105,7 +131,11 @@ class FakeFace:
         self.prompt_history = lambda: []
         self.command_rows = lambda: []
         self.sent = []
+        self.shown = []
         self.warnings = []
+
+    def say_briefly(self, text, seconds, role="bot"):
+        self.shown.append((role, text))
 
     def unpin(self):
         pass
@@ -129,6 +159,9 @@ class BubbleVoice(unittest.TestCase):
         self.face = FakeFace()
         self.bubble = BubbleWindow(self.face)
         self.addCleanup(self.bubble.close)
+        ready = mock.patch.object(speech, "missing", return_value=[])
+        ready.start()
+        self.addCleanup(ready.stop)
 
     def _wait_idle(self):
         for _ in range(200):
@@ -148,6 +181,7 @@ class BubbleVoice(unittest.TestCase):
             self.bubble._entry.mic_button.released.emit()
             self._wait_idle()
         self.assertEqual(self.face.sent, ["Hallo bot"])
+        self.assertEqual(self.face.shown, [("user", "Hallo bot")])
         self.assertEqual(self.bubble._entry.text(), "")
         transcribe.assert_called_once()
 
@@ -174,6 +208,28 @@ class BubbleVoice(unittest.TestCase):
             self.bubble._entry.mic_button.released.emit()
         self.assertEqual(self.face.sent, [])
         self.assertTrue(any("No microphone recorder" in note for note in self.face.warnings))
+
+    def test_a_press_with_something_missing_offers_setup_and_records_nothing(self):
+        """Should ask to set voice input up instead of starting the recorder."""
+        self.face.offer_voice_setup = mock.Mock()
+        with mock.patch.object(speech, "missing", return_value=["a speech model"]), \
+             mock.patch.object(speech, "Recorder") as recorder:
+            self.bubble._entry.mic_button.pressed.emit()
+        recorder.assert_not_called()
+        self.face.offer_voice_setup.assert_called_once()
+
+    def test_the_mic_is_only_there_for_an_empty_field(self):
+        """Should go once something is typed and come back when the field is empty again."""
+        mic = self.bubble._entry.mic_button
+        self.bubble._entry.setText("a")
+        for _ in range(100):
+            if mic.isHidden():
+                break
+            time.sleep(0.01)
+            self.app.processEvents()
+        self.assertTrue(mic.isHidden())
+        self.bubble._entry.setText("")
+        self.assertFalse(mic.isHidden())
 
     def test_typed_input_is_unchanged(self):
         """Should send exactly what was typed, through the same _send path."""

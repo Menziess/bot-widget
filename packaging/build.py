@@ -97,7 +97,8 @@ def mac():
     plist_path = os.path.join(app, "Contents", "Info.plist")
     with open(plist_path, "rb") as fh:
         plist = plistlib.load(fh)
-    plist.update({"LSUIElement": True, "CFBundleShortVersionString": version(), "CFBundleVersion": version()})
+    plist.update({"LSUIElement": True, "NSMicrophoneUsageDescription": "Voice input for your bot.",
+                  "CFBundleShortVersionString": version(), "CFBundleVersion": version()})
     with open(plist_path, "wb") as fh:
         plistlib.dump(plist, fh)
     out = os.path.join(DIST, "BotWidget-macOS.zip")

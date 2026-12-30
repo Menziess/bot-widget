@@ -1,7 +1,7 @@
 """Push-to-talk speech input: record with a system recorder, transcribe with whisper.cpp.
 
-No QtMultimedia and no new dependency: the recorder is ``pw-record`` or ``arecord`` (both
-present on the PC) and the transcriber is an optional ``whisper-cli`` binary the user installs.
+No QtMultimedia and no new dependency: the recorder is ``pw-record``, ``arecord`` or SoX ``rec`` and the
+transcriber is ``whisper-cli``. When one is missing the widget offers to have the bot install it.
 The local model server is not changed; its ``/props`` modalities only tell whether it would
 accept audio directly, and the widget sends text either way. Spoken answers are not part of this.
 """
@@ -11,10 +11,23 @@ import re
 import shutil
 import signal
 import subprocess
+import sys
+import wave
+from array import array
 
 SAMPLE_RATE = 16000
 _NOISE = ("whisper_", "ggml_", "load_", "main:", "system_info:", "init:", "backend_", "audio_")
 _TIMESTAMP = re.compile(r"^\[[^\]]*-->\s*[^\]]*\]\s*")
+
+
+# A login item starts with a bare PATH, so package manager folders are looked in too.
+_EXTRA_PATH = ("/opt/homebrew/bin", "/usr/local/bin", "/home/linuxbrew/.linuxbrew/bin")
+MODELS = {"base": "ggml-base.bin", "small": "ggml-small.bin"}
+_MODEL_URL = "https://huggingface.co/ggerganov/whisper.cpp/resolve/main/"
+
+
+def _which(name: str) -> str | None:
+    return shutil.which(name) or shutil.which(name, path=os.pathsep.join(_EXTRA_PATH))
 
 
 class SpeechError(Exception):
@@ -60,7 +73,7 @@ def parse_whisper_output(text: str) -> str:
     """The transcript from whisper-cli stdout: timestamped lines kept, init logs dropped."""
     lines = []
     for line in (text or "").splitlines():
-        line = _TIMESTAMP.sub("", line).strip()
+        line = _TIMESTAMP.sub("", line).replace("[BLANK_AUDIO]", "").strip()
         if line and not line.startswith(_NOISE):
             lines.append(line)
     return " ".join(lines).strip()
@@ -79,9 +92,9 @@ def _setting(key: str, env_name: str, env=None) -> str:
     return configured.strip() if isinstance(configured, str) else ""
 
 
-def find_recorder(env=None, which=shutil.which) -> str | None:
-    """pw-record (PipeWire) before arecord (ALSA). None when neither is installed."""
-    for name in ("pw-record", "arecord"):
+def find_recorder(env=None, which=_which) -> str | None:
+    """pw-record (PipeWire), arecord (ALSA) or rec (SoX, works on macOS). None when none is installed."""
+    for name in ("pw-record", "arecord", "rec"):
         path = which(name)
         if path:
             return path
@@ -90,8 +103,11 @@ def find_recorder(env=None, which=shutil.which) -> str | None:
 
 def recorder_argv(executable: str, path: str) -> list[str]:
     """One mono 16 kHz s16 WAV, the shape whisper.cpp reads. Stopping the process ends the file."""
-    if os.path.basename(executable) == "pw-record":
+    name = os.path.basename(executable)
+    if name == "pw-record":
         return [executable, "--rate", str(SAMPLE_RATE), "--channels", "1", "--format", "s16", path]
+    if name == "rec":
+        return [executable, "-t", "wav", "-r", str(SAMPLE_RATE), "-c", "1", "-b", "16", path]
     return [executable, "-t", "wav", "-r", str(SAMPLE_RATE), "-c", "1", "-f", "S16_LE", path]
 
 
@@ -109,7 +125,7 @@ class Recorder:
 
     def start(self, path: str) -> None:
         if not self.executable:
-            raise SpeechError("No microphone recorder found: install pw-record or arecord.")
+            raise SpeechError("No microphone recorder found: install pw-record, arecord or SoX.")
         if self.active:
             raise SpeechError("Already recording.")
         try:
@@ -140,7 +156,7 @@ class Recorder:
         stop_group(proc, grace=1.0)
 
 
-def find_whisper_cli(env=None, which=shutil.which) -> str | None:
+def find_whisper_cli(env=None, which=_which) -> str | None:
     """The whisper.cpp CLI: WHISPER_CLI, widget.json whisper_cli, then whisper-cli / whisper-cpp on PATH."""
     configured = _setting("whisper_cli", "WHISPER_CLI", env)
     if configured:
@@ -153,17 +169,66 @@ def find_whisper_cli(env=None, which=shutil.which) -> str | None:
 
 
 def whisper_model_path(env=None) -> str:
-    """WHISPER_MODEL, widget.json whisper_model, else the conventional ggml-base.bin under the data home."""
+    """WHISPER_MODEL, widget.json whisper_model, else the best model under the data home, else where base goes."""
     configured = _setting("whisper_model", "WHISPER_MODEL", env)
     if configured:
         return os.path.expanduser(configured)
     from botwidget.system.current import data_home
-    return os.path.join(data_home(), "botwidget", "whisper", "ggml-base.bin")
+    folder = os.path.join(data_home(), "botwidget", "whisper")
+    small = os.path.join(folder, MODELS["small"])
+    return small if os.path.isfile(small) else os.path.join(folder, MODELS["base"])
+
+
+def missing() -> list[str]:
+    """What voice input still needs, in words for the user; empty when it is ready."""
+    needs = []
+    if not find_recorder():
+        needs.append("a microphone recorder")
+    if not find_whisper_cli():
+        needs.append("whisper.cpp (speech to text)")
+    if not os.path.isfile(whisper_model_path()):
+        needs.append("a speech model")
+    return needs
+
+
+def setup_request(size: str, which=_which) -> str:
+    """The message that asks the bot to install what is missing, with a model of this size."""
+    steps = []
+    packages = ([] if find_whisper_cli() else ["whisper-cpp"]) + ([] if find_recorder() else ["sox"])
+    brew = which("brew")
+    if packages and brew:
+        steps.append(f"run `{brew} install {' '.join(packages)}`")
+    elif packages:
+        steps.append("install whisper.cpp (the `whisper-cli` command) and a recorder (pw-record, arecord or SoX) "
+                     "with this computer's package manager")
+    path = os.path.join(os.path.dirname(whisper_model_path()), MODELS[size])
+    if not os.path.isfile(path):
+        steps.append(f'run `mkdir -p "{os.path.dirname(path)}" && curl -L --fail -o "{path}.part" '
+                     f'{_MODEL_URL}{MODELS[size]} && mv "{path}.part" "{path}"`')
+    return "Set up voice input for me: " + ", then ".join(steps) + ". Tell me when I can use the microphone."
 
 
 def whisper_language(env=None) -> str:
-    """The language code to ask for (nl, en, ...); empty means let whisper detect it."""
-    return _setting("whisper_language", "WHISPER_LANGUAGE", env)
+    """The language code to ask for (nl, en, ...); auto lets whisper detect it, its own default is English."""
+    return _setting("whisper_language", "WHISPER_LANGUAGE", env) or "auto"
+
+
+def check_recording(path: str) -> None:
+    """Say what is wrong with a recording the transcriber could only fail on or make nothing of."""
+    try:
+        with wave.open(path, "rb") as audio:
+            samples = array("h", audio.readframes(audio.getnframes()))
+    except FileNotFoundError:
+        return  # the transcriber names it
+    except (wave.Error, EOFError, ValueError):
+        samples = array("h")
+    if not samples:
+        raise SpeechError("Nothing was recorded: hold the button while you speak.")
+    # A microphone that is off or not allowed gives zeros; a quiet room already gives more than this.
+    if max(map(abs, samples)) <= 2:
+        where = (" Allow Bot Widget under System Settings > Privacy & Security > Microphone."
+                 if sys.platform == "darwin" else "")
+        raise SpeechError("The microphone gave only silence." + where)
 
 
 def transcribe_wav(path: str, *, executable: str | None = None, model: str | None = None,
@@ -176,11 +241,11 @@ def transcribe_wav(path: str, *, executable: str | None = None, model: str | Non
     model = model or whisper_model_path()
     if not os.path.isfile(model):
         raise SpeechError(f"Speech model not found at {model}: set WHISPER_MODEL to a ggml-*.bin file.")
+    check_recording(path)
     if language is None:
         language = whisper_language()
     argv = [executable, "-m", model, "-f", path]
-    if language and language.lower() != "auto":
-        argv += ["-l", language]
+    argv += ["-l", language or "auto"]
     run = runner or (lambda argv, timeout: subprocess.run(argv, capture_output=True, text=True, timeout=timeout))
     try:
         result = run(argv, timeout=timeout)
@@ -189,9 +254,10 @@ def transcribe_wav(path: str, *, executable: str | None = None, model: str | Non
     except OSError as error:
         raise SpeechError(f"Could not run the transcriber: {error}") from error
     if getattr(result, "returncode", 0) != 0:
-        detail = (getattr(result, "stderr", "") or "").strip().splitlines()
-        raise SpeechError(f"Transcription failed (exit {result.returncode}): "
-                          f"{detail[0][:200] if detail else 'no detail'}")
+        # whisper-cli prints what it loads first, so the reason is in an error line or at the end.
+        lines = (getattr(result, "stderr", "") or "").strip().splitlines()
+        detail = next((line for line in lines if line.startswith("error:")), lines[-1] if lines else "no detail")
+        raise SpeechError(f"Transcription failed (exit {result.returncode}): {detail[:200]}")
     text = parse_whisper_output(getattr(result, "stdout", "") or "")
     if not text:
         raise SpeechError("Nothing heard in the recording.")

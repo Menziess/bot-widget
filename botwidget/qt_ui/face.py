@@ -44,6 +44,7 @@ from botwidget import (
     menu_pages,
     power,
     self_desc,
+    speech,
 )
 from botwidget.animation import IDLE_MS, FaceAnimator, frame_ms
 from botwidget.avatar import (
@@ -1392,6 +1393,7 @@ class FaceWindow(MarkedShow, QWidget):
 
     def pin(self):
         """Click on the face: the speech bubble stays, with an input field."""
+        self._voice_setup = False
         self.pinned = True
         self._think_held = False
         self._menu_page = None
@@ -1607,12 +1609,12 @@ class FaceWindow(MarkedShow, QWidget):
                 "You can switch that off in Settings: right-click me.")
         self.say_briefly(text, WELCOME_S)
 
-    def say_briefly(self, text: str, seconds: float):
-        """Words of the widget's own in place of whatever the bubble shows, gone again after this long."""
+    def say_briefly(self, text: str, seconds: float, role: str = "bot"):
+        """Words in place of whatever the bubble shows, gone again after this long or when an answer comes."""
         self.unpin()
         self._welcome_until = time.monotonic() + seconds  # a poll must not lay the chat over it
         self._shown_text = text
-        self.bubble.show_blocks(conversation_blocks([{"role": "bot", "text": text}], self.bot_name), "say")
+        self.bubble.show_blocks(conversation_blocks([{"role": role, "text": text}], self.bot_name), "say")
         QTimer.singleShot(int(seconds * 1000), lambda: self._unsay(text))
 
     def _unsay(self, text: str):
@@ -1644,8 +1646,9 @@ class FaceWindow(MarkedShow, QWidget):
 
     def _show_thinking_cloud(self, chat: dict, force: bool):
         """The thought, what waits for you and what is queued, over the field."""
-        blocks = [role_panel("bot")] + (thought_blocks(chat.get("activity") or "") or thought_blocks(
-            "Waking..." if chat.get("waking") else "Thinking..."))
+        blocks = self._voice_setup_blocks() or [role_panel("bot")] + (
+            thought_blocks(chat.get("activity") or "")
+            or thought_blocks("Waking..." if chat.get("waking") else "Thinking..."))
         blocks += self._attention_blocks()
         blocks += self._relay_status_blocks()
         if self._send_status:
@@ -1718,7 +1721,7 @@ class FaceWindow(MarkedShow, QWidget):
             self.react("reply" if self._asked else "new_message")
             self._asked = False
             play_sound()
-        if self._drag_origin is not None or time.monotonic() < self._welcome_until:
+        if self._drag_origin is not None or time.monotonic() < self._welcome_until and not show_now:
             return
         self._drop_stale_page(time.monotonic())
         if self._page_memory and not self.bubble.isVisible():
@@ -1933,6 +1936,13 @@ class FaceWindow(MarkedShow, QWidget):
         if kind in ("answer", "approve"):
             self._attention_command(kind, rest)
             return
+        if kind == "voice":
+            self._voice_setup = False
+            if rest in speech.MODELS:
+                self.on_user_message(speech.setup_request(rest))
+            else:
+                self._sync_bubble(self._latest(), force=True)
+            return
         if self.faces is None or self._menu_page is None:
             return
         if command == "page/commands":
@@ -1956,6 +1966,9 @@ class FaceWindow(MarkedShow, QWidget):
 
     def _chat_blocks(self, messages: list, greet: bool) -> list:
         """The conversation, then the busy marker while a message is on its way, then why it is not going out."""
+        setup = self._voice_setup_blocks()
+        if setup and not self._has_attention():  # a question of the bot itself comes first
+            return setup
         shown = messages[-self._depth:]
         blocks = conversation_blocks(shown, self.bot_name, limit=len(shown), max_chars=10 ** 9, send_now=True)
         if blocks and len(messages) > len(shown):
@@ -2226,6 +2239,25 @@ class FaceWindow(MarkedShow, QWidget):
         twin = question_id.removesuffix(CUSTOM_SUFFIX) if question_id.endswith(CUSTOM_SUFFIX) \
             else question_id + CUSTOM_SUFFIX
         return question_id in answers or twin in answers
+
+    def offer_voice_setup(self):
+        """The mic was pressed with something missing: the bot asks whether to install it."""
+        self.pin()
+        self._voice_setup = True
+        self._sync_bubble(self._latest(), force=True)
+
+    def _voice_setup_blocks(self) -> list:
+        """The question stands alone in the bubble, for as long as the press that asked it keeps it pinned."""
+        needs = speech.missing() if self.pinned and getattr(self, "_voice_setup", False) else []
+        if not needs:
+            return []
+        text = f"To hear you I still need {', '.join(needs)}."
+        if not self.acp:
+            return [role_panel("bot"), *md_blocks(f"{text} See Voice input in the README.")]
+        return [role_panel("bot"), *md_blocks(f"{text} Shall I set it up? You approve each command."),
+                control_block("button", "Yes, fast (142 MB)", "voice/base"),
+                control_block("button", "Yes, more accurate (466 MB)", "voice/small"),
+                control_block("button", "Not now", "voice/no")]
 
     def _attention_blocks(self) -> list:
         """What the bot waits for: its questions with a button per option, and approvals to accept or decline."""

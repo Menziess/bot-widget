@@ -783,6 +783,30 @@ class AcpFace(unittest.TestCase):
             self.assertEqual(window._latest(), {"messages": [], "activity": "", "failed": "", "turn": False, "approvals": [],
                                               "tool": "", "live": False, "waking": False, "resend": ""})
 
+    def test_a_missing_voice_part_asks_with_a_choice_and_the_choice_asks_the_bot(self):
+        from unittest import mock
+
+        from botwidget import speech
+        from botwidget.qt_ui import face
+        with mock.patch.object(face, "latest_chat", return_value={"messages": [], "activity": ""}), \
+                mock.patch.object(face, "automation_ready", return_value=False), \
+                mock.patch.object(face.FaceWindow, "_with_local",
+                                  return_value=[{"role": "bot", "text": "pong"}]), \
+                mock.patch.object(speech, "missing", return_value=["a speech model"]):
+            window = face.FaceWindow("acp:" + FAKE, "T", spot=(300, 400))
+            self.addCleanup(window.close_face)
+            window._poll_timer.stop()
+            window.offer_voice_setup()
+            self.assertIn("a speech model", window.bubble.full_text)
+            self.assertIn("Not now", window.bubble.full_text)
+            self.assertNotIn("pong", window.bubble.full_text)
+            window.bubble._entry.set_commands_open(True)
+            self.assertFalse(window.bubble._entry.mic_button.shown)
+            with mock.patch.object(window, "on_user_message") as send:
+                window._menu_command("voice/small")
+            self.assertIn("ggml-small.bin", send.call_args.args[0])
+            self.assertEqual(window._voice_setup_blocks(), [])
+
 
 class LoopClosed(unittest.TestCase):
     def test_an_agent_loop_is_closed_when_its_link_is(self):

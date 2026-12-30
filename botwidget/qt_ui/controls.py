@@ -1,8 +1,28 @@
 """Real form elements for the menu pages: a switch with its label, and a button."""
 
-from PySide6.QtCore import QRectF, Qt, QTimer, Signal
-from PySide6.QtGui import QColor, QCursor, QFontMetrics, QPainter
-from PySide6.QtWidgets import QAbstractButton, QLineEdit, QPlainTextEdit, QPushButton, QSlider, QWidget
+from PySide6.QtCore import (
+    QPointF,
+    QRectF,
+    Qt,
+    QTimer,
+    QVariantAnimation,
+    Signal,
+)
+from PySide6.QtGui import (
+    QColor,
+    QCursor,
+    QFontMetrics,
+    QPainter,
+    QPen,
+)
+from PySide6.QtWidgets import (
+    QAbstractButton,
+    QLineEdit,
+    QPlainTextEdit,
+    QPushButton,
+    QSlider,
+    QWidget,
+)
 
 from botwidget.qt_ui.text_doc import color, sans
 from botwidget.theme import (
@@ -295,6 +315,91 @@ class SlashButton(PointerWatch, QWidget):
             return
         painter.setFont(sans(bold=True))
         painter.drawText(self.rect(), Qt.AlignCenter, "/")
+
+
+class MicButton(PointerWatch, QAbstractButton):
+    """Hold to talk, drawn like the / beside it. While it records it is a filled disc with a pulsing ring; while
+    the words are worked out the microphone pulses."""
+
+    def __init__(self, parent=None):
+        super().__init__(parent)
+        self.state = ""  # "", "recording" or "busy"
+        self.hot = False
+        self.shown = True
+        self._opacity = 1.0
+        self._step = 0
+        self._fade = QVariantAnimation(self)
+        self._fade.setDuration(180)
+        self._fade.valueChanged.connect(self._faded)
+        self._fade.finished.connect(lambda: self.setVisible(self.shown))
+        self.setCursor(Qt.PointingHandCursor)
+        self.setFocusPolicy(Qt.NoFocus)
+        self.setFixedSize(22, 22)
+        self._watch_pointer()
+        self._pulse = QTimer(self)
+        self._pulse.setInterval(60)
+        self._pulse.timeout.connect(self._beat)
+        self.set_state("")
+
+    def set_state(self, state: str):
+        self.state = state
+        self._step = 0
+        if state:
+            self._pulse.start()
+        else:
+            self._pulse.stop()
+        self.update()
+
+    def fade(self, shown: bool):
+        """In or out; on its way out it takes no clicks."""
+        if shown == self.shown:
+            return
+        self.shown = shown
+        self.setAttribute(Qt.WA_TransparentForMouseEvents, not shown)
+        if shown:
+            self.show()
+        self._fade.stop()
+        self._fade.setStartValue(self._opacity)
+        self._fade.setEndValue(1.0 if shown else 0.0)
+        self._fade.start()
+
+    def _faded(self, opacity):
+        self._opacity = opacity
+        self.update()
+
+    def _beat(self):
+        self._step = (self._step + 1) % 20
+        self.update()
+
+    def _pointer_moved(self, point):
+        hot = point is not None
+        if hot != self.hot:
+            self.hot = hot
+            self.update()
+
+    def paintEvent(self, _event):
+        painter = QPainter(self)
+        painter.setRenderHint(QPainter.Antialiasing)
+        wave = abs(self._step - 10) / 10
+        painter.setOpacity(self._opacity)
+        ink = color(SAND_ACCENT)
+        painter.setPen(Qt.NoPen)
+        if self.state == "recording":
+            painter.setBrush(QColor(11, 109, 211, 40 + int(70 * wave)))
+            painter.drawEllipse(self.rect())
+            painter.setBrush(ink)
+            painter.drawEllipse(self.rect().adjusted(2, 2, -2, -2))
+            ink = QColor("white")
+        elif self.isDown() or self.hot:
+            painter.setBrush(QColor(11, 109, 211, 64 if self.isDown() else 26))
+            painter.drawEllipse(self.rect())
+        if self.state == "busy":
+            painter.setOpacity(self._opacity * (0.3 + 0.7 * wave))
+        painter.setPen(QPen(ink, 1.5, Qt.SolidLine, Qt.RoundCap))
+        painter.setBrush(Qt.NoBrush)
+        painter.drawRoundedRect(QRectF(8.5, 5, 5, 8.5), 2.5, 2.5)
+        painter.drawArc(QRectF(6.5, 7, 9, 8.5), 180 * 16, 180 * 16)
+        painter.drawLine(QPointF(11, 15.5), QPointF(11, 17))
 
 
 class SlashList(PointerWatch, QWidget):

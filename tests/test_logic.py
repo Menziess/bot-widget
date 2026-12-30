@@ -7682,6 +7682,7 @@ class LaunchAtLogin(unittest.TestCase):
 
     def test_macos_restart_unloads_and_loads_the_plist_again(self):
         with unittest.mock.patch.object(macos.os.path, "exists", return_value=True), \
+                unittest.mock.patch.object(macos, "set_launch_at_login") as write, \
                 unittest.mock.patch.object(macos.subprocess, "run") as run, \
                 unittest.mock.patch.object(macos.os, "getuid", return_value=501, create=True):
             run.return_value.returncode = 0
@@ -7689,10 +7690,12 @@ class LaunchAtLogin(unittest.TestCase):
             self.assertEqual([call[0][0][:3] for call in run.call_args_list],
                              [["launchctl", "bootout", f"gui/501/{macos.BUNDLE_ID}"],
                               ["launchctl", "bootstrap", "gui/501"]])
+            write.assert_called_once_with(self.COMMAND, True)  # a changed launcher must take effect
 
     def test_macos_restart_does_not_need_os_getuid(self):
         """Should still ask launchd when os.getuid is missing, as it is on Windows."""
         with unittest.mock.patch.object(macos.os.path, "exists", return_value=True), \
+                unittest.mock.patch.object(macos, "set_launch_at_login") as _, \
                 unittest.mock.patch.object(macos.subprocess, "run") as run:
             run.return_value.returncode = 0
             getuid = getattr(macos.os, "getuid", None)

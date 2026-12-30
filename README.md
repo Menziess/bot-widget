@@ -250,7 +250,7 @@ The server then answers on `http://127.0.0.1:8080/v1`, and the model name to ask
 
 ### Push-to-talk
 
-Hold the 🎤 button in the message field to record, release to transcribe and send. The widget uses `pw-record` or `arecord` for a mono 16 kHz WAV and an optional `whisper-cli` (whisper.cpp) binary for speech-to-text; no QtMultimedia or extra Python dependency is added, and the model server is unchanged. Point `WHISPER_MODEL` (or `whisper_model` in `widget.json`) at a `ggml-*.bin` file and set `WHISPER_LANGUAGE` to `nl` or `en` to fix the language; without a language, whisper detects it. Without a recorder or transcriber, pressing the button shows why and sends nothing; typed input is unchanged. The harness reads the server's `modalities.audio` from `/props` (with the key, as it already does for the context size) and tells the bot when the model does not take audio directly. Spoken answers are not built yet.
+Hold the microphone button in the empty message field to record, release to transcribe and send. The first time something is missing (a recorder: `pw-record`, `arecord` or SoX `rec`; whisper.cpp's `whisper-cli`; a speech model), the bot asks whether to install it and which model, and you approve each command. This offer needs a bot of your own (ACP). No QtMultimedia or extra Python dependency is added, and the model server is unchanged. `WHISPER_MODEL` (or `whisper_model` in `widget.json`) points at another `ggml-*.bin` file and `WHISPER_LANGUAGE` fixes the language (`nl`, `en`); without it whisper detects it. The harness reads the server's `modalities.audio` from `/props` (with the key, as it already does for the context size) and tells the bot when the model does not take audio directly. Spoken answers are not built yet.
 
 ## The browser
 
