@@ -1226,3 +1226,16 @@ def summary_request(last_request: list[dict] | None, older: list[dict], previous
 # Condense prompt for API refusal retry: one line, plain text, no fluff.
 CONDENSE_PROMPT = ("Summarise these two turns in one short sentence. Keep only the key fact "
                    "that matters for continuing the conversation. Plain text, no labels.")
+
+
+def condense_request(last_request: list[dict] | None, older: list[dict]) -> list[dict]:
+    """The condense request: the failed request, plus one trailing user message.
+
+    Reusing the live prefix keeps the system block and history byte-identical, so a local
+    server with a prompt cache re-prefills only the appended question. With no live
+    request, fall back to the fresh two-message form.
+    """
+    text = "\n".join(f"{message['role']}: {message['text']}" for message in older)
+    if not last_request:
+        return [{"role": "system", "content": CONDENSE_PROMPT}, {"role": "user", "content": text}]
+    return list(last_request) + [{"role": "user", "content": CONDENSE_PROMPT + "\n\n" + text}]

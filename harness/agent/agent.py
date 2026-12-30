@@ -784,7 +784,7 @@ class LeanAgent:
                                                            governor.nudged, required)
                 except ModelError as error:
                     # H8: the API refused the whole prompt: shorten the history and go on, once.
-                    if retried or not _condense_worthy(error) or not await self._condense(store):
+                    if retried or not _condense_worthy(error) or not await self._condense(store, messages):
                         raise
                     retried = True
                     messages = context.build(store, self.bot, model=self.model, workspace=self._workspace,
@@ -922,18 +922,17 @@ class LeanAgent:
                           replayed=replayed_total)
         return PromptResponse(stop_reason="cancelled" if cancelled else "end_turn")
 
-    async def _condense(self, store: SessionStore) -> bool:
+    async def _condense(self, store: SessionStore, messages: list | None = None) -> bool:
         """Fold the oldest two turns (4 messages) into the summary and delete them. False when that is not possible:
-        the message being answered is never among them."""
+        the message being answered is never among them. The summary is asked for on top of the failed
+        request, so its prefix stays warm in the server's cache; only the oldest turns are dropped after."""
         older = store.messages()
         asked = max((i for i, m in enumerate(older) if m["role"] in ("user", "notice")), default=0)
         if asked < 4:
             return False
-        text = "\n".join(f"{m['role']}: {m['text']}" for m in older[:4])
         try:
             summary = await asyncio.to_thread(
-                self.model.complete,
-                [{"role": "system", "content": context.CONDENSE_PROMPT}, {"role": "user", "content": text}])
+                self.model.complete, context.condense_request(messages, older[:4]))
             store.db.execute("delete from messages where id in (select id from messages order by id limit 4)")
             store.db.commit()
             store.set_summary("\n".join(filter(None, (store.summary, summary.strip()))))

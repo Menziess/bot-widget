@@ -1,5 +1,6 @@
 """Harness action 5: a configurable step limit (default 30) and a stop on the same call repeated."""
 
+import copy
 import json
 import os
 import shutil
@@ -146,15 +147,19 @@ class Steps(unittest.IsolatedAsyncioTestCase):
                 self.stream_calls = 0
                 self.complete_calls = 0
                 self.order = []
+                self.stream_requests = []
+                self.complete_requests = []
 
             def stream(self, messages, tools=None, stop=None, opened=None, tool=""):
                 self.stream_calls += 1
                 self.order.append("stream")
+                self.stream_requests.append(copy.deepcopy(messages))
                 yield from super().stream(messages, tools, stop, opened, tool)
 
             def complete(self, messages):
                 self.complete_calls += 1
                 self.order.append("complete")
+                self.complete_requests.append(copy.deepcopy(messages))
                 return super().complete(messages)
 
         model = Counting(scripts)
@@ -181,6 +186,31 @@ class Steps(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(response.stop_reason, "end_turn")
         self.assertIn("fine", on_screen(u for _s, u in conn.updates))
         self.assertEqual(model.stream_calls, 2, "one refused request, then the retried one")
+        self.assertNotIn("old 0", [m["text"] for m in store.messages()],
+                         "condensation removed the oldest turns")
+
+    async def test_a_condense_appends_to_the_failed_request_instead_of_reprefilling(self):
+        from harness.agent.context import CONDENSE_PROMPT
+        from harness.agent.models import ModelError
+
+        def refuse(stop):
+            raise ModelError("HTTP 400: context length exceeded: prompt is too long")
+            yield
+
+        agent, model, conn, session_id, store = await self._seeded(
+            [refuse, [("text", "fine"), ("finish", "stop")]])
+        response = await agent.prompt(session_id, [TextContentBlock(type="text", text="go")])
+        self.assertEqual(response.stop_reason, "end_turn")
+        self.assertEqual(model.complete_calls, 1, "one condensation, on top of the failed request")
+        condensed = model.complete_requests[0]
+        # The condense request is the failed request byte for byte, plus one trailing question:
+        # the fake model sees no second full prefill.
+        self.assertEqual(condensed[:-1], model.stream_requests[0])
+        self.assertEqual(len(condensed), len(model.stream_requests[0]) + 1)
+        final = condensed[-1]
+        self.assertEqual(final["role"], "user")
+        self.assertIn(CONDENSE_PROMPT, final["content"])
+        self.assertIn("old 0", final["content"])  # the oldest turns the condense covers
         self.assertNotIn("old 0", [m["text"] for m in store.messages()],
                          "condensation removed the oldest turns")
 
