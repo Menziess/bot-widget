@@ -699,7 +699,9 @@ def _enforce_hard_cap(messages: list[dict], tail_start: int, model_window: int, 
             if body_start < 0:
                 break
             body_start += len(marker)
-            body_end = text.find("\n- ", body_start)
+            # Only a known ledger label ends the section: a verbatim tool result may
+            # contain "- " lines of its own, and those must not stop the shortening.
+            body_end = text.find("\n- Reminder:\n", body_start)
             if body_end < 0:
                 body_end = len(text)
             section = text[body_start:body_end]
