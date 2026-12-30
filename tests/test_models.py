@@ -5,12 +5,17 @@ the adapter marks them: one mark on the last tool caches the whole tools array (
 """
 
 import json
+import os
+import shutil
+import tempfile
 import unittest
 import urllib.error
 from io import BytesIO
 from unittest import mock
 
+from harness.agent import context
 from harness.agent.models import AnthropicMessages, ChatCompletions, _nearest_effort
+from harness.agent.store import SessionStore
 from tests.fake_anthropic import FakeAnthropic
 
 # Tool definitions like the agent sends: identical across turns, worth caching.
@@ -74,6 +79,58 @@ class ToolCacheMarks(unittest.TestCase):
         tools_chars = len(json.dumps(server.requests[1]["tools"], sort_keys=True))
         self.assertGreater(cached[1], tools_chars // 4,
                            "the second turn reads the tool definitions back from cache")
+
+
+class CacheAwareBuild(unittest.TestCase):
+    """build(cached=True) marks the stable prefix; the adapters turn that into a request mark."""
+
+    def setUp(self):
+        folder = tempfile.mkdtemp()
+        self.addCleanup(shutil.rmtree, folder, True)
+        self.store = SessionStore(folder)
+        self.addCleanup(self.store.close)
+        os.environ.pop("HARNESS_MEMORY_DIR", None)
+        self.store.add("user", "hi")
+        self.store.add("bot", "hello")
+        self.chat = ChatCompletions("http://127.0.0.1:9/v1", "test-model")
+        self.anthropic = AnthropicMessages("claude-test", "sk-test")
+
+    def _build(self, cached=True):
+        return context.build(self.store, "Ada", model_window=8192, cached=cached)
+
+    def test_two_cached_builds_share_a_byte_identical_prefix_and_mark_the_payloads(self):
+        first, second = self._build(), self._build()
+        self.assertEqual(first, second, "consecutive builds must be byte-identical")
+        self.assertTrue(any(message.get("cache") is True for message in first),
+                        "the stable prefix is cache-marked")
+        chat_first = json.loads(self.chat._request(first, stream=False).data)
+        chat_second = json.loads(self.chat._request(second, stream=False).data)
+        self.assertIs(chat_first["prompt_caching"], True, "the OpenAI-compatible payload asks for caching")
+        self.assertEqual(chat_first, chat_second, "the two request payloads must be identical")
+        body = self.anthropic._body(first, stream=False, tools=None)
+        self.assertEqual(body["system"][-1].get("cache_control"), {"type": "ephemeral"},
+                         "the Anthropic system block carries the cache mark")
+
+    def test_two_cached_builds_share_a_cache_hit(self):
+        """Should read the stable prefix back from cache on the second consecutive turn."""
+        server = FakeAnthropic()
+        self.addCleanup(server.close)
+        model = AnthropicMessages("claude-test", "sk-test", server.base_url)
+        hits = []
+        for _ in range(2):
+            events = list(model.stream(self._build()))
+            hits.append(next(dict(value) for kind, value in events if kind == "usage")
+                        ["prompt_tokens_details"]["cached_tokens"])
+        self.assertEqual(hits[0], 0, "nothing is cached on the first build")
+        self.assertGreater(hits[1], 0, "the second build reads the marked prefix back from cache")
+
+    def test_cached_false_marks_nothing(self):
+        built = self._build(cached=False)
+        self.assertFalse(any(message.get("cache") is True for message in built))
+        self.assertNotIn("prompt_caching", json.loads(self.chat._request(built, stream=False).data))
+        body = self.anthropic._body(built, stream=False, tools=None)
+        self.assertFalse(any(block.get("cache_control") for block in body["system"]),
+                         "no system block is marked when cached=False")
 
 
 if __name__ == "__main__":
