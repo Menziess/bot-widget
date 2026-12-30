@@ -221,19 +221,22 @@ class Offered(unittest.TestCase):
             self.assertIsNone(tools.find("ask_bot"))
             self.assertNotIn("ask_bot", {spec["function"]["name"] for spec in tools.specs()})
 
-    def test_the_offered_tool_names_the_real_targets(self):
+    def test_the_offered_spec_stays_short_and_the_line_names_the_targets(self):
         others = [BEA]
         with mock.patch("botwidget.gbot_reply.split_roster", return_value=(others, ["Nia"], ADA)):
             tools = Tools()
             tool = tools.find("ask_bot")
             self.assertIsNotNone(tool)
             spec = next(item for item in tools.specs() if item["function"]["name"] == "ask_bot")
+            line = gbot_reply.ask_context_line()
         text = spec["function"]["description"]
-        self.assertIn("Bea", text)
-        self.assertIn("Nia", text)
-        self.assertNotIn("General", text)
-        self.assertIn("refused", text)
+        self.assertLessEqual(len(text), 80)
         self.assertEqual(text, tool.description)
+        # The roster lives in the system line, not in the spec.
+        self.assertIn("Bea", line)
+        self.assertIn("Nia", line)
+        self.assertNotIn("General", line)
+        self.assertNotIn("Bea", text)
 
 
 if __name__ == "__main__":

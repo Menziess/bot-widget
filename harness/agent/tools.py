@@ -559,14 +559,11 @@ def _ask_bot(bot: str, text: str) -> str:
         raise ToolError(str(error)) from error
 
 
-def _offer_ask_bot(tool: Tool) -> bool:
-    """Point ask_bot at the bots that exist right now. False hides it: the description would be a lie."""
+def _offer_ask_bot() -> bool:
+    """Whether ask_bot may be offered now: only when there is someone to ask. The roster
+    itself lives in the system line (ask_context_line), so the spec stays short."""
     from botwidget.gbot_reply import ask_wording
-    short, _line = ask_wording()
-    if not short:
-        return False
-    tool.description = short
-    return True
+    return bool(ask_wording())
 
 
 def builtins() -> list[Tool]:
@@ -785,7 +782,7 @@ class Tools:
         tool = self.tools.get(name)
         if tool is None:
             return None
-        if tool.name == "ask_bot" and not _offer_ask_bot(tool):
+        if tool.name == "ask_bot" and not _offer_ask_bot():
             return None
         return tool
 
@@ -875,7 +872,7 @@ class Tools:
             if tool.name in self.hidden or (tool.name in self.used and tool.name not in _CORE and not tool.writes
                                             and tool.name not in _TRIMMED and tool.name != "ToolSearch"):
                 continue
-            if tool.name == "ask_bot" and not _offer_ask_bot(tool):
+            if tool.name == "ask_bot" and not _offer_ask_bot():
                 continue
             try:
                 visible.append(self.registry.spec(tool.name))  # cached dict, built once
