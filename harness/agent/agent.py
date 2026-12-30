@@ -1042,6 +1042,76 @@ class LeanAgent:
                         "content": f"Planning checkpoint: you have {remaining} steps remaining."
                                    + (f" Plan: {plan}" if plan else "")})
 
+    @staticmethod
+    def _handover_block(messages: list) -> str:
+        """Machine-generated checklist from the stored calls, appended to a condensation summary.
+
+        No model call: files, last command and exit code come from the stored calls and tool
+        rows, and open obligations from Turn.record's unchecked-change derivation. Empty when
+        nothing was tracked, so a plain-text condensation gains no line. Approvals are asked
+        and answered synchronously in _use_tool, so none can be pending at condensation."""
+        import re
+
+        from harness.agent.obligations import FILE_WRITERS
+
+        turn = Turn("", set())
+        files: list[str] = []
+        last_command = ""
+        last_exit = ""
+        last_writer = ""
+        last_writer_path = ""
+        last_failed = False
+        awaiting_exit = False
+        for message in messages:
+            if message.get("role") == "tool":
+                text = str(message.get("text") or "")
+                last_failed = text.startswith("The tool failed") or bool(re.search(r"failed \(\d+\)", text))
+                if awaiting_exit:
+                    match = re.search(r"(?:failed \(|exit code[: ]+|returncode[: ]+)(\d+)", text)
+                    last_exit = match.group(1) if match else ""
+                    awaiting_exit = False
+                continue
+            try:
+                calls = json.loads(message.get("calls") or "[]")
+            except (json.JSONDecodeError, TypeError):
+                continue
+            for call in calls if isinstance(calls, list) else []:
+                function = call.get("function") or {}
+                name = function.get("name") or ""
+                try:
+                    arguments = json.loads(repair_json(function.get("arguments") or "{}"))
+                except json.JSONDecodeError:
+                    arguments = {}
+                if not name:
+                    continue
+                turn.record([name])
+                if name in FILE_WRITERS or name == "read_file":
+                    path = str(arguments.get("path") or "")
+                    if path and path not in files:
+                        files.append(path)
+                if name in FILE_WRITERS:
+                    last_writer, last_writer_path = name, str(arguments.get("path") or "")
+                if name == "shell":
+                    last_command = str(arguments.get("command") or "")
+                    last_exit = ""
+                    awaiting_exit = True
+        if not files and not last_command and not turn.needs_check and not last_failed:
+            return ""
+        obligations = []
+        if turn.needs_check:
+            obligations.append(f"unchecked change: {last_writer} on {last_writer_path} still needs a "
+                               "checker (read it back or run it) before closing")
+        if last_failed:
+            obligations.append("failed_tool: the last tool call failed; retry it fixed, or say it failed")
+        lines = ["Handover (machine-generated):",
+                  "- Files touched: " + (", ".join(files) if files else "none")]
+        if last_command:
+            lines.append(f"- Last command: {last_command}")
+            lines.append("- Exit code: " + (last_exit if last_exit else "not recorded"))
+        lines.append("- Open obligations: " + ("; ".join(obligations) if obligations else "none open"))
+        lines.append("- Pending approvals: none recorded at condensation")
+        return "\n".join(lines)
+
     async def _condense(self, store: SessionStore, messages: list | None = None) -> bool:
         """Fold the oldest two turns (4 messages) into the summary and delete them. False when that is not possible:
         the message being answered is never among them. The summary is asked for on top of the failed
@@ -1053,9 +1123,12 @@ class LeanAgent:
         try:
             summary = await asyncio.to_thread(
                 self.model.complete, context.condense_request(messages, older[:4]))
+            block = self._handover_block(older)
             store.db.execute("delete from messages where id in (select id from messages order by id limit 4)")
             store.db.commit()
-            store.append_summary(summary)  # appends, never replaces the earlier summary
+            # The handover rides in the summary, which build_prefix pushes in the pinned
+            # prefix at a fixed position, so stable-cache ordering is unchanged.
+            store.append_summary(summary + ("\n" + block if block else ""))  # appends, never replaces the earlier summary
             # The mark counts stored messages from the oldest, so it moves down with the four that left.
             store.set("summary_upto", str(max(0, int(store.get("summary_upto") or 0) - 4)))
         except Exception:
@@ -2389,6 +2462,8 @@ class LeanAgent:
             while self._streaming:
                 await self._stream_idle.wait()
             if summary.strip():
+                if block := self._handover_block(store.messages()):
+                    summary = summary + "\n" + block
                 # Stage it as pending, then fold it in: a request built in between uses the
                 # last stored summary and picks this one up at its next build, without waiting
                 # for this task. Folding here (once no answer streams) is a no-op when a
