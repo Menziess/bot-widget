@@ -15,6 +15,8 @@ that cache (and the Anthropic adapter in phase 4) charge less for a block that n
 
 import weakref
 
+from harness.agent.extract import pick_lines
+
 SYSTEM = (
     "You are {bot}, a chat bot in a desktop widget. Answer in the language the user writes in. "
     "Be brief: the answer is read in a small bubble, so a few sentences are usually enough. "
@@ -1069,124 +1071,9 @@ def _build_background(older: list[dict], budget: int | None = None) -> str:
     numbers, and anything the user explicitly asked to remember (remember, keep, note).
     Fits into *budget* characters (default: 4000).
     """
-    if budget is None:
-        budget = 4000
     if not older:
         return ""
-
-    lines: list[str] = [_BACKGROUND_PREFIX]
-    used = len(lines[0])
-
-    for message in older:
-        role = message["role"]
-        text = message.get("text", "")
-        if not text.strip():
-            continue
-
-        if role == "user":
-            # Keep lines that contain a remembered token, a number, a decision, or a name.
-            cleaned = _extract_user_lines(text)
-            for line in cleaned:
-                line_bytes = len(line)
-                if used + line_bytes > budget and len(lines) > 1:
-                    break
-                lines.append(line)
-                used += line_bytes
-        else:
-            # Bot lines: only keep those that carry a decision or number the user needs.
-            cleaned = _extract_bot_lines(text)
-            for line in cleaned:
-                line_bytes = len(line)
-                if used + line_bytes > budget and len(lines) > 1:
-                    break
-                lines.append(line)
-                used += line_bytes
-
-    lines.append(_BACKGROUND_SUFFIX)
-    return "\n".join(lines)
-
-
-def _extract_user_lines(text: str) -> list[str]:
-    """Keep lines from a user message that carry facts, decisions, or numbers."""
-    lines: list[str] = []
-    seen: set[str] = set()
-    for part in text.splitlines():
-        part = part.strip()
-        if not part:
-            continue
-        # Always keep lines with CAPS-LIKE identifiers (project codes, tokens, IDs).
-        if _has_token_like(part):
-            if part not in seen:
-                lines.append(part)
-                seen.add(part)
-            continue
-        # Keep lines about remembering / keeping / noting.
-        if _mentions_remember(part):
-            if part not in seen:
-                lines.append(part)
-                seen.add(part)
-            continue
-        # Keep lines with clear numbers that look like decisions or specs.
-        if _has_meaningful_number(part):
-            if part not in seen:
-                lines.append(part)
-                seen.add(part)
-            continue
-    # If nothing matched, keep the whole message (the user might have said something important).
-    if not lines:
-        lines.append(text)
-    return lines
-
-
-def _extract_bot_lines(text: str) -> list[str]:
-    """Keep lines from a bot answer that carry decisions or numbers."""
-    lines: list[str] = []
-    for part in text.splitlines():
-        part = part.strip()
-        if not part:
-            continue
-        if _has_token_like(part) or _has_meaningful_number(part):
-            lines.append(part)
-    # Only keep if we found something meaningful.
-    return lines
-
-
-# ── Helpers ──────────────────────────────────────────────────────────
-
-_TOKEN_RE = None
-
-
-def _has_token_like(text: str) -> bool:
-    """Is there a CAPS-LIKE-WORD token (project code, ID, secret) in *text*?"""
-    global _TOKEN_RE
-    if _TOKEN_RE is None:
-        import re
-        _TOKEN_RE = re.compile(r"\b[A-Z][A-Z0-9]+(?:-[A-Z0-9]+)+\b")
-    return _TOKEN_RE.search(text) is not None
-
-
-_REMEMBER_RE = None
-
-
-def _mentions_remember(text: str) -> bool:
-    """Does the line say the user wants something kept or remembered?"""
-    global _REMEMBER_RE
-    if _REMEMBER_RE is None:
-        import re
-        _REMEMBER_RE = re.compile(r"\b(remember|keep|note|save)\b", re.IGNORECASE)
-    return _REMEMBER_RE.search(text) is not None
-
-
-_NUMBER_RE = None
-
-
-def _has_meaningful_number(text: str) -> bool:
-    """Is there a number that looks like a spec, version, or count — not just 'yes' or 'no'?"""
-    global _NUMBER_RE
-    if _NUMBER_RE is None:
-        import re
-        _NUMBER_RE = re.compile(r"\b\d{2,}\b|\b\d+\.\d+\b")
-    return _NUMBER_RE.search(text) is not None
+    return "\n".join([_BACKGROUND_PREFIX, *pick_lines(older, budget), _BACKGROUND_SUFFIX])
 
 
 def to_summarise(store, *, filled: bool = False) -> list[dict]:
