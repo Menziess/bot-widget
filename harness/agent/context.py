@@ -470,6 +470,41 @@ def _compress(kept: list[dict]) -> list[dict]:
             for i, m in enumerate(kept)]
 
 
+def result_share(fill_ratio_value: float | None = None) -> float:
+    """Share of the room left after the pinned prefix that earlier tool results may take.
+
+    A full window (above 0.7) shrinks it to 0.15 so older results stub sooner and recent
+    turns keep room; a near-empty one (below 0.5) raises it to 0.45. In between, and with
+    no ratio known, the default RESULT_SHARE applies.
+    """
+    if fill_ratio_value is None:
+        return RESULT_SHARE
+    if fill_ratio_value > 0.7:
+        return 0.15
+    if fill_ratio_value < 0.5:
+        return 0.45
+    return RESULT_SHARE
+
+
+# Last fill ratio per store object, remembered by fill_ratio() after each answer so the next
+# build() adapts the result pool without recomputing (and rebuilding) the meter.
+_LAST_FILL: weakref.WeakKeyDictionary = weakref.WeakKeyDictionary()
+
+
+def _remember_fill(store, ratio: float) -> None:
+    try:
+        _LAST_FILL[store] = ratio
+    except TypeError:  # a store that cannot be weakly referenced remembers nothing
+        pass
+
+
+def _last_fill(store) -> float | None:
+    try:
+        return _LAST_FILL.get(store)
+    except TypeError:
+        return None
+
+
 def fill_ratio(reported: int, *, counted: bool, store, bot: str, model, workspace: str | None = None) -> float:
     """How full the window was after this answer, from 0 to 1 and beyond.
 
@@ -482,7 +517,9 @@ def fill_ratio(reported: int, *, counted: bool, store, bot: str, model, workspac
         used, window = int(reported), _token_window(size)
     else:
         used, window = meter(store, bot, size, model=model, workspace=workspace)
-    return used / window if window else 0.0
+    ratio = used / window if window else 0.0
+    _remember_fill(store, ratio)
+    return ratio
 
 
 def meter(store, bot: str, size: int = 0, model=None, workspace: str | None = None) -> tuple[int, int]:
@@ -688,7 +725,8 @@ def _anchor_date(messages: list[dict]) -> None:
 
 
 def build(store, bot: str, model_window: int = 0, model=None, workspace: str | None = None,
-          tools: list[dict] | None = None, cached: bool = True) -> list[dict]:
+          tools: list[dict] | None = None, cached: bool = True,
+          fill_ratio_value: float | None = None) -> list[dict]:
     """The messages to send: stable prefix, volatile runtime block, kept turns, then the per-turn tail.
 
     With ``cached`` (the default) the stable prefix carries ``cache: True`` and the volatile
@@ -747,7 +785,7 @@ def build(store, bot: str, model_window: int = 0, model=None, workspace: str | N
     if tail_names:
         # Before add_tail, so the reminder stays the last message.
         messages.append({"role": "user", "text": "Available tools: " + ", ".join(tail_names)})
-    add_tail(store, messages, budget, model_window, model=model)
+    add_tail(store, messages, budget, model_window, model=model, fill_ratio_value=fill_ratio_value)
     _enforce_hard_cap(messages, tail_start, model_window, model, store)
     if names:
         # A build without tools (meter) must not clear the set: the next real build still
@@ -979,11 +1017,13 @@ def fill_conversation(store, messages: list[dict], budget: int, model_window: in
     return messages
 
 
-def _tool_result_pool(store, budget: int, result_keep: int, used: int) -> tuple[str, int]:
+def _tool_result_pool(store, budget: int, result_keep: int, used: int,
+                     fill_ratio_value: float | None = None) -> tuple[str, int]:
     """The "Earlier tool results" block from stored tool results, shrunk to the pool.
 
     *used* is the system text already in the request beyond the SYSTEM_TOKENS reserve
-    (as in fill_conversation), so the pool is RESULT_SHARE of the room left after it.
+    (as in fill_conversation), so the pool is result_share(fill) of the room left after it;
+    with no explicit ratio the last fill_ratio() for this store tunes it.
     Returns (text, token_cost): the block text ("" when there is nothing to show) and its
     estimated token cost, so a caller can charge it against a budget without re-estimating.
 
@@ -999,8 +1039,9 @@ def _tool_result_pool(store, budget: int, result_keep: int, used: int) -> tuple[
         return "", 0  # a store without the table must not break the turn
     if not isinstance(results, list) or not results:
         return "", 0
-    pool = int(max(budget - used, 0) * RESULT_SHARE)
-    key = (budget, result_keep, used,
+    share = result_share(fill_ratio_value if fill_ratio_value is not None else _last_fill(store))
+    pool = int(max(budget - used, 0) * share)
+    key = (budget, result_keep, used, share,
            tuple((item.get("id"), item.get("name"), item.get("shown"),
                   item.get("consumed", True)) for item in results))
     cached = _cached_block(store, "results", key)
@@ -1036,7 +1077,8 @@ def _tool_result_pool(store, budget: int, result_keep: int, used: int) -> tuple[
     return text, estimate(text)
 
 
-def add_tail(store, messages: list[dict], budget: int, model_window: int = 0, model=None) -> None:
+def add_tail(store, messages: list[dict], budget: int, model_window: int = 0, model=None,
+             fill_ratio_value: float | None = None) -> None:
     """Append the per-turn tail: the runtime facts, stored tool-result rows, then the reminder last.
     Everything before this is the stable prefix and carries cache: True; the tail changes per
     turn and stays unmarked. The runtime facts (model, provider, location) change on every
@@ -1057,7 +1099,7 @@ def add_tail(store, messages: list[dict], budget: int, model_window: int = 0, mo
     # The reminder rides after the results, so count its length here as well.
     used = max(0, sum(len(message["text"]) for message in messages if message["role"] == "system")
                 - SYSTEM_TOKENS * 4) + len(reminder or "")
-    text, _token_cost = _tool_result_pool(store, budget, result_keep, used)
+    text, _token_cost = _tool_result_pool(store, budget, result_keep, used, fill_ratio_value)
     if text:
         messages.append({"role": "system", "text": text})
     if reminder:

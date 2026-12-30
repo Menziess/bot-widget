@@ -27,7 +27,9 @@ from harness.agent.context import (
     _token_window,
     build,
     cap_schemas,
+    fill_ratio,
     reset_tool_names,
+    result_share,
 )
 from harness.agent.context import (
     KEEP_TURNS as ORIG_KEEP_TURNS,
@@ -566,6 +568,89 @@ class TestToolSpecOrderStable(unittest.TestCase):
             [message for message in first if message.get("cache")],
             [message for message in second if message.get("cache")],
             "the cached prefix must not move when the tool order swaps")
+
+
+# ── Test: adaptive result share by fill ratio ────────────────────────────
+
+class TestAdaptiveResultShare(unittest.TestCase):
+    """RESULT_SHARE tunes with the fill ratio: high fill stubs older results sooner,
+    low fill keeps more of them. Synthetic ratios, no model needed."""
+
+    def _store(self) -> SessionStore:
+        folder = tempfile.mkdtemp()
+        self.addCleanup(shutil.rmtree, folder, True)
+        store = SessionStore(folder)
+        self.addCleanup(store.close)
+        return store
+
+    def test_share_thresholds(self):
+        """Above 0.7 the share shrinks to 0.15, below 0.5 it expands to 0.45;
+        the boundaries themselves and the middle keep the default 0.3."""
+        self.assertEqual(result_share(None), 0.3)
+        self.assertEqual(result_share(0.7), 0.3)
+        self.assertEqual(result_share(0.5), 0.3)
+        self.assertEqual(result_share(0.6), 0.3)
+        self.assertEqual(result_share(0.71), 0.15)
+        self.assertEqual(result_share(0.95), 0.15)
+        self.assertEqual(result_share(0.49), 0.45)
+        self.assertEqual(result_share(0.0), 0.45)
+
+    def test_high_fill_shrinks_pool_low_fill_expands_it(self):
+        """Many unconsumed large results: the 0.15 pool holds fewer stubs than
+        the 0.45 pool at the same budget."""
+        store = self._store()
+        for _ in range(100):
+            store.add_tool_result("shell", "word " * 200, "word " * 200, consumed=False)
+        high, _ = context_module._tool_result_pool(store, budget=10000, result_keep=1, used=0,
+                                                  fill_ratio_value=0.9)
+        low, _ = context_module._tool_result_pool(store, budget=10000, result_keep=1, used=0,
+                                                  fill_ratio_value=0.2)
+        self.assertLess(len(high), len(low),
+                        "a high fill must keep less earlier-result text than a low one")
+        self.assertLessEqual(len(high), 10000 * 0.15 + 200,
+                              "the high-fill text must fit the shrunken pool plus its header")
+        self.assertGreater(high.count("(shortened)"), 0)
+        self.assertGreater(low.count("(shortened)"), high.count("(shortened)"))
+
+    def test_pool_is_byte_identical_when_the_ratio_is_unchanged(self):
+        """Two calls at the same synthetic ratio return the same text and cost."""
+        store = self._store()
+        store.add_tool_result("read_file", "old " + "word " * 200, "old " + "word " * 200)
+        store.add_tool_result("read_file", "newest", "newest")
+        for ratio in (0.9, 0.2):
+            first = context_module._tool_result_pool(store, budget=10000, result_keep=1, used=0,
+                                                     fill_ratio_value=ratio)
+            second = context_module._tool_result_pool(store, budget=10000, result_keep=1, used=0,
+                                                      fill_ratio_value=ratio)
+            self.assertEqual(first, second, f"same ratio {ratio} must rebuild byte-identical text")
+
+    def test_build_is_byte_identical_when_the_ratio_is_unchanged(self):
+        """build() at the same ratio twice gives the same request, at both ends of the scale."""
+        store = self._store()
+        store.add("user", "What is 2+2?")
+        store.add("bot", "4.")
+        store.add_tool_result("read_file", "old " + "word " * 200, "old " + "word " * 200)
+        store.add_tool_result("read_file", "newest", "newest")
+        for ratio in (0.9, 0.2):
+            self.assertEqual(build(store, "Bench", model_window=32000, fill_ratio_value=ratio),
+                             build(store, "Bench", model_window=32000, fill_ratio_value=ratio),
+                             f"same ratio {ratio} must build byte-identical requests")
+
+    def test_fill_ratio_remembered_tunes_the_next_build(self):
+        """fill_ratio() after an answer tunes the next pool with no explicit ratio:
+        a counted 0.9 fill shrinks it, a 0.2 fill expands it."""
+        import types
+
+        model = types.SimpleNamespace(context_size=100)
+        store = self._store()
+        for _ in range(100):
+            store.add_tool_result("shell", "word " * 200, "word " * 200, consumed=False)
+        self.assertEqual(fill_ratio(90, counted=True, store=store, bot="Bench", model=model), 0.9)
+        high, _ = context_module._tool_result_pool(store, budget=10000, result_keep=1, used=0)
+        self.assertEqual(fill_ratio(20, counted=True, store=store, bot="Bench", model=model), 0.2)
+        low, _ = context_module._tool_result_pool(store, budget=10000, result_keep=1, used=0)
+        self.assertLess(len(high), len(low),
+                        "the remembered high fill must shrink the pool the next build sees")
 
 
 if __name__ == "__main__":
