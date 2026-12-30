@@ -17,7 +17,13 @@ import unittest
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 
 from harness.agent.agent import LeanAgent
-from harness.agent.jobs import JobRunner, config_from_env, format_result, is_background_notice
+from harness.agent.jobs import (
+    DEFAULT_JOB_TIMEOUT,
+    JobRunner,
+    config_from_env,
+    format_result,
+    is_background_notice,
+)
 from harness.agent.tools import ToolError
 from tests.test_harness_direct import ScriptModel
 
@@ -311,6 +317,7 @@ class Jobs(unittest.TestCase):
         self.assertIn("j2 (running ", listing)
         self.assertIn("job_cancel", listing)
         self.assertIn("hanging", listing)
+        self.assertIn("timeout", listing)
 
     def test_a_job_cancelled_on_purpose_goes_to_its_own_callback_not_to_the_conversation(self):
         cancelled = []
@@ -416,6 +423,53 @@ class Jobs(unittest.TestCase):
         self.assertIn("two", runner.trace_text("s2"))
         self.assertIn("exit=3", runner.trace_text("s2"))
 
+    def test_the_default_timeout_is_bounded_and_zero_opts_out(self):
+        """Should bound a job by default, let 0 opt out, and report a job stopped at its timeout."""
+        self.assertEqual(JobRunner(self.folder, lambda *_: None).timeout, DEFAULT_JOB_TIMEOUT)
+        self.assertIsNone(config_from_env({"HARNESS_JOB_TIMEOUT": "0"})["timeout"])
+        self.runner.start("s1", py("import time; time.sleep(30)"), timeout=0.5)
+        self.assertTrue(wait_until(lambda: self.done, 10))
+        self.assertEqual(self.runner.jobs["j1"].status, "timeout")
+        self.assertIn("exit_code: 124", self.done[0][1])
+        self.assertIn("timed out", self.done[0][1])
+
+    @unittest.skipIf(os.name == "nt", "process groups and sh are POSIX")
+    def test_a_wait_loop_whose_check_matches_its_own_shell_is_stopped_by_its_timeout(self):
+        """Should report a never-ending wait job instead of leaving it running: the check matches its own shell."""
+        if shutil.which("pgrep") is None:
+            self.skipTest("pgrep is not installed")
+        runner = JobRunner(self.folder, lambda sid, text: self.done.append((sid, text)), timeout=1)
+        self.addCleanup(runner.kill_all)
+        runner.start("s1", 'while pgrep -f "act2.py task-approve-merge"; do sleep 1; done')
+        self.assertTrue(wait_until(lambda: self.done, 10))
+        self.assertEqual(runner.jobs["j1"].status, "timeout")
+        self.assertIn("exit_code: 124", self.done[0][1])
+        self.assertTrue(is_background_notice(self.done[0][1]))
+
+    @unittest.skipIf(os.name == "nt", "process groups and sh are POSIX")
+    def test_an_adopted_job_keeps_its_timeout(self):
+        """Should still stop a job adopted after a restart at the timeout it was started with."""
+        folder = tempfile.mkdtemp()
+        self.addCleanup(shutil.rmtree, folder, True)
+        first = JobRunner(self.folder, lambda *_: None, state_dir=folder)
+        self.addCleanup(first.kill_all)
+        first.start("s1", py("import time; time.sleep(30)"), timeout=30)
+        # The first watcher waits 30 s; the record the next agent adopts says 1 s, so adoption stops the job.
+        record_path = os.path.join(folder, "j1.json")
+        with open(record_path) as fh:
+            record = json.load(fh)
+        record["timeout"] = 1
+        with open(record_path, "w") as fh:
+            json.dump(record, fh)
+        first.shutdown()
+        done = []
+        second = JobRunner(self.folder, lambda sid, text: done.append((sid, text)), state_dir=folder)
+        self.addCleanup(second.kill_all)
+        second.adopt()
+        self.assertTrue(wait_until(lambda: done, 10))
+        self.assertEqual(second.jobs["j1"].status, "timeout")
+        self.assertIn("exit_code: 124", done[0][1])
+
     def test_output_is_a_tail_and_secrets_are_redacted(self):
         """Should keep the end of a long output and hide a token."""
         self.runner.tail = 80
@@ -434,7 +488,7 @@ class Jobs(unittest.TestCase):
         """Should not call a webhook or a shell hook unless config says so."""
         self.assertEqual(config_from_env({}), {
             "hook_command": "", "hook_url": "", "hook_key_file": "",
-            "tail": 4000, "max_jobs": 4, "timeout": None,
+            "tail": 4000, "max_jobs": 4, "timeout": DEFAULT_JOB_TIMEOUT,
         })
         server = HookServer()
         self.addCleanup(server.close)
