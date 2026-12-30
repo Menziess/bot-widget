@@ -413,6 +413,24 @@ class ChatCompletions:
         if isinstance(audio, bool):
             self.audio = audio
 
+    @staticmethod
+    def _usage(source: dict) -> dict:
+        """One usage shape: the cache read under prompt_tokens_details, wherever the server put it.
+
+        llama.cpp's streaming usage may omit the details, and DeepSeek-style servers report the
+        hit at the top level (cached_tokens, or prompt_cache_hit_tokens). The agent reads only
+        prompt_tokens_details.cached_tokens, so fold the top-level figure into it here.
+        """
+        details = dict(source.get("prompt_tokens_details") or {})
+        cached = details.get("cached_tokens")
+        if cached is None:
+            cached = source.get("cached_tokens")
+        if cached is None:
+            cached = source.get("prompt_cache_hit_tokens")
+        if cached is not None:
+            details["cached_tokens"] = cached
+        return {**source, "prompt_tokens_details": details}
+
     def stream(self, messages: list[dict], tools: list[dict] | None = None, stop=None, opened=None, tool: str = ""):
         """Yield events: ("text", str), ("thought", str), ("usage", dict), ("finish", str),
         ("tool_call", dict) and ("tool_calls", list).
@@ -455,7 +473,7 @@ class ChatCompletions:
                             raise ParseError(f"The model server failed: {detail}", request_id=request_id)
                         raise ModelError(f"The model server failed: {detail}")
                     if usage := chunk.get("usage"):
-                        yield "usage", usage
+                        yield "usage", self._usage(usage)
                     for choice in chunk.get("choices") or []:
                         delta = choice.get("delta") or {}
                         if choice.get("finish_reason"):

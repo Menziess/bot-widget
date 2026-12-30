@@ -5,14 +5,22 @@ between consecutive turns, so providers that cache a prefix (Anthropic, llama.cp
 get a cache hit on every turn after the first.
 """
 
+import http.server
 import json
 import os
+import shutil
 import sys
+import tempfile
+import threading
 import unittest
+from pathlib import Path
+from unittest import mock
 
 sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 
+from harness.agent.agent import LeanAgent
 from harness.agent.models import AnthropicMessages, ChatCompletions
+from tests.test_h7_diffs import _Conn
 
 
 class TestOpenAIRequestPrefix(unittest.TestCase):
@@ -103,6 +111,93 @@ class TestAnthropicRequestPrefix(unittest.TestCase):
         self.assertGreater(len(body["tools"]), 0)
         # The system block is still first in the logical order (Anthropic reads system first).
         self.assertIn("system", body)
+
+
+class _CacheUsageHandler(http.server.BaseHTTPRequestHandler):
+    """One scripted streaming answer per POST; the usage chunk carries the shape under test."""
+
+    protocol_version = "HTTP/1.1"
+
+    def log_message(self, fmt, *args):
+        pass
+
+    def do_GET(self):
+        body = json.dumps({}).encode()  # /models and /props: anything answers, the ready probe passes
+        self.send_response(200)
+        self.send_header("Content-Type", "application/json")
+        self.send_header("Content-Length", str(len(body)))
+        self.end_headers()
+        self.wfile.write(body)
+
+    def do_POST(self):
+        body = json.loads(self.rfile.read(int(self.headers.get("Content-Length") or 0)) or b"{}")
+        if not body.get("stream"):
+            payload = json.dumps({"choices": [{"message": {"content": "ok"}}],
+                                  "usage": self.server.usage_dict}).encode()
+            self.send_response(200)
+            self.send_header("Content-Type", "application/json")
+            self.send_header("Content-Length", str(len(payload)))
+            self.end_headers()
+            self.wfile.write(payload)
+            return
+        self.send_response(200)
+        self.send_header("Content-Type", "text/event-stream")
+        self.send_header("Connection", "close")
+        self.end_headers()
+        for data in ({"choices": [{"delta": {"content": "Four."}}]},
+                     {"choices": [], "usage": self.server.usage_dict},
+                     {"choices": [{"delta": {}, "finish_reason": "stop"}]}):
+            self.wfile.write(f"data: {json.dumps(data)}\n\n".encode())
+            self.wfile.flush()
+        self.wfile.write(b"data: [DONE]\n\n")
+        self.wfile.flush()
+        self.close_connection = True
+
+
+class _CacheUsageServer(http.server.ThreadingHTTPServer):
+    daemon_threads = True
+
+    def __init__(self, usage_dict):
+        super().__init__(("127.0.0.1", 0), _CacheUsageHandler)
+        self.usage_dict = usage_dict
+
+
+class ChatCompletionsCachedTokens(unittest.IsolatedAsyncioTestCase):
+    """A turn through ChatCompletions records the cache read in usage.jsonl, wherever the server put it."""
+
+    async def _turn_usage(self, usage_dict):
+        tmp = os.path.realpath(tempfile.mkdtemp())
+        self.addCleanup(shutil.rmtree, tmp, True)
+        workspace = os.path.join(tmp, "work")
+        os.makedirs(workspace)
+        server = _CacheUsageServer(usage_dict)
+        threading.Thread(target=server.serve_forever, daemon=True).start()
+        self.addCleanup(server.shutdown)
+        self.addCleanup(server.server_close)
+        with mock.patch.dict(os.environ, {"HARNESS_WORKSPACE": workspace,
+                                          "HARNESS_CONTEXT_PATHS": "",
+                                          "HARNESS_MCP_SERVER": ""}):
+            model = ChatCompletions(f"http://127.0.0.1:{server.server_port}/v1", "local")
+            agent = LeanAgent("Ada", model, folder=os.path.join(tmp, "bot"))
+            agent.on_connect(_Conn())
+            session = (await agent.new_session(cwd=tmp)).session_id
+            response = await agent.prompt(session, [type("Block", (), {"text": "What is two plus two?"})()])
+        self.assertEqual(response.stop_reason, "end_turn")
+        lines = Path(os.path.join(tmp, "bot", "usage.jsonl")).read_text().splitlines()
+        return json.loads(lines[-1])
+
+    async def test_cached_tokens_are_recorded_from_every_usage_shape(self):
+        shapes = [
+            {"prompt_tokens": 100, "completion_tokens": 5,
+             "prompt_tokens_details": {"cached_tokens": 42}},
+            {"prompt_tokens": 100, "completion_tokens": 5, "cached_tokens": 42},
+            {"prompt_tokens": 100, "completion_tokens": 5, "prompt_cache_hit_tokens": 42},
+        ]
+        for usage_dict in shapes:
+            with self.subTest(usage=usage_dict):
+                record = await self._turn_usage(usage_dict)
+                self.assertEqual(record["cached_tokens"], 42, "the cache read reaches the usage line")
+                self.assertEqual(record["input_tokens"], 100)
 
 
 if __name__ == "__main__":
