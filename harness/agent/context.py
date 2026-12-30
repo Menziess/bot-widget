@@ -80,7 +80,9 @@ JOB_RULES = (
     "exits cleanly, its exit code and output arrive here as a new message. A non-zero exit is a "
     "background notice, not the user typing: briefly restate that error at the start of your reply. "
     "Use shell_background for a command that can run "
-    "longer than a minute or that waits, retries or watches; use shell for a quick one."
+    "longer than a minute or that waits, retries or watches; use shell for a quick one. "
+    "A job is stopped at its timeout (the default is one hour) and its result still arrives; "
+    "pass a longer timeout, or 0 for no limit, for one that must keep running."
 )
 
 # Hosts that mean the model server is on this machine, not a remote API.

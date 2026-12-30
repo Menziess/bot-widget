@@ -1187,7 +1187,8 @@ class LeanAgent:
             "properties": {
                 "command": {"type": "string"},
                 "timeout": {"type": "number",
-                            "description": "Seconds before the job is killed. Omit to let it run until it exits."},
+                            "description": "Seconds before the job is killed. Omit for the default of 3600 seconds; "
+                                           "0 runs until it exits."},
                 "hook_command": {"type": "string",
                                  "description": "Shell command run on exit. The JSON payload is its stdin."},
                 "hook_url": {"type": "string",
