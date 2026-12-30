@@ -5,8 +5,9 @@ be lost, and as many recent turns as the budget holds. Older turns are folded in
 between turns: after an answer is stored, and before the next request is built. That request
 waits up to SUMMARY_WAIT_S, then sends anyway. A summary never runs while an answer is
 streaming, and one that finishes late is applied before a later turn. It starts when the last
-answer filled at least FILL_SUMMARISE of the window, or when the chat holds more than
-SUMMARY_AFTER messages. The count stays so a long thread of short turns still folds, and the
+answer filled at least FILL_SUMMARISE of the window, when the chat holds more than
+SUMMARY_AFTER messages, or when usage_growth() sees the newest turn's input tokens spike
+above the median of the turns before it. The count stays so a long thread of short turns still folds, and the
 fill line so a shorter thread of long turns folds before it reaches that count.
 
 The prefix is the same text every turn, which is what makes a cached prefix possible: providers
@@ -190,6 +191,9 @@ SUMMARY_AFTER = 40  # messages on disk; a second trigger for many short turns
 SUMMARY_BATCH = 10  # new messages a summary has to cover; a full window does not wait for them
 # Share of the context window. At or above this, the summary starts as soon as the answer is stored.
 FILL_SUMMARISE = 0.8
+# Growth trip: newest input tokens above this multiple of the median of the prior turns.
+USAGE_GROWTH_RATIO = 1.5
+USAGE_GROWTH_WINDOW = 5  # prior turns compared with the newest one
 # Past this fill, condense before the first request of a turn instead of sending and failing.
 FILL_CONDENSE = 0.95
 # Above this fill, build() appends a pre-finish checklist to the last user message, so the
@@ -542,6 +546,47 @@ def fill_ratio(reported: int, *, counted: bool, store, bot: str, model, workspac
     ratio = used / window if window else 0.0
     _remember_fill(store, ratio)
     return ratio
+
+
+def usage_growth(store) -> bool:
+    """True when the newest turn's input tokens exceed USAGE_GROWTH_RATIO times the median
+    of the USAGE_GROWTH_WINDOW turns before it, read from the session's usage.jsonl.
+
+    Only lines with a positive input_tokens count, so error lines and other turns'
+    entries without one do not move the median. No prior turn, a missing or unreadable
+    log, or a malformed line all mean False: growth is a hint to fold early, never a refusal.
+    """
+    import json
+    import os
+    import statistics
+    from collections import deque
+
+    try:
+        path = os.path.join(store.folder, "usage.jsonl")
+    except AttributeError:
+        return False
+    values: deque[float] = deque(maxlen=USAGE_GROWTH_WINDOW + 1)
+    try:
+        with open(path) as fh:
+            for line in fh:
+                try:
+                    value = json.loads(line).get("input_tokens")
+                except (ValueError, AttributeError):
+                    continue
+                if isinstance(value, bool):
+                    continue
+                try:
+                    value = float(value)
+                except (TypeError, ValueError):
+                    continue
+                if value > 0:
+                    values.append(value)
+    except OSError:
+        return False
+    if len(values) < 2:
+        return False
+    values = list(values)
+    return values[-1] > USAGE_GROWTH_RATIO * statistics.median(values[:-1])
 
 
 def meter(store, bot: str, size: int = 0, model=None, workspace: str | None = None) -> tuple[int, int]:
