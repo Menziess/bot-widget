@@ -223,6 +223,11 @@ class ChatCompletions:
             if tool:
                 payload["tool_choice"] = {"type": "function", "function": {"name": tool}}
         payload["messages"] = coalesce_system_messages(messages)
+        if any(message.get("cache") is True for message in payload["messages"]):
+            # A cache-marked stable prefix (context.build(cached=True)): ask the provider to
+            # cache it. The merged system message loses the flag when per-turn system text
+            # joins it, so the conversation flags carry the signal then.
+            payload["prompt_caching"] = True
         payload["stream"] = stream
         if stream:
             payload["stream_options"] = {"include_usage": True}

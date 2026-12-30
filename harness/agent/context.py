@@ -673,8 +673,13 @@ def _anchor_date(messages: list[dict]) -> None:
 
 
 def build(store, bot: str, model_window: int = 0, model=None, workspace: str | None = None,
-          tools: list[dict] | None = None) -> list[dict]:
+          tools: list[dict] | None = None, cached: bool = True) -> list[dict]:
     """The messages to send: stable prefix, volatile runtime block, kept turns, then the per-turn tail.
+
+    With ``cached`` (the default) the stable prefix carries ``cache: True`` and the volatile
+    runtime block ``cache: False``, so the adapters can mark it for the provider cache without
+    moving a byte of the prefix. ``cached=False`` marks nothing, for a request that must not
+    be cached at all.
 
     Three independent steps. `build_prefix` is byte-identical between turns for the same store
     and bot — the cacheable part — so it survives a changed turn budget. The volatile runtime
@@ -735,7 +740,9 @@ def build(store, bot: str, model_window: int = 0, model=None, workspace: str | N
         item = _wire(message)
         if item is None:
             continue
-        if message.get("cache") is False:
+        if not cached:
+            item["cache"] = False  # no cache marking at all, not even on the stable prefix
+        elif message.get("cache") is False:
             item["cache"] = False  # the volatile runtime block stays unmarked, prefix or not
         elif index < tail_start:
             item["cache"] = True
