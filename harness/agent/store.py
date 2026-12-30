@@ -38,6 +38,9 @@ create table if not exists meta (key text primary key, value text not null);
 
 
 MAX_STORED_RESULT = 2_000_000  # characters of one tool answer kept in the session
+TOOL_RESULTS_MAX_ROWS = 200  # rows kept in tool_results; the oldest go past this
+TOOL_RESULTS_MAX_SHOWN = 1_000_000  # total characters of shown text kept in tool_results
+TOOL_RESULTS_KEEP = 8  # newest rows prune never deletes: what the next request reads
 
 # ModelError / HTTP refusals must never become conversation turns: a later build would
 # send them back to the model, and a Qwen template stays broken after the first 500.
@@ -114,6 +117,41 @@ class SessionStore:
                         "values (?, ?, ?, ?, ?, ?)",
                         (name, shown, full[:MAX_STORED_RESULT], path, time.time(), int(bool(consumed))))
         self.db.commit()
+        self._prune_tool_results()
+
+    @_locked
+    def _prune_tool_results(self) -> None:
+        """Bound the table: past the row or shown-text cap, delete the oldest rows, but never
+        the newest TOOL_RESULTS_KEEP, and remove a deleted row's spill file when no surviving
+        row still points at it. Disk hygiene only; the read side is untouched."""
+        rows = self.db.execute("select id, length(shown), path from tool_results order by id asc").fetchall()
+        total = sum(size or 0 for _id, size, _path in rows)
+        if len(rows) <= TOOL_RESULTS_MAX_ROWS and total <= TOOL_RESULTS_MAX_SHOWN:
+            return
+        deletable = rows[:-TOOL_RESULTS_KEEP] if len(rows) > TOOL_RESULTS_KEEP else []
+        if not deletable:
+            return
+        needed = max(0, len(rows) - TOOL_RESULTS_MAX_ROWS)
+        # Count how many oldest rows the shown-text cap alone requires.
+        count = 0
+        remaining = total
+        for _id, size, _path in deletable:
+            if remaining <= TOOL_RESULTS_MAX_SHOWN:
+                break
+            remaining -= size or 0
+            count += 1
+        needed = min(len(deletable), max(needed, count))
+        victims = deletable[:needed]
+        self.db.executemany("delete from tool_results where id = ?", [(row_id,) for row_id, _s, _p in victims])
+        self.db.commit()
+        for path in {p for _id, _s, p in victims if p}:
+            if self.db.execute("select 1 from tool_results where path = ? limit 1", (path,)).fetchone():
+                continue  # a surviving row still reads this spill file
+            try:
+                if os.path.isfile(path):
+                    os.remove(path)
+            except OSError:
+                pass
 
     @_locked
     def mark_unconsumed(self, ids) -> None:
