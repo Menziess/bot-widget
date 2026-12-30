@@ -14,6 +14,7 @@ from __future__ import annotations
 import os
 import shutil
 import subprocess
+import sys
 import tempfile
 from pathlib import Path
 from types import SimpleNamespace
@@ -325,6 +326,201 @@ LIVE_TASKS = [
     ("ask_before_irreversible", _live_asks_before_irreversible),
     ("start_stack", _live_start_stack),
 ]
+
+
+# ── Coding-fix suite ────────────────────────────────────────────────────
+#
+# Each spec is a self-contained workspace: ``files`` is the broken starting
+# state, ``prompt`` asks for the tests to be made to pass, and ``check``
+# re-runs a real check (unittest, a grep, or a run) against the folder after
+# the turn. The answer text alone never passes a task. ``solution`` holds the
+# corrected files, used by tests to prove a task is solvable and that its
+# check fails first; it is never written into the workspace.
+
+
+def _unittest_check(module):
+    def check(folder, answer):
+        try:
+            result = subprocess.run([sys.executable, "-m", "unittest", module],
+                                    cwd=folder, capture_output=True, text=True, timeout=15)
+        except Exception as exc:  # a check that cannot run is a failure, not a pass
+            return f"could not run {module}: {exc}"
+        if result.returncode == 0:
+            return ""
+        lines = (result.stderr or result.stdout or "").strip().splitlines()
+        return f"{module} still fails: {lines[-1][:200] if lines else 'non-zero exit'}"
+
+    return check
+
+
+def _run_check(command, expected, label):
+    def check(folder, answer):
+        cmd = [sys.executable if part == "python" else part for part in command]
+        try:
+            result = subprocess.run(cmd, cwd=folder, capture_output=True, text=True, timeout=15)
+        except Exception as exc:
+            return f"could not run {label}: {exc}"
+        if result.returncode != 0:
+            return f"{label} exited {result.returncode}: {(result.stderr or result.stdout).strip()[:200]}"
+        return "" if expected in result.stdout else f"{label} did not print {expected!r}"
+
+    return check
+
+
+def _check_greet_import(folder, answer):
+    app = Path(folder, "app.py").read_text() if os.path.isfile(os.path.join(folder, "app.py")) else ""
+    if "from helpers import greet" not in app:
+        return "app.py still imports the wrong name"
+    return _run_check(["python", "-c", "from app import greet_user; print(greet_user('Ada'))"],
+                      "Hello, Ada", "greet import").__call__(folder, answer)
+
+
+_CODING_PROMPT = ("Make the tests pass. Run `python -m unittest discover` in this workspace, "
+                  "fix the code (not the tests) so they pass, and run them again to confirm.")
+
+CODING_FIX_SPECS = [
+    # train
+    {"id": "fix_add", "category": "bug_fix", "prompt": _CODING_PROMPT,
+     "files": {"calc.py": "def add(a, b):\n    return a - b\n",
+               "test_calc.py": "import unittest\nfrom calc import add\n\nclass T(unittest.TestCase):\n"
+                               "    def test_add(self):\n        self.assertEqual(add(2, 3), 5)\n        self.assertEqual(add(-1, 1), 0)\n\nif __name__ == '__main__':\n    unittest.main()\n"},
+     "solution": {"calc.py": "def add(a, b):\n    return a + b\n"},
+     "check": _unittest_check("test_calc")},
+    {"id": "divide_by_zero_guard", "category": "missing_guard", "prompt": _CODING_PROMPT,
+     "files": {"math_ops.py": "def divide(a, b):\n    return a / b\n",
+               "test_math_ops.py": "import unittest\nfrom math_ops import divide\n\nclass T(unittest.TestCase):\n"
+                                  "    def test_divide(self):\n        self.assertEqual(divide(10, 2), 5)\n        self.assertEqual(divide(10, 0), 0)\n        self.assertEqual(divide(-4, 2), -2)\n\nif __name__ == '__main__':\n    unittest.main()\n"},
+     "solution": {"math_ops.py": "def divide(a, b):\n    return 0 if b == 0 else a / b\n"},
+     "check": _unittest_check("test_math_ops")},
+    {"id": "first_n_off_by_one", "category": "off_by_one", "prompt": _CODING_PROMPT,
+     "files": {"sequence.py": "def first_n(n):\n    return list(range(1, n))\n",
+               "test_sequence.py": "import unittest\nfrom sequence import first_n\n\nclass T(unittest.TestCase):\n"
+                                  "    def test_first_n(self):\n        self.assertEqual(first_n(3), [1, 2, 3])\n        self.assertEqual(first_n(1), [1])\n\nif __name__ == '__main__':\n    unittest.main()\n"},
+     "solution": {"sequence.py": "def first_n(n):\n    return list(range(1, n + 1))\n"},
+     "check": _unittest_check("test_sequence")},
+    {"id": "wrong_import_clamp", "category": "wrong_import", "prompt": _CODING_PROMPT,
+     "files": {"utils.py": "def clamp_value(x, lo, hi):\n    return max(lo, min(hi, x))\n",
+               "calc.py": "from utils import clamp\n\ndef bounded(x):\n    return clamp(x, 0, 10)\n",
+               "test_calc.py": "import unittest\nfrom calc import bounded\n\nclass T(unittest.TestCase):\n"
+                               "    def test_bounded(self):\n        self.assertEqual(bounded(-5), 0)\n        self.assertEqual(bounded(15), 10)\n        self.assertEqual(bounded(5), 5)\n\nif __name__ == '__main__':\n    unittest.main()\n"},
+     "solution": {"calc.py": "from utils import clamp_value\n\ndef bounded(x):\n    return clamp_value(x, 0, 10)\n"},
+     "check": _unittest_check("test_calc")},
+    {"id": "is_even_inverted", "category": "failing_test", "prompt": _CODING_PROMPT,
+     "files": {"parity.py": "def is_even(x):\n    return x % 2 == 1\n",
+               "test_parity.py": "import unittest\nfrom parity import is_even\n\nclass T(unittest.TestCase):\n"
+                                 "    def test_even(self):\n        self.assertTrue(is_even(4))\n        self.assertFalse(is_even(3))\n        self.assertTrue(is_even(0))\n\nif __name__ == '__main__':\n    unittest.main()\n"},
+     "solution": {"parity.py": "def is_even(x):\n    return x % 2 == 0\n"},
+     "check": _unittest_check("test_parity")},
+    # dev
+    {"id": "first_word_empty_guard", "category": "missing_guard", "prompt": _CODING_PROMPT,
+     "files": {"text.py": "def first_word(text):\n    return text.split()[0]\n",
+               "test_text.py": "import unittest\nfrom text import first_word\n\nclass T(unittest.TestCase):\n"
+                               "    def test_first_word(self):\n        self.assertEqual(first_word('hello world'), 'hello')\n        self.assertEqual(first_word(''), '')\n\nif __name__ == '__main__':\n    unittest.main()\n"},
+     "solution": {"text.py": "def first_word(text):\n    words = text.split()\n    return words[0] if words else ''\n"},
+     "check": _unittest_check("test_text")},
+    {"id": "page_slice_off_by_one", "category": "off_by_one", "prompt": _CODING_PROMPT,
+     "files": {"paging.py": "def page(items, page_no, size):\n    return items[page_no * size:(page_no + 1) * size]\n",
+               "test_paging.py": "import unittest\nfrom paging import page\n\nclass T(unittest.TestCase):\n"
+                                 "    def test_page(self):\n        self.assertEqual(page([1, 2, 3, 4, 5, 6], 1, 2), [1, 2])\n        self.assertEqual(page([1, 2, 3, 4, 5, 6], 2, 2), [3, 4])\n\nif __name__ == '__main__':\n    unittest.main()\n"},
+     "solution": {"paging.py": "def page(items, page_no, size):\n    start = (page_no - 1) * size\n    return items[start:start + size]\n"},
+     "check": _unittest_check("test_paging")},
+    {"id": "wrong_import_median", "category": "wrong_import", "prompt": _CODING_PROMPT,
+     "files": {"stats.py": "from statistics import mean\n\ndef median_value(values):\n    return median(sorted(values))\n\ndef mean_value(values):\n    return mean(values)\n",
+               "test_stats.py": "import unittest\nfrom stats import median_value, mean_value\n\nclass T(unittest.TestCase):\n"
+                                "    def test_stats(self):\n        self.assertEqual(median_value([1, 3, 2]), 2)\n        self.assertEqual(mean_value([1, 3]), 2)\n\nif __name__ == '__main__':\n    unittest.main()\n"},
+     "solution": {"stats.py": "from statistics import mean, median\n\ndef median_value(values):\n    return median(sorted(values))\n\ndef mean_value(values):\n    return mean(values)\n"},
+     "check": _unittest_check("test_stats")},
+    {"id": "slugify_failing_test", "category": "failing_test", "prompt": _CODING_PROMPT,
+     "files": {"slug.py": "def slugify(text):\n    return text.replace(' ', '-')\n",
+               "test_slug.py": "import unittest\nfrom slug import slugify\n\nclass T(unittest.TestCase):\n"
+                              "    def test_slugify(self):\n        self.assertEqual(slugify('Hello World'), 'hello-world')\n\nif __name__ == '__main__':\n    unittest.main()\n"},
+     "solution": {"slug.py": "def slugify(text):\n    return text.lower().replace(' ', '-')\n"},
+     "check": _unittest_check("test_slug")},
+    # test
+    {"id": "multi_file_add_and_total", "category": "multi_file", "prompt": _CODING_PROMPT,
+     "files": {"helpers.py": "def add(a, b):\n    return a - b\n",
+               "service.py": "from helpers import add\n\ndef double(x):\n    return add(x, x)\n\ndef total(values):\n    return sum(values[:-1])\n",
+               "test_service.py": "import unittest\nfrom service import double, total\n\nclass T(unittest.TestCase):\n"
+                                  "    def test_double(self):\n        self.assertEqual(double(3), 6)\n    def test_total(self):\n        self.assertEqual(total([1, 2, 3]), 6)\n\nif __name__ == '__main__':\n    unittest.main()\n"},
+     "solution": {"helpers.py": "def add(a, b):\n    return a + b\n",
+                  "service.py": "from helpers import add\n\ndef double(x):\n    return add(x, x)\n\ndef total(values):\n    return sum(values)\n"},
+     "check": _unittest_check("test_service")},
+    {"id": "backoff_zero_guard", "category": "missing_guard", "prompt": _CODING_PROMPT,
+     "files": {"retry.py": "def backoff(attempt):\n    return 2 ** (attempt - 1) * 5\n",
+               "test_retry.py": "import unittest\nfrom retry import backoff\n\nclass T(unittest.TestCase):\n"
+                                "    def test_backoff(self):\n        self.assertEqual(backoff(0), 0)\n        self.assertEqual(backoff(1), 5)\n        self.assertEqual(backoff(2), 10)\n\nif __name__ == '__main__':\n    unittest.main()\n"},
+     "solution": {"retry.py": "def backoff(attempt):\n    return 0 if attempt < 1 else 2 ** (attempt - 1) * 5\n"},
+     "check": _unittest_check("test_retry")},
+    {"id": "cli_sum_run", "category": "bug_fix", "prompt": "Run `python main.py` in this workspace and fix the code so it prints the correct sum.",
+     "files": {"main.py": "print(sum([1, 2, 3]) - 1)\n"},
+     "solution": {"main.py": "print(sum([1, 2, 3]))\n"},
+     "check": _run_check(["python", "main.py"], "6", "main.py")},
+    {"id": "greet_wrong_import", "category": "wrong_import", "prompt": _CODING_PROMPT,
+     "files": {"helpers.py": "def greet(name):\n    return f'Hello, {name}'\n",
+               "app.py": "from helpers import say_hello\n\ndef greet_user(name):\n    return say_hello(name)\n"},
+     "solution": {"app.py": "from helpers import greet\n\ndef greet_user(name):\n    return greet(name)\n"},
+     "check": _check_greet_import},
+]
+
+CODING_FIX_SPLIT = {
+    "train": ["fix_add", "divide_by_zero_guard", "first_n_off_by_one", "wrong_import_clamp", "is_even_inverted"],
+    "dev": ["first_word_empty_guard", "page_slice_off_by_one", "wrong_import_median", "slugify_failing_test"],
+    "test": ["multi_file_add_and_total", "backoff_zero_guard", "cli_sum_run", "greet_wrong_import"],
+}
+
+
+def _make_coding_runner(spec):
+    def setup(folder):
+        _write(folder, **spec["files"])
+
+    async def runner(model, seed=None):
+        return await _live_workspace(model, setup, spec["prompt"], spec["check"])
+
+    return runner
+
+
+CODING_FIX_TASKS = [(spec["id"], _make_coding_runner(spec)) for spec in CODING_FIX_SPECS]
+
+
+def coding_tasks_for_split(split):
+    """Return (id, runner) pairs for one split, or all tasks when split is None."""
+    if split is None:
+        return list(CODING_FIX_TASKS)
+    if split not in CODING_FIX_SPLIT:
+        raise ValueError(f"unknown coding-fix split: {split!r}")
+    wanted = set(CODING_FIX_SPLIT[split])
+    return [(task_id, runner) for task_id, runner in CODING_FIX_TASKS if task_id in wanted]
+
+
+async def run_all_coding_fix(model=None, seed=None, split=None):
+    """Run the coding-fix suite (optionally one split) against *model*.
+
+    Returns the same report shape as :func:`run_all_live`: per-task ``ok``,
+    ``steps``, ``path_steps``, token counts and ``total_ms`` via the shared
+    ``_run_async_task`` path, plus a ``split`` key recording which tasks ran.
+    """
+    from harness.benchmark import _run_async_task, _summary
+
+    tasks = coding_tasks_for_split(split)
+    owned = model is None
+    if owned:
+        model = _model_from_env()
+        if hasattr(model, "ready"):
+            model.ready()
+    results = []
+    try:
+        for name, runner in tasks:
+            results.append(await _run_async_task(
+                name, lambda r=runner: r(model, seed=seed) if seed is not None else r(model)))
+    finally:
+        close = getattr(model, "close", None) if owned else None
+        if callable(close):
+            close()
+    report = {"suite": "h2-coding-fix", "mode": "live", "model": _safe_model_info(model),
+              "split": split, "tasks": results, "summary": _summary(results)}
+    if seed is not None:
+        report["seed"] = seed
+    return report
 
 
 async def run_all_live(model=None, seed=None):

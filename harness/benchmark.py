@@ -750,6 +750,8 @@ def main(argv=None):
     parser.add_argument("--agent-python", default="", help="Python that runs harness.agent, with --toolcall")
     parser.add_argument("--pythonpath", default="", help="PYTHONPATH for that agent, with --toolcall")
     parser.add_argument("--base-url", default="", help="Model URL, with --toolcall")
+    parser.add_argument("--external", action="store_true",
+                        help="External pilot (SWE-bench Lite / Terminal-Bench); gated by HARNESS_EXTERNAL_PILOT=1")
     args = parser.parse_args(argv)
 
     if args.compare and args.vs:
@@ -780,6 +782,10 @@ def main(argv=None):
         if args.json:
             print(json.dumps(result, indent=2))
         return result
+
+    if args.external:
+        from harness.benchmark_external import main as _external_main
+        return _external_main(["--json"] if args.json else [])
 
     # Normal run mode.
     if args.toolcall:
