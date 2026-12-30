@@ -1,4 +1,4 @@
-"""Talk to the running widget's bots from a shell: `botwidget bots | read BOT | ask BOT TEXT | approve|decline BOT ID --as NAME | interrupt BOT | reset BOT`.
+"""Talk to the running widget's bots from a shell: `botwidget bots | read BOT | ask BOT TEXT | wake BOT TEXT | approve|decline BOT ID --as NAME | interrupt BOT | reset BOT`.
 
 The widget serves a few calls on localhost; the commands here are the client. The port and a token
 are in a file only the owner can read, so another user on the machine cannot talk to your bots.
@@ -18,7 +18,7 @@ from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 INFO = os.path.join(tempfile.gettempdir(), "bot_widget_remote.json")
 ASK_WAIT_S = 300
 # The one list of remote subcommands. The widget entry and the usage line read it from here.
-COMMANDS = ("bots", "read", "ask", "reply", "approve", "decline", "interrupt", "reset")
+COMMANDS = ("bots", "read", "ask", "wake", "reply", "approve", "decline", "interrupt", "reset")
 
 
 def serve(faces) -> ThreadingHTTPServer:
@@ -36,7 +36,8 @@ def serve(faces) -> ThreadingHTTPServer:
             self.end_headers()
             self.wfile.write(data)
 
-        def _handle(self, bot: str, text, decision: dict | None = None, interrupt: bool = False, reset: bool = False):
+        def _handle(self, bot: str, text, decision: dict | None = None, interrupt: bool = False, reset: bool = False,
+                    wake: bool = False):
             if self.headers.get("Authorization") != f"Bearer {token}":
                 return self._reply(403, {"error": "bad token"})
             if bot == "":
@@ -58,7 +59,7 @@ def serve(faces) -> ThreadingHTTPServer:
             if text is None:
                 chat = face.link.chat()
                 return self._reply(200, {**chat, "active": face.link.active(), "note": face.link.note()})
-            ok, error = face.link.send(text)
+            ok, error = face.link.send(text, wake=wake)
             self._reply(200 if ok else 409, {"ok": ok, "error": error})
 
         def do_GET(self):
@@ -69,7 +70,7 @@ def serve(faces) -> ThreadingHTTPServer:
             decision = ({"id": str(body["id"]), "accept": bool(body["accept"]), "by": str(body["by"])}
                         if "accept" in body else None)
             self._handle(str(body.get("bot") or ""), str(body.get("text") or ""), decision, bool(body.get("interrupt")),
-                         bool(body.get("reset")))
+                         bool(body.get("reset")), bool(body.get("wake")))
 
     server = ThreadingHTTPServer(("127.0.0.1", 0), Handler)
     fd = os.open(INFO, os.O_WRONLY | os.O_CREAT | os.O_TRUNC, 0o600)
@@ -115,7 +116,7 @@ def main(args: list) -> None:
         if error:
             sys.exit(error)
         print("ok")
-    elif command == "ask" and len(rest) == 2:
+    elif command in ("ask", "wake") and len(rest) == 2:
         from botwidget import gbot_reply
         bot, text = rest
         claimed = gbot_reply.claim_prefix(text)
@@ -125,7 +126,7 @@ def main(args: list) -> None:
         if claimed is not None:
             bot, text, correlation = claimed
         before = len(_call(bot).get("messages", []))
-        sent = _call("send", {"bot": bot, "text": text})
+        sent = _call("send", {"bot": bot, "text": text, **({"wake": True} if command == "wake" else {})})
         if not sent.get("ok"):
             sys.exit(sent.get("error") or "not sent")
         if correlation:
@@ -155,5 +156,5 @@ def main(args: list) -> None:
         done = _call("reset", {"bot": rest[0], "reset": True})
         print("ok" if done.get("ok") else done.get("error", "failed"))
     else:
-        sys.exit("usage: botwidget bots | read BOT | ask BOT TEXT | reply ID TEXT | "
+        sys.exit("usage: botwidget bots | read BOT | ask BOT TEXT | wake BOT TEXT | reply ID TEXT | "
                  "approve|decline BOT REQUEST_ID --as NAME | interrupt BOT | reset BOT")

@@ -138,12 +138,16 @@ class AcpClient:
                 "version": getattr(getattr(info, "agent_info", None), "version", ""),
                 "session": self.session_id, "interrupted": interrupted}
 
-    async def prompt(self, text: str) -> Turn:
-        """Send one message and wait for the end of the turn, collecting what came in."""
+    async def prompt(self, text: str, wake: bool = False) -> Turn:
+        """Send one message and wait for the end of the turn, collecting what came in.
+
+        `wake` marks a factory wake in the prompt's `_meta`, so the agent can tell it from a user message.
+        """
         turn = Turn(started=time.monotonic())
         self._turn = turn
         try:
-            reply = await self.conn.prompt(session_id=self.session_id, prompt=[text_block(text)])
+            reply = await self.conn.prompt(session_id=self.session_id, prompt=[text_block(text)],
+                                           **({"wake": True} if wake else {}))
             turn.stop_reason = reply.stop_reason
             # An agent with something specific to say about the failure puts it here; a bear "refusal"
             # alone leaves the bubble guessing whether it was a 401 or a bad prompt.

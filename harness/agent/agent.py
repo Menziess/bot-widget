@@ -380,10 +380,11 @@ class LeanAgent:
         except ValueError:
             return False
 
-    async def _answer_in(self, session_id: str, main: SessionStore, store: SessionStore) -> PromptResponse:
+    async def _answer_in(self, session_id: str, main: SessionStore, store: SessionStore,
+                         wake: bool = False) -> PromptResponse:
         """Answer in the conversation, or in the skill's session and then tell the conversation what it said."""
         seen = store.count()
-        response = await self._answer(session_id, store)
+        response = await self._answer(session_id, store, wake=wake)
         if store is main:
             return response
         if self._skill_ended == "not_for_me":
@@ -593,7 +594,7 @@ class LeanAgent:
                 response = None
                 if store is main and text != RESUME_PROMPT:
                     response = await self._instant(session_id, main, text)
-                response = response or await self._answer_in(session_id, main, store)
+                response = response or await self._answer_in(session_id, main, store, wake=bool(kwargs.get("wake")))
                 # Only a turn that ended says so. One cut off by a vanished client (an error, a cancelled task) leaves
                 # the flag, and the next start picks the turn up again.
                 main.set("open_turn", "")
@@ -702,7 +703,7 @@ class LeanAgent:
                 messages = messages[:end] + messages[last_user:]
         return hashlib.sha256(json.dumps(messages, sort_keys=True, default=str).encode()).hexdigest()
 
-    async def _answer(self, session_id: str, store: SessionStore) -> PromptResponse:
+    async def _answer(self, session_id: str, store: SessionStore, wake: bool = False) -> PromptResponse:
         # Learned from earlier turns only: a pattern must already be repeated before it may skip a model call.
         self._decision_graph = decision_graph.DecisionGraph.load(
             decision_graph.graph_path(self.folder)) if os.environ.get("HARNESS_DECISION_GRAPH") != "0" \
@@ -712,6 +713,9 @@ class LeanAgent:
             # whose end skipped _record_turn still leaves its transitions behind.
             self._decision_graph.learn_new(store.messages())
         skill_on = await self._offer_tools(session_id, store)
+        # A factory wake only: every running job, including one adopted from before a reset, so the bot can
+        # judge hanging jobs itself. User messages and job follow-ups never get this listing.
+        wake_note = self.jobs.wake_listing() if wake and self.jobs else ""
         offered = {name for name in self.tools.tools if self.tools.find(name) is not None}
         history = store.messages(limit=12)
         earlier_users = [m["text"] for m in history if m["role"] == "user"]
@@ -752,6 +756,8 @@ class LeanAgent:
                 self._checked = True
             messages = context.build(store, self.bot, model=self.model, workspace=self._workspace,
                                      tools=self.tools.specs(turn))
+            if wake_note:
+                messages.append({"role": "user", "text": wake_note})
             turn.budget_warning = store.get("warning")
             digest = self._prompt_digest(messages)
             cached = self._prompt_cache.get(session_id)
@@ -771,6 +777,8 @@ class LeanAgent:
                     and self._fold_oldest(store):
                 messages = context.build(store, self.bot, model=self.model, workspace=self._workspace,
                                          tools=self.tools.specs(turn))
+                if wake_note:
+                    messages.append({"role": "user", "text": wake_note})
                 turn.budget_warning = store.get("warning")
                 digest = self._prompt_digest(messages)
             await self._usage(session_id, store)

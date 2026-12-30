@@ -80,6 +80,16 @@ def redact(text: str, secrets: set[str] | None = None) -> str:
     return text
 
 
+def format_age(seconds: float) -> str:
+    """A running time in whole units: 45s, 2m 5s, 1h 4m."""
+    seconds = max(0, int(seconds))
+    if seconds < 60:
+        return f"{seconds}s"
+    if seconds < 3600:
+        return f"{seconds // 60}m {seconds % 60}s"
+    return f"{seconds // 3600}h {(seconds % 3600) // 60}m"
+
+
 def _tail_file(path: str, limit: int) -> tuple[str, bool]:
     """The last `limit` characters of a job's output file, and whether something was cut."""
     try:
@@ -213,16 +223,28 @@ class JobRunner:
     def running_line(self) -> str:
         """The bubble's line for a job that is actually running. Empty when nothing is."""
         with self._lock:
-            commands = [job.command.strip() for job in self.jobs.values()
-                        if job.status == "running" and job.command.strip()]
-        if not commands:
+            running = [job for job in self.jobs.values()
+                       if job.status == "running" and job.command.strip()]
+        if not running:
             return ""
-        shown = " ".join(redact(commands[0], self.secrets).split())
-        if len(commands) > 1:
-            shown = f"{shown} (+{len(commands) - 1})"
+        shown = " ".join(redact(running[0].command, self.secrets).split())
+        if len(running) > 1:
+            shown = f"{shown} (+{len(running) - 1})"
         if len(shown) > 80:
             shown = shown[:79] + "…"
-        return f"Still running: {shown}"
+        return f"Still running: {shown} ({format_age(time.monotonic() - running[0].started)})"
+
+    def wake_listing(self) -> str:
+        """Every running job, for a factory wake only. Empty when nothing is running."""
+        with self._lock:
+            rows = [(job.id, time.monotonic() - job.started, redact(job.command, self.secrets))
+                    for job in self.jobs.values() if job.status == "running"]
+        if not rows:
+            return ""
+        lines = "\n".join(f"- {job_id} (running {format_age(age)}): {command}" for job_id, age, command in rows)
+        return ("Background jobs still running at this wake:\n" + lines
+                + "\nJudge whether any of these is hanging. Long work is legitimate and there is no lifetime "
+                  "limit, so stop only a job you judge hanging, with job_cancel by id; leave the rest running.")
 
     def _path(self, job_id: str, kind: str) -> str:
         return os.path.join(self.dir, f"{job_id}.{kind}")

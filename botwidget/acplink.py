@@ -309,7 +309,7 @@ class AcpLink:
 
     # ── the calls the face knows ────────────────────────────────
 
-    def send(self, text: str) -> tuple[bool, str]:
+    def send(self, text: str, wake: bool = False) -> tuple[bool, str]:
         """Hand the message to the agent. True once it is on its way; a slow start is not an error.
 
         H8 block 5: a 👍 (thumbs up) is the user's way of saying "this is fine" — no model
@@ -344,8 +344,8 @@ class AcpLink:
                 woken = f"Waking (target: {self.target})" if self.debug_launch else f"Waking {self._name}…"
                 self._activity = woken if self._client is None else ""
         if steer_it:
-            return self.steer(text)
-        asyncio.run_coroutine_threadsafe(self._turn(text), self._loop)
+            return self.steer(text)  # a wake steered into a running turn is just a message: no job listing
+        asyncio.run_coroutine_threadsafe(self._turn(text, wake=wake), self._loop)
         self._changed()
         return True, ""
 
@@ -571,7 +571,7 @@ class AcpLink:
 
     # ── the agent, in the background ────────────────────────────
 
-    async def _turn(self, text: str) -> None:
+    async def _turn(self, text: str, wake: bool = False) -> None:
         epoch = self._epoch
         try:
             client = await self._ensure()
@@ -579,7 +579,7 @@ class AcpLink:
                 if self._halted and epoch == self._epoch:  # stopped while the agent was starting
                     self._activity, self._note, self._sending = "", "Cancelled.", False
                     return
-            turn = await client.prompt(text)
+            turn = await client.prompt(text, **({"wake": True} if wake else {}))
         except Exception as error:
             with self._lock:
                 if epoch != self._epoch:

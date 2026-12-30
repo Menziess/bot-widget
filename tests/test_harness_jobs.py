@@ -287,6 +287,24 @@ class Jobs(unittest.TestCase):
         self.assertIsNotNone(self.runner.jobs["j1"].proc.poll())
         self.assertTrue(wait_until(lambda: self.done), "a cancelled job is still delivered")
 
+    def test_the_still_running_line_shows_how_long_the_job_has_run(self):
+        self.runner.start("s1", py("import time; time.sleep(30)"))
+        self.runner.jobs["j1"].started = time.monotonic() - 125
+        line = self.runner.running_line()
+        self.assertTrue(line.startswith("Still running:"))
+        self.assertIn("(2m 5s)", line)
+        self.assertIn("python", line)
+
+    def test_the_wake_listing_names_every_running_job_with_its_age_and_command(self):
+        self.runner.start("s1", py("import time; time.sleep(30)"))
+        self.runner.start("s2", py("import time; time.sleep(31)"))
+        self.runner.jobs["j1"].started = time.monotonic() - 45
+        listing = self.runner.wake_listing()
+        self.assertIn("j1 (running 45s)", listing)
+        self.assertIn("j2 (running ", listing)
+        self.assertIn("job_cancel", listing)
+        self.assertIn("hanging", listing)
+
     def test_a_job_cancelled_on_purpose_goes_to_its_own_callback_not_to_the_conversation(self):
         cancelled = []
         runner = JobRunner(self.folder, lambda sid, text: self.done.append((sid, text)),
@@ -518,6 +536,24 @@ class AgentJobs(unittest.IsolatedAsyncioTestCase):
         self.assertIn("j1", note)
         self.assertIn("Do not start them again", note)
         self.assertIn("kept running through a restart", agent.jobs.list("s1"))
+
+    @unittest.skipIf(os.name == "nt", "process groups and sh are POSIX")
+    async def test_a_wake_lists_a_job_adopted_from_before_a_reset_and_a_user_message_does_not(self):
+        self._env()
+        command = py("import time; time.sleep(30)")
+        before = JobRunner(self.folder, lambda *_: None, state_dir=os.path.join(self.state, "jobs"))
+        self.addCleanup(before.kill_all)
+        before.start("s1", command)
+        before.shutdown()
+        model = RecordingModel([[("text", "woke")], [("text", "plain")]])
+        agent = self.agent(model)
+        await agent.prompt("s1", [Block("wake")], wake=True)
+        self.assertIn("Background jobs still running at this wake", model.seen[-1])
+        self.assertIn("j1", model.seen[-1])
+        self.assertIn("(running ", model.seen[-1])
+        self.assertIn("hanging", model.seen[-1])
+        await agent.prompt("s1", [Block("hello")])
+        self.assertNotIn("Background jobs still running at this wake", model.seen[-1])
 
     @unittest.skipIf(os.name == "nt", "process groups and sh are POSIX")
     async def test_loading_the_session_adopts_a_job_that_ended_meanwhile_and_reports_it(self):
