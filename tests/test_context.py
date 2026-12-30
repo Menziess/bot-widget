@@ -309,6 +309,70 @@ class ResultStubThroughBuild(unittest.TestCase):
         self.assertLessEqual(context.estimate(stub), context.RESULT_STUB_TOKENS)
 
 
+class KeptSpillStub(unittest.TestCase):
+    """A kept tool result past the threshold rides as a one-line stub when a spill
+    path exists; without one it stays whole, and the store is never rewritten."""
+
+    def setUp(self):
+        self.dir = tempfile.mkdtemp()
+        self.addCleanup(shutil.rmtree, self.dir, True)
+        self.store = SessionStore(self.dir)
+        self.addCleanup(self.store.close)
+
+    def _spilled_tool(self):
+        os.environ["HARNESS_TOOL_OUTPUT_LIMIT"] = "4000"
+        self.addCleanup(os.environ.pop, "HARNESS_TOOL_OUTPUT_LIMIT", None)
+        shown, path = spill.spill("HEAD" + "x" * 5000 + "TAIL", "read_file")
+        self.assertTrue(path)
+        self.assertGreater(len(shown), context.KEEP_SPILL_THRESHOLD)
+        self.store.add("bot", "", calls='[{"id": "c1", "type": "function", '
+                                       '"function": {"name": "read_file", "arguments": "{}"}}]')
+        self.store.add("tool", shown, call_id="c1")
+        return shown, path
+
+    def _tool_content(self, built):
+        tools = [message for message in built if message["role"] == "tool"]
+        self.assertEqual(len(tools), 1)
+        return tools[0]["content"]
+
+    def test_a_kept_message_with_a_spill_path_becomes_a_short_stub(self):
+        """Should replace a kept spilled result with a stub shorter than the threshold."""
+        shown, path = self._spilled_tool()
+        content = self._tool_content(context.build(self.store, "b"))
+        self.assertLess(len(content), context.KEEP_SPILL_THRESHOLD)
+        self.assertTrue(content.startswith("[read_file] HEAD"))
+        self.assertIn(path, content)
+        self.assertNotIn("TAIL", content, "only the head rides in the kept conversation")
+        self.assertEqual(self.store.messages()[-1]["text"], shown, "build() presents only")
+
+    def test_the_stub_says_the_full_output_can_be_read_with_read_file(self):
+        """Should let the model know the full output is readable from the path."""
+        _shown, path = self._spilled_tool()
+        content = self._tool_content(context.build(self.store, "b"))
+        self.assertIn(path, content)
+        self.assertIn("read_file", content)
+        self.assertNotIn("\n", content, "the stub is one line")
+
+    def test_a_kept_message_without_a_spill_path_is_unchanged(self):
+        """Should keep a large result whole when no spill path exists."""
+        self.store.add("bot", "", calls='[{"id": "c1", "type": "function", '
+                                       '"function": {"name": "shell", "arguments": "{}"}}]')
+        self.store.add("tool", "y" * 3000, call_id="c1")
+        self.assertEqual(self._tool_content(context.build(self.store, "b")), "y" * 3000)
+
+    def test_a_spill_path_from_a_matching_tool_result_row_also_stubs(self):
+        """Should stub from a tool_results row whose shown text matches the kept message."""
+        big = "z" * 3000
+        self.store.add("bot", "", calls='[{"id": "c1", "type": "function", '
+                                       '"function": {"name": "shell", "arguments": "{}"}}]')
+        self.store.add("tool", big, call_id="c1")
+        self.store.add_tool_result("shell", big, big, "/tmp/spill/xyz.txt")
+        content = self._tool_content(context.build(self.store, "b"))
+        self.assertLess(len(content), context.KEEP_SPILL_THRESHOLD)
+        self.assertTrue(content.startswith("[shell]"))
+        self.assertIn("/tmp/spill/xyz.txt", content)
+
+
 class StaleToolResultsDropped(unittest.TestCase):
     """build() deletes tool_results rows older than the oldest message of the kept
     conversation, so a result rides only while its turn is in view. The spill file

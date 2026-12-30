@@ -212,6 +212,8 @@ RESULT_STUB_TOKENS = 100  # token budget for one earlier-result stub; short resu
 SCHEMA_TOKEN_BUDGET = 1500
 COMPRESS_AFTER_TURNS = 2  # tool results newer than this stay verbatim in the kept conversation
 COMPRESS_HEAD = 80  # characters of an older result the stub keeps verbatim
+KEEP_SPILL_THRESHOLD = 2000  # chars of a kept tool result past which a spill path stubs it
+KEEP_SPILL_HEAD = 200  # characters of a spilled kept result the stub keeps verbatim
 _COMPLETION_MARGIN = 2048  # reserve space so the prompt cannot fill the whole window
 # Reserve for the pinned static block (SYSTEM + OBLIGATIONS + JOB_RULES, at 4 chars/token).
 # _budget_chars subtracts this first, so the turn budget is what is left after the pinned
@@ -478,16 +480,70 @@ def _short_result(item: dict) -> str:
     return assemble(flat[:lo], True) if lo else f"{header}…{where}"
 
 
+def _spill_path(text: str) -> str:
+    """The spill path a spilled or capped result names, or '' when it carries none."""
+    import re
+
+    match = re.search(r"is in (\S+?)\. Read part of it with read_file", text)
+    if match:
+        return match.group(1)
+    match = re.search(r"full output \(\d+ characters\) in (\S+)\]", text)
+    return match.group(1) if match else ""
+
+
+def _spill_kept(recent: list[dict], store) -> list[dict]:
+    """Stub kept tool results past KEEP_SPILL_THRESHOLD when a spill path exists.
+
+    The path rides in the shown text (spill.py, cap()), or in a tool_results row whose
+    shown/full text matches. Without a path the message stays whole: nothing is lost
+    by shortening, and the store keeps the full text either way. The stub names the
+    tool and the path, so the model can read_file the full output on demand.
+    """
+    import json
+
+    try:
+        rows = store.tool_results(None)
+    except Exception:
+        rows = []  # a store without the table stubs only from paths in the text
+    if not isinstance(rows, list):
+        rows = []  # a mock or stub store: paths in the text still stub
+    by_path = {row["path"]: row["name"] for row in rows if row.get("path")}
+    by_text = {row["shown"]: row for row in rows if row.get("shown")}
+    by_text.update({row["full"]: row for row in rows if row.get("full")})
+    out: list[dict] = []
+    last_name = ""
+    for message in reversed(recent):  # chronological, so a call names its result
+        if message.get("calls"):
+            try:
+                calls = json.loads(message["calls"])
+            except (ValueError, TypeError):
+                calls = []
+            if isinstance(calls, list) and calls:
+                last_name = ((calls[-1].get("function") or {}).get("name") or last_name)
+        if message["role"] == "tool" and len(message["text"]) > KEEP_SPILL_THRESHOLD:
+            row = by_text.get(message["text"])
+            path = (row or {}).get("path") or _spill_path(message["text"])
+            if path:
+                name = (row or {}).get("name") or by_path.get(path) or last_name or "tool"
+                head = " ".join(message["text"][:KEEP_SPILL_HEAD].split())
+                message = {**message, "text": (
+                    f"[{name}] {head}… (full output in {path} — read_file it if needed)")}
+        out.append(message)
+    return list(reversed(out))
+
+
 def _compress(kept: list[dict]) -> list[dict]:
     """Replace tool results older than the last COMPRESS_AFTER_TURNS turns with a stub.
 
     The stub keeps a hash, the line count and the first characters, so the model can tell
     what an older result was and ask for it again; the full text stays in the store.
+    A spill stub from _spill_kept already names its path, so it is left as it is.
     """
     users = [i for i, m in enumerate(kept) if m["role"] in ("user", "notice")]
     cutoff = users[-min(COMPRESS_AFTER_TURNS, len(users))] if users else 0
     return [{**m, "text": _stub(m["text"])}
-            if i < cutoff and m["role"] == "tool" and len(m["text"]) > COMPRESS_HEAD else m
+            if i < cutoff and m["role"] == "tool" and len(m["text"]) > COMPRESS_HEAD
+            and "(full output in " not in m["text"] else m
             for i, m in enumerate(kept)]
 
 
@@ -990,6 +1046,7 @@ def fill_conversation(store, messages: list[dict], budget: int, model_window: in
     # beyond that reserve (facts, skill, workspace rules) eats turn room.
     used = max(0, sum(len(message["text"]) for message in messages) - SYSTEM_TOKENS * 4)
     recent = list(reversed(store.messages(limit=keep_turns * 2)))
+    recent = _spill_kept(recent, store)
     recent = _compress(recent)
     remaining = budget - used
     if schema_reserve:
