@@ -215,6 +215,46 @@ class TestCLI(unittest.TestCase):
         self.assertTrue(by_id["short_answer"]["ok"], by_id["short_answer"].get("reason"))
         self.assertGreaterEqual(by_id["short_answer"]["output_tokens"], 0)
         self.assertIn("summary", report)
+        # Two usage chunks in one turn: a tool step, then the answer. The usage line must
+        # carry one steps_detail entry per step, summing to the turn totals.
+        from harness.agent.agent import LeanAgent
+        from harness.agent.tools import Tools
+
+        async def two_step_turn():
+            folder = tempfile.mkdtemp()
+            try:
+                with open(os.path.join(folder, "data.txt"), "w") as fh:
+                    fh.write("CORAL-TREE-19\n")
+                model = benchmark.ScriptModel([
+                    [("tool_calls", [{"id": "t1", "function": {"name": "read_file",
+                                     "arguments": json.dumps({"path": os.path.join(folder, "data.txt")})}}]),
+                     ("usage", {"prompt_tokens": 20, "completion_tokens": 5,
+                                "prompt_tokens_details": {"cached_tokens": 5}})],
+                    [("text", "The file says CORAL-TREE-19."),
+                     ("usage", {"prompt_tokens": 25, "completion_tokens": 8,
+                                "prompt_tokens_details": {"cached_tokens": 6}})],
+                ])
+                agent = LeanAgent("Bench", model, folder=folder, tools=Tools("", workspace=folder))
+                session = (await agent.new_session(".")).session_id
+                await agent.prompt(session, [benchmark._Block("Read data.txt and tell me the code.")])
+                lines = Path(os.path.join(folder, "usage.jsonl")).read_text().splitlines()
+                record = json.loads(lines[-1])
+                for store in agent.stores.values():
+                    store.close()
+                return record
+            finally:
+                shutil.rmtree(folder, True)
+
+        line = asyncio.run(two_step_turn())
+        self.assertEqual(line["steps"], 2)
+        self.assertEqual(len(line["steps_detail"]), 2)
+        self.assertEqual(sum(e["cached_tokens"] for e in line["steps_detail"]), line["cached_tokens"])
+        self.assertEqual(sum(e["prompt_tokens"] for e in line["steps_detail"]), line["input_tokens"])
+        self.assertEqual(sum(e["completion_tokens"] for e in line["steps_detail"]), line["output_tokens"])
+        self.assertAlmostEqual(line["cache_ratio"], line["cached_tokens"] / line["input_tokens"])
+        for entry in line["steps_detail"]:
+            self.assertEqual(set(entry), {"prompt_tokens", "cached_tokens", "completion_tokens", "first_ms"})
+            self.assertGreaterEqual(entry["first_ms"], 0)
 
     def test_live_tasks_isolate_memory(self):
         """The topic-switch task writes memory into its own folder, not the real user dir."""

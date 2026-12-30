@@ -724,7 +724,7 @@ class LeanAgent:
         loop = LoopDetector(_env_int("HARNESS_LOOP_REPEATS", LOOP_REPEATS), _env_int("HARNESS_SEARCH_STEPS", SEARCH_STEPS),
                             _env_int("HARNESS_FAIL_STEPS", FAIL_STEPS))
         started = time.monotonic()
-        usage = {"prompt_tokens": 0, "completion_tokens": 0, "cached_tokens": 0}
+        usage = {"prompt_tokens": 0, "completion_tokens": 0, "cached_tokens": 0, "steps_detail": []}
         cancelled = False
         steps = 0
         replayed_total = 0  # model calls skipped by the decision graph, for the usage line
@@ -1028,6 +1028,8 @@ class LeanAgent:
                                                                    for m in messages if m.get("content")),
                      "output_tokens": usage["completion_tokens"] or context.estimate(said, self.model),
                      "cached_tokens": usage["cached_tokens"],
+                     "steps_detail": usage.get("steps_detail", []),
+                     "cache_ratio": usage["cached_tokens"] / usage["prompt_tokens"] if usage["prompt_tokens"] else 0.0,
                      # A cancel before the first usage chunk has no cache figure; 0 would look measured.
                      "estimated": not counted,
                      "cancelled": cancelled})
@@ -2091,17 +2093,21 @@ class LeanAgent:
         streaming; the step keeps the tasks, so the results are collected when the step ends."""
         step = Step()
         mark = answer.text
+        step_started = time.monotonic()
+        step_first = 0.0
+        step_usage = {"prompt_tokens": 0, "completion_tokens": 0, "cached_tokens": 0}
         note_raw({"source": "model", "kind": "nudge" if nudged else "step"})
         try:
             async for kind, value in self._events(session_id, messages, tool):
+                step_first = step_first or time.monotonic()
                 await self._set_waking(session_id, False)  # the model answers, so it is loaded
                 if kind == "cancelled":
                     step.cancelled = True
                     break
                 if kind == "usage":
-                    usage["prompt_tokens"] += value.get("prompt_tokens") or 0
-                    usage["completion_tokens"] += value.get("completion_tokens") or 0
-                    usage["cached_tokens"] += (value.get("prompt_tokens_details") or {}).get("cached_tokens", 0)
+                    step_usage["prompt_tokens"] += value.get("prompt_tokens") or 0
+                    step_usage["completion_tokens"] += value.get("completion_tokens") or 0
+                    step_usage["cached_tokens"] += (value.get("prompt_tokens_details") or {}).get("cached_tokens", 0)
                 elif kind == "tool_call":
                     step.calls.append(value)
                     await self._begin_read(session_id, store, value, step)
@@ -2123,6 +2129,15 @@ class LeanAgent:
                 await answer.back(mark)  # a failed step is tried again, or refused: its half answer goes
             await self._abandon_pending(step)  # a stream that died mid-step must not leave reads behind
             raise
+        # Only a step that finished counts: a retry re-runs this step and must not double its usage.
+        usage["prompt_tokens"] += step_usage["prompt_tokens"]
+        usage["completion_tokens"] += step_usage["completion_tokens"]
+        usage["cached_tokens"] += step_usage["cached_tokens"]
+        usage.setdefault("steps_detail", []).append({
+            "prompt_tokens": step_usage["prompt_tokens"],
+            "cached_tokens": step_usage["cached_tokens"],
+            "completion_tokens": step_usage["completion_tokens"],
+            "first_ms": round((step_first - step_started) * 1000) if step_first else 0})
         return step
 
     async def _begin_read(self, session_id: str, store: SessionStore, call: dict, step: Step) -> None:
