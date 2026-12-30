@@ -33,6 +33,9 @@ log = logging.getLogger("harness.agent.jobs")
 TAIL = 4000
 MAX_JOBS = 4
 KEEP_FINISHED = 20
+# A job that never exits on its own (a wait loop whose check matches its own shell, for one) still ends
+# here, and its result reports back as a timeout. 0 opts out, for a job that must keep running.
+DEFAULT_JOB_TIMEOUT = 3600
 
 _ASSIGN = re.compile(
     r"(?i)\b((?:api[_-]?key|token|secret|password|authorization)\b\s*[=:]\s*)(\S+)"
@@ -54,7 +57,7 @@ def config_from_env(env: dict | None = None) -> dict:
         except ValueError:
             return default
 
-    timeout = number("HARNESS_JOB_TIMEOUT", None, float)
+    timeout = number("HARNESS_JOB_TIMEOUT", DEFAULT_JOB_TIMEOUT, float)
     if timeout is not None and timeout <= 0:
         timeout = None
     return {
@@ -185,7 +188,7 @@ class JobRunner:
 
     def __init__(self, workspace: str, on_done, *, hook_command: str = "", hook_url: str = "",
                  hook_key_file: str = "", tail: int = TAIL, max_jobs: int = MAX_JOBS,
-                 timeout: float | None = None, state_dir: str | None = None, on_cancelled=None):
+                 timeout: float | None = DEFAULT_JOB_TIMEOUT, state_dir: str | None = None, on_cancelled=None):
         self.workspace = workspace
         self.dir = state_dir or tempfile.mkdtemp(prefix="harness-jobs-")
         os.makedirs(self.dir, exist_ok=True)
