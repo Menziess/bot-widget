@@ -133,6 +133,101 @@ class Steps(unittest.IsolatedAsyncioTestCase):
         self.assertIn("fine", on_screen(u for _s, u in conn.updates))
         self.assertNotIn("old 0", [m["text"] for m in store.messages()])
 
+    async def _seeded(self, scripts, context_size=32768):
+        """An agent over *scripts* with four stored turns behind the new prompt."""
+        os.environ["HARNESS_WORKSPACE"] = "off"
+        self.addCleanup(os.environ.pop, "HARNESS_WORKSPACE", None)
+        folder = tempfile.mkdtemp()
+        self.addCleanup(shutil.rmtree, folder, True)
+
+        class Counting(ScriptModel):
+            def __init__(self, scripts):
+                super().__init__(scripts)
+                self.stream_calls = 0
+                self.complete_calls = 0
+                self.order = []
+
+            def stream(self, messages, tools=None, stop=None, opened=None, tool=""):
+                self.stream_calls += 1
+                self.order.append("stream")
+                yield from super().stream(messages, tools, stop, opened, tool)
+
+            def complete(self, messages):
+                self.complete_calls += 1
+                self.order.append("complete")
+                return super().complete(messages)
+
+        model = Counting(scripts)
+        model.context_size = context_size
+        agent = LeanAgent("st", model, folder=folder)
+        conn = _Conn()
+        agent.on_connect(conn)
+        opened = await agent.new_session(cwd=folder)
+        store = agent.stores[opened.session_id]
+        for i in range(4):
+            store.add("user" if i % 2 == 0 else "bot", f"old {i}")
+        return agent, model, conn, opened.session_id, store
+
+    async def test_a_context_length_400_condenses_and_retries(self):
+        from harness.agent.models import ModelError
+
+        def refuse(stop):
+            raise ModelError("HTTP 400: context length exceeded: prompt is too long")
+            yield
+
+        agent, model, conn, session_id, store = await self._seeded(
+            [refuse, [("text", "fine"), ("finish", "stop")]])
+        response = await agent.prompt(session_id, [TextContentBlock(type="text", text="go")])
+        self.assertEqual(response.stop_reason, "end_turn")
+        self.assertIn("fine", on_screen(u for _s, u in conn.updates))
+        self.assertEqual(model.stream_calls, 2, "one refused request, then the retried one")
+        self.assertNotIn("old 0", [m["text"] for m in store.messages()],
+                         "condensation removed the oldest turns")
+
+    async def test_a_template_404_condenses_and_retries(self):
+        from harness.agent.models import ModelError
+
+        def refuse(stop):
+            raise ModelError("HTTP 404: chat template does not support tool calls")
+            yield
+
+        agent, model, conn, session_id, store = await self._seeded(
+            [refuse, [("text", "fine"), ("finish", "stop")]])
+        response = await agent.prompt(session_id, [TextContentBlock(type="text", text="go")])
+        self.assertEqual(response.stop_reason, "end_turn")
+        self.assertIn("fine", on_screen(u for _s, u in conn.updates))
+        self.assertNotIn("old 0", [m["text"] for m in store.messages()])
+
+    async def test_a_non_context_400_is_refused_without_condensing(self):
+        from harness.agent.models import ModelError
+
+        def refuse(stop):
+            raise ModelError("HTTP 400: unknown field in request")
+            yield
+
+        agent, model, conn, session_id, store = await self._seeded(
+            [refuse, [("text", "fine"), ("finish", "stop")]])
+        response = await agent.prompt(session_id, [TextContentBlock(type="text", text="go")])
+        self.assertEqual(response.stop_reason, "refusal")
+        self.assertIn("HTTP 400", response.field_meta["error"])
+        self.assertEqual(model.stream_calls, 1, "no retry after a non-context 400")
+        self.assertEqual(model.complete_calls, 0, "no condensation was attempted")
+        self.assertIn("old 0", [m["text"] for m in store.messages()], "history is untouched")
+
+    async def test_a_full_window_condenses_before_the_first_request(self):
+        # A tiny window makes fill_ratio pass FILL_CONDENSE on the stored turns alone.
+        agent, model, conn, session_id, store = await self._seeded(
+            [[("text", "fine"), ("finish", "stop")]], context_size=100)
+        for i in range(26):  # past the keep batch, so the proactive fold has room to work
+            store.add("user" if i % 2 == 0 else "bot", f"line {i}")
+        response = await agent.prompt(session_id, [TextContentBlock(type="text", text="go")])
+        self.assertEqual(response.stop_reason, "end_turn")
+        self.assertIn("fine", on_screen(u for _s, u in conn.updates))
+        self.assertEqual(model.order[0], "stream", "no model call ran before the first request")
+        self.assertEqual(model.stream_calls, 1, "only the post-fold request went out")
+        self.assertNotIn("old 0", [m["text"] for m in store.messages()],
+                         "condensation removed the oldest turns")
+
     async def test_the_same_call_three_times_inside_one_answer_still_runs_once(self):
         scripts = [[("tool_calls", [_call(i, n=1) for i in range(3)]), ("finish", "tool_calls")],
                    [("text", "fine"), ("finish", "stop")]]

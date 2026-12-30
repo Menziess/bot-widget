@@ -76,6 +76,21 @@ SKILL_ENDINGS = {"done": "Call this when the skill is finished and you have said
                  "not_for_me": "Call this, and say nothing else, when the user's message has nothing to do with this "
                                "skill's task."}
 _POINTER_TOOLS = {"computer_click", "computer_scroll", "computer_type", "computer_key", "computer_drag"}
+# One shared list: a 400/404/422 is worth a condense-and-retry only when it names the context or the
+# template; any other 400 is a refusal of the request itself, not of its size.
+_CONTEXT_MARKERS = ("context", "template", "exceed", "too long", "too large", "token limit",
+                    "context_size", "n_ctx", "maximum context")
+
+
+def _condense_worthy(error: Exception) -> bool:
+    """Whether a refused request is worth shortening the history and retrying once."""
+    text = str(error)
+    if text.startswith(("HTTP 429:", "HTTP 5")):
+        return True
+    if text.startswith(("HTTP 400:", "HTTP 404:", "HTTP 422:")):
+        low = text.lower()
+        return any(marker in low for marker in _CONTEXT_MARKERS)
+    return False
 
 
 def _acts_anywhere(name: str) -> bool:
@@ -746,6 +761,15 @@ class LeanAgent:
                                    first=answer.first, steps=0, last={}, usage=usage, messages=messages,
                                    first_action=0.0, route=self._route)
                 return PromptResponse(stop_reason="end_turn")
+            # Past FILL_CONDENSE the request would fail on size, so fold the oldest turns first,
+            # model-free: no summary call while the answer streams, and none before this request.
+            if context.fill_ratio(0, counted=False, store=store, bot=self.bot, model=self.model,
+                                  workspace=self._workspace) >= context.FILL_CONDENSE \
+                    and self._fold_oldest(store):
+                messages = context.build(store, self.bot, model=self.model, workspace=self._workspace,
+                                         tools=self.tools.specs(turn))
+                turn.budget_warning = store.get("warning")
+                digest = self._prompt_digest(messages)
             await self._usage(session_id, store)
             for _step in range(max_steps):
                 await self._drain_steers(session_id, store, messages)
@@ -760,8 +784,7 @@ class LeanAgent:
                                                            governor.nudged, required)
                 except ModelError as error:
                     # H8: the API refused the whole prompt: shorten the history and go on, once.
-                    refused = str(error).startswith(("HTTP 429:", "HTTP 400:", "HTTP 422:", "HTTP 5"))
-                    if retried or not refused or not await self._condense(store):
+                    if retried or not _condense_worthy(error) or not await self._condense(store):
                         raise
                     retried = True
                     messages = context.build(store, self.bot, model=self.model, workspace=self._workspace,
@@ -916,6 +939,31 @@ class LeanAgent:
             store.set_summary("\n".join(filter(None, (store.summary, summary.strip()))))
             # The mark counts stored messages from the oldest, so it moves down with the four that left.
             store.set("summary_upto", str(max(0, int(store.get("summary_upto") or 0) - 4)))
+        except Exception:
+            return False
+        return True
+
+    def _fold_oldest(self, store: SessionStore) -> bool:
+        """Fold the oldest four unfoldered turns without a model call: spill the text, mark the
+        fold, and delete them, so the next request starts lighter. False when the current
+        message would be among the four, or when there is nothing to fold."""
+        older_all = store.messages()
+        start = int(store.get("summary_upto") or 0)
+        asked = max((i for i, m in enumerate(older_all) if m["role"] in ("user", "notice")), default=0)
+        # Leave the keep batch alone: folding here would eat the turns the background summary
+        # would fold after the answer, and a short history is already hard-capped by build().
+        if asked < start + 4 or len(older_all) - 4 <= context.KEEP_TURNS * 2:
+            return False
+        older = older_all[start:start + 4]
+        if len(older) < 4:
+            return False
+        text = "\n".join(f"{m['role']}: {m['text']}" for m in older)
+        try:
+            self._deterministic_fold(store, older, start + 4, text)
+            store.db.execute("delete from messages where id in "
+                            "(select id from messages order by id limit 4 offset ?)", (start,))
+            store.db.commit()
+            store.set("summary_upto", str(start))
         except Exception:
             return False
         return True

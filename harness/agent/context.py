@@ -190,6 +190,8 @@ SUMMARY_AFTER = 40  # messages on disk; a second trigger for many short turns
 SUMMARY_BATCH = 10  # new messages a summary has to cover; a full window does not wait for them
 # Share of the context window. At or above this, the summary starts as soon as the answer is stored.
 FILL_SUMMARISE = 0.8
+# Past this fill, condense before the first request of a turn instead of sending and failing.
+FILL_CONDENSE = 0.95
 # Above this fill, build() first drops the lowest-scored memories instead of waiting for a summary.
 TRIM_FILL = 0.9
 # Seconds the next request waits for that compaction. Then it is sent, and the summary is stored
