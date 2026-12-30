@@ -208,6 +208,7 @@ PRE_FINISH_CHECKLIST = (
 TRIM_FILL = 0.9
 RESULT_KEEP = 6  # tool results from earlier turns offered to the next request
 RESULT_SHARE = 0.3  # of the room left after the pinned prefix; older results shrink to stubs beyond it
+CACHE_IDLE_SECONDS = 3900  # past the 5-minute cache lifetime; stubbing older results waits for this idle gap
 RESULT_STUB = 160  # characters of a shortened result
 RESULT_STUB_TOKENS = 100  # token budget for one earlier-result stub; short results keep their full text under it
 # Token share the tool schemas may take of the window; scales with the window like KEEP_TURNS.
@@ -863,6 +864,49 @@ def _append_pre_finish_checklist(messages: list[dict], store, fill_ratio_value: 
 
 
 
+def _last_usage_line(store):
+    """The last usage.jsonl line for *store*, or None when there is no usable one."""
+    import json
+    import os
+
+    folder = getattr(store, "folder", None)
+    if not folder:
+        return None
+    try:
+        with open(os.path.join(folder, "usage.jsonl")) as fh:
+            lines = [line for line in fh if line.strip()]
+    except (OSError, TypeError):
+        return None
+    if not lines:
+        return None
+    try:
+        return json.loads(lines[-1])
+    except ValueError:
+        return None
+
+
+def _cache_cold(store) -> bool:
+    """Whether stubbing older tool results is free: the cache already expired.
+
+    Idle past CACHE_IDLE_SECONDS since the store's last activity, or the previous
+    request's usage line shows a cache miss (cached_tokens 0). With no usage line
+    the cache is cold by definition, so the first build still stubs.
+    """
+    import time
+
+    try:
+        last = store.last_activity()
+        if last is not None and time.time() - last > CACHE_IDLE_SECONDS:
+            return True
+    except Exception:
+        pass  # a store without usable activity falls through to the usage line
+    usage = _last_usage_line(store)
+    if not isinstance(usage, dict):
+        return True
+    cached = usage.get("cached_tokens")
+    return not isinstance(cached, (int, float)) or cached <= 0
+
+
 def build(store, bot: str, model_window: int = 0, model=None, workspace: str | None = None,
           tools: list[dict] | None = None, cached: bool = True,
           fill_ratio_value: float | None = None) -> list[dict]:
@@ -898,10 +942,12 @@ def build(store, bot: str, model_window: int = 0, model=None, workspace: str | N
     # Batched: only when the consumed results exceed the RESULT_SHARE pool do
     # all older results flip together; below it every result stays verbatim.
     budget = _budget_chars(model_window)
+    stub_old = _cache_cold(store)  # while the cache is warm, stubbing would rewrite it for nothing
     try:
         share = _adaptive_result_share(
             model_window, fill_ratio_value if fill_ratio_value is not None else _last_fill(store))
-        store.stub_old_results(_adaptive_result_keep(model_window), threshold=int(budget * share))
+        store.stub_old_results(_adaptive_result_keep(model_window), threshold=int(budget * share),
+                               stub_older=stub_old)
     except Exception:
         pass  # a store without the table must not break the turn, as in add_tail
     names = _tool_names(tools)
@@ -931,7 +977,7 @@ def build(store, bot: str, model_window: int = 0, model=None, workspace: str | N
         # Before add_tail, so the reminder stays the last message.
         messages.append({"role": "user", "text": "Available tools: " + ", ".join(tail_names)})
     add_tail(store, messages, budget, model_window, model=model, fill_ratio_value=fill_ratio_value,
-             workspace=workspace)
+             workspace=workspace, stub_old=stub_old)
     _enforce_hard_cap(messages, tail_start, model_window, model, store)
     if names:
         # A build without tools (meter) must not clear the set: the next real build still
@@ -1131,7 +1177,8 @@ def fill_conversation(store, messages: list[dict], budget: int, model_window: in
 
 
 def _tool_result_pool(store, budget: int, result_keep: int, used: int,
-                     fill_ratio_value: float | None = None, model_window: int = 0) -> tuple[str, int]:
+                     fill_ratio_value: float | None = None, model_window: int = 0,
+                     stub_old: bool = True) -> tuple[str, int]:
     """The "Earlier tool results" block from stored tool results, shrunk to the pool.
 
     *used* is all text already in the request beyond the SYSTEM_TOKENS reserve
@@ -1163,7 +1210,7 @@ def _tool_result_pool(store, budget: int, result_keep: int, used: int,
     share = _adaptive_result_share(
         model_window, fill_ratio_value if fill_ratio_value is not None else _last_fill(store))
     pool = int(max(budget - used, 0) * share)
-    key = (budget, result_keep, used, share,
+    key = (budget, result_keep, used, share, stub_old,
            tuple((item.get("id"), item.get("name"), item.get("shown"), item.get("path"),
                   item.get("consumed", True)) for item in results))
     cached = _cached_block(store, "results", key)
@@ -1186,7 +1233,9 @@ def _tool_result_pool(store, budget: int, result_keep: int, used: int,
         elif (line := pointer(item)):
             lines.append(line)
     consumed = [item for item in newest_first if item.get("consumed", True)]
-    if sum(len(item["shown"]) for item in consumed) <= pool:
+    # While the cache is warm, older results stay verbatim: stubbing them would
+    # rewrite the cached bytes for no saving. Compaction handles the room.
+    if not stub_old or sum(len(item["shown"]) for item in consumed) <= pool:
         for item in consumed:
             # A row already stubbed by an earlier build stays a stub: _short_result
             # returns it unchanged, and re-wrapping it would change the bytes.
@@ -1288,7 +1337,8 @@ def _memory_block(store, ws_path: str, messages: list[dict], model_window: int =
 
 
 def add_tail(store, messages: list[dict], budget: int, model_window: int = 0, model=None,
-             fill_ratio_value: float | None = None, workspace: str | None = None) -> None:
+             fill_ratio_value: float | None = None, workspace: str | None = None,
+             stub_old: bool = True) -> None:
     """Append the per-request injected facts as one trailing system message.
 
     Everything before this is the stable prefix and carries cache: True; the ledger
@@ -1324,7 +1374,8 @@ def add_tail(store, messages: list[dict], budget: int, model_window: int = 0, mo
                 - SYSTEM_TOKENS * 4)
     used += len(runtime) + len(skill or "") + len(memory) + len(reminder or "")
     pool, _token_cost = _tool_result_pool(store, budget, _adaptive_result_keep(model_window),
-                                         used, fill_ratio_value, model_window=model_window)
+                                         used, fill_ratio_value, model_window=model_window,
+                                         stub_old=stub_old)
     if pool:
         sections.append(("Tool results", pool))
     if reminder:
