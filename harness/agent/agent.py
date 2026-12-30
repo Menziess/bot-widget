@@ -64,6 +64,7 @@ from harness.agent.workspace import (
 from harness.stream_text import fold_chunk, note_raw, silent_nudge
 
 MAX_STEPS = 200  # default for HARNESS_MAX_STEPS: a tool loop that never settles must still end the turn
+PLANNING_INTERVAL = 0  # default for HARNESS_PLANNING_INTERVAL: every N tool steps, record a one-line plan; 0 is off
 TOOL_WRITE_STUB = 120  # characters of a spilled tool result the session keeps at write time; the whole output stays in the spill file
 SEARCH_STEPS = 10  # default for HARNESS_SEARCH_STEPS: this many steps of only searches in a row end the turn; 0 is off
 OWN_ROOT = os.path.dirname(os.path.dirname(os.path.dirname(os.path.abspath(__file__))))  # the checkout this runs from
@@ -731,6 +732,8 @@ class LeanAgent:
         first_action = 0.0  # when the first tool call was decided, for the usage line
         last = {}
         max_steps = max(_env_int("HARNESS_MAX_STEPS", MAX_STEPS), 1)
+        planning_interval = _env_int("HARNESS_PLANNING_INTERVAL", PLANNING_INTERVAL)
+        tool_steps = 0  # steps that made a tool call; planning counts these, not nudge steps
         progress: list[list[str]] = []
         notice = ""
         retried = False
@@ -848,6 +851,10 @@ class LeanAgent:
                         have.add(cid)
                 if cancelled:
                     break
+                tool_steps += 1
+                if planning_interval > 0 and tool_steps % planning_interval == 0:
+                    await self._planning_checkpoint(store, messages, remaining=max_steps - steps,
+                                                     user_text=turn.user_text)
                 turn.tool_failed = bool(results) and all(str(result).startswith("The tool failed") for result in results)
                 verdict = _verdict(turn, governor, loop, step, results)
                 if verdict.action == "nudge":
@@ -921,6 +928,26 @@ class LeanAgent:
                           usage=usage, messages=messages, first_action=first_action, route=self._route,
                           replayed=replayed_total)
         return PromptResponse(stop_reason="cancelled" if cancelled else "end_turn")
+
+    async def _planning_checkpoint(self, store: SessionStore, messages: list, *, remaining: int,
+                                   user_text: str) -> None:
+        """Every planning_interval tool steps: ask for a one-line plan, store it, and tell the model
+        how many steps are left. A failed plan call still leaves the remaining-steps hint."""
+        plan = ""
+        try:
+            result = await asyncio.to_thread(
+                self.model.complete,
+                [{"role": "system", "content": "Write a one-line plan for the remaining work. One line only, no preamble."},
+                 {"role": "user", "content": f"Goal: {user_text}\nWhat remains, and the next step, in one line."}])
+            lines = (result or "").strip().splitlines()
+            plan = lines[0].strip() if lines else ""
+        except Exception:
+            plan = ""
+        if plan:
+            store.set("plan", plan)
+        messages.append({"role": "system",
+                        "content": f"Planning checkpoint: you have {remaining} steps remaining."
+                                   + (f" Plan: {plan}" if plan else "")})
 
     async def _condense(self, store: SessionStore, messages: list | None = None) -> bool:
         """Fold the oldest two turns (4 messages) into the summary and delete them. False when that is not possible:
