@@ -8,12 +8,36 @@ change what survives compaction without a rolling summary.
 
 import unittest
 
+from harness.agent import extract, memory
 from harness.agent.context import _build_background
 from harness.agent.extract import pick_lines
 
 
 def _pick(text, role="user", budget=4000):
     return pick_lines([{"role": role, "text": text}], budget)
+
+
+class SharedScoringTests(unittest.TestCase):
+    def test_memory_and_extract_share_one_scoring_function(self):
+        """Should be the same _score_tokens, so tuning it changes both at once."""
+        self.assertIs(memory._score_tokens, extract._score_tokens)
+
+    def test_same_scored_tokens_for_the_same_input(self):
+        """Should return the same scored tokens from both paths for one input."""
+        for text in ("Check DT-1234-ABC for me",
+                     "Remember the timeout is 30 seconds, ratio 1.5",
+                     "Hello world, how are you",
+                     "Pick number 5 please"):
+            with self.subTest(text=text):
+                self.assertEqual(memory._score_tokens(text), extract._score_tokens(text))
+        self.assertIn("DT-1234-ABC", extract._score_tokens("Check DT-1234-ABC for me"))
+        self.assertIn("1.5", extract._score_tokens("ratio is 1.5"))
+        self.assertNotIn("5", extract._score_tokens("Pick number 5 please"))
+
+    def test_pick_lines_keeps_lines_from_the_shared_tokens(self):
+        """Should keep a line whose scored tokens carry a caps or number signal."""
+        self.assertEqual(_pick("The count is 42", "bot"), ["The count is 42"])
+        self.assertEqual(_pick("The count is 7", "bot"), [])
 
 
 class PickLinesUserTests(unittest.TestCase):

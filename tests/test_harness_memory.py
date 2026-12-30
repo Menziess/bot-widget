@@ -16,7 +16,7 @@ import unittest
 from harness.agent import context
 from harness.agent.memory import (
     _overlap_score,
-    _tokenise,
+    _score_tokens,
     forget_memory,
     list_memories,
     memory_forget_tool,
@@ -36,16 +36,16 @@ from tests.fake_model import FakeModel
 
 
 class TokenHelpers(unittest.TestCase):
-    def test_tokenise_lowercases_and_keeps_two_char_plus(self):
-        tokens = _tokenise("the cat and the dog")
+    def test_score_tokens_lowercases_and_keeps_two_char_plus(self):
+        tokens = _score_tokens("the cat and the dog")
         self.assertIn("the", tokens)  # >= 2 chars, included
         self.assertIn("and", tokens)
         self.assertIn("cat", tokens)
         self.assertIn("dog", tokens)
         self.assertEqual(len(tokens), 4)
 
-    def test_tokenise_caps_like(self):
-        tokens = _tokenise("use API-KEY-01 and my-string")
+    def test_score_tokens_caps_like(self):
+        tokens = _score_tokens("use API-KEY-01 and my-string")
         self.assertIn("API-KEY-01", tokens)
         self.assertNotIn("my-string", tokens)  # not all-caps
 
