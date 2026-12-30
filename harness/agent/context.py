@@ -907,9 +907,23 @@ def _cache_cold(store) -> bool:
     return not isinstance(cached, (int, float)) or cached <= 0
 
 
+def snapshot_tool_results(store) -> list[dict]:
+    """A copy of the stored tool results as they stand now, for one turn's frozen tail.
+
+    Captured once at turn start; results produced during the turn are appended as
+    role=tool messages by the caller, never re-read into the frozen block, so a
+    rebuild mid-turn leaves every earlier byte in place. Eviction (stubbing,
+    dropping) happens on builds without a snapshot, i.e. between turns."""
+    try:
+        rows = store.tool_results(None)
+    except Exception:
+        return []
+    return [dict(row) for row in rows] if isinstance(rows, list) else []
+
+
 def build(store, bot: str, model_window: int = 0, model=None, workspace: str | None = None,
           tools: list[dict] | None = None, cached: bool = True,
-          fill_ratio_value: float | None = None) -> list[dict]:
+          fill_ratio_value: float | None = None, tail: list[dict] | None = None) -> list[dict]:
     """The messages to send: stable prefix, volatile runtime block, kept turns, then the per-turn tail.
 
     With ``cached`` (the default) the stable prefix carries ``cache: True`` and the volatile
@@ -943,13 +957,16 @@ def build(store, bot: str, model_window: int = 0, model=None, workspace: str | N
     # all older results flip together; below it every result stays verbatim.
     budget = _budget_chars(model_window)
     stub_old = _cache_cold(store)  # while the cache is warm, stubbing would rewrite it for nothing
-    try:
-        share = _adaptive_result_share(
-            model_window, fill_ratio_value if fill_ratio_value is not None else _last_fill(store))
-        store.stub_old_results(_adaptive_result_keep(model_window), threshold=int(budget * share),
-                               stub_older=stub_old)
-    except Exception:
-        pass  # a store without the table must not break the turn, as in add_tail
+    if tail is None:
+        # Eviction belongs between turns: a frozen tail must not mutate the store
+        # underneath the snapshot a rebuild is about to reuse.
+        try:
+            share = _adaptive_result_share(
+                model_window, fill_ratio_value if fill_ratio_value is not None else _last_fill(store))
+            store.stub_old_results(_adaptive_result_keep(model_window), threshold=int(budget * share),
+                                   stub_older=stub_old)
+        except Exception:
+            pass  # a store without the table must not break the turn, as in add_tail
     names = _tool_names(tools)
     previous = _previous_tool_names(store, bot)
     prefix_names = names if previous is None or previous == names else previous
@@ -963,12 +980,13 @@ def build(store, bot: str, model_window: int = 0, model=None, workspace: str | N
     # A tool result rides only while its turn is in the kept conversation: drop rows
     # older than the oldest message fill_conversation drew from. The spill files stay,
     # so a dropped row's full output is still readable by path.
-    try:
-        cutoff = store.oldest_message_ts(_adaptive_keep_turns(model_window) * 2)
-        if cutoff is not None:
-            store.drop_tool_results_before(cutoff)
-    except Exception:
-        pass  # a store without the table must not break the turn, as in add_tail
+    if tail is None:
+        try:
+            cutoff = store.oldest_message_ts(_adaptive_keep_turns(model_window) * 2)
+            if cutoff is not None:
+                store.drop_tool_results_before(cutoff)
+        except Exception:
+            pass  # a store without the table must not break the turn, as in add_tail
     if model is not None:
         _anchor_date(messages)
     _append_pre_finish_checklist(messages, store, fill_ratio_value)
@@ -977,7 +995,7 @@ def build(store, bot: str, model_window: int = 0, model=None, workspace: str | N
         # Before add_tail, so the reminder stays the last message.
         messages.append({"role": "user", "text": "Available tools: " + ", ".join(tail_names)})
     add_tail(store, messages, budget, model_window, model=model, fill_ratio_value=fill_ratio_value,
-             workspace=workspace, stub_old=stub_old)
+             workspace=workspace, stub_old=stub_old, tail=tail)
     _enforce_hard_cap(messages, tail_start, model_window, model, store)
     if names:
         # A build without tools (meter) must not clear the set: the next real build still
@@ -1178,7 +1196,7 @@ def fill_conversation(store, messages: list[dict], budget: int, model_window: in
 
 def _tool_result_pool(store, budget: int, result_keep: int, used: int,
                      fill_ratio_value: float | None = None, model_window: int = 0,
-                     stub_old: bool = True) -> tuple[str, int]:
+                     stub_old: bool = True, tail: list[dict] | None = None) -> tuple[str, int]:
     """The "Earlier tool results" block from stored tool results, shrunk to the pool.
 
     *used* is all text already in the request beyond the SYSTEM_TOKENS reserve
@@ -1201,10 +1219,13 @@ def _tool_result_pool(store, budget: int, result_keep: int, used: int,
     instead of vanishing: the full text stays in the store, so the model can
     fetch it on demand with read_file. A pointer is an index line, not result
     content, so it is not charged against the pool."""
-    try:
-        results = store.tool_results(None)
-    except Exception:
-        return "", 0  # a store without the table must not break the turn
+    if tail is not None:
+        results = tail  # frozen at turn start: mid-turn results stay out of this block
+    else:
+        try:
+            results = store.tool_results(None)
+        except Exception:
+            return "", 0  # a store without the table must not break the turn
     if not isinstance(results, list) or not results:
         return "", 0
     share = _adaptive_result_share(
@@ -1338,7 +1359,7 @@ def _memory_block(store, ws_path: str, messages: list[dict], model_window: int =
 
 def add_tail(store, messages: list[dict], budget: int, model_window: int = 0, model=None,
              fill_ratio_value: float | None = None, workspace: str | None = None,
-             stub_old: bool = True) -> None:
+             stub_old: bool = True, tail: list[dict] | None = None) -> None:
     """Append the per-request injected facts as one trailing system message.
 
     Everything before this is the stable prefix and carries cache: True; the ledger
@@ -1375,7 +1396,7 @@ def add_tail(store, messages: list[dict], budget: int, model_window: int = 0, mo
     used += len(runtime) + len(skill or "") + len(memory) + len(reminder or "")
     pool, _token_cost = _tool_result_pool(store, budget, _adaptive_result_keep(model_window),
                                          used, fill_ratio_value, model_window=model_window,
-                                         stub_old=stub_old)
+                                         stub_old=stub_old, tail=tail)
     if pool:
         sections.append(("Tool results", pool))
     if reminder:

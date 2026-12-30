@@ -796,6 +796,10 @@ class LeanAgent:
                 self._checked = True
             messages = context.build(store, self.bot, model=self.model, workspace=self._workspace,
                                      tools=self.tools.specs(turn))
+            # Freeze the older-result tail for this turn: rebuilds below reuse this
+            # snapshot, so tool results landing mid-turn only append as role=tool
+            # messages and never shift the bytes before them.
+            tail = context.snapshot_tool_results(store)
             if wake_note:
                 messages.append({"role": "user", "content": wake_note})
             turn.budget_warning = store.get("warning")
@@ -816,7 +820,7 @@ class LeanAgent:
                                   workspace=self._workspace) >= context.FILL_CONDENSE \
                     and self._fold_oldest(store):
                 messages = context.build(store, self.bot, model=self.model, workspace=self._workspace,
-                                         tools=self.tools.specs(turn))
+                                         tools=self.tools.specs(turn), tail=tail)
                 if wake_note:
                     messages.append({"role": "user", "content": wake_note})
                 turn.budget_warning = store.get("warning")
@@ -847,7 +851,7 @@ class LeanAgent:
                         raise
                     retried = True
                     messages = context.build(store, self.bot, model=self.model, workspace=self._workspace,
-                                            tools=self.tools.specs(turn))
+                                            tools=self.tools.specs(turn), tail=tail)
                     turn.budget_warning = store.get("warning")
                     digest = self._prompt_digest(messages)
                     continue
