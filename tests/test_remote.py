@@ -30,6 +30,47 @@ class FakeLink:
         return ""
 
 
+class BusyLink(FakeLink):
+    """A link with a turn running: a plain send is rejected, steering is taken."""
+
+    def __init__(self):
+        super().__init__()
+        self.steered = []
+
+    def send(self, text, wake=False):
+        return False, "still answering the last message"
+
+    def steer(self, text, wake=False):
+        self.steered.append((text, wake))
+        self.messages.append({"role": "user", "text": text, "wake": wake})
+        return True, ""
+
+
+class StoppedLink(BusyLink):
+    def steer(self, text, wake=False):
+        return False, "still answering the last message"
+
+
+class PlainLink:
+    """A non-ACP link: no steer, and send takes no wake flag."""
+
+    def __init__(self):
+        self.messages = []
+
+    def send(self, text):
+        self.messages.append({"role": "user", "text": text})
+        return True, ""
+
+    def chat(self):
+        return {"messages": list(self.messages), "activity": "", "failed": "", "approvals": []}
+
+    def active(self):
+        return False
+
+    def note(self):
+        return ""
+
+
 class FakeStopSignal:
     def __init__(self):
         self.emitted = 0
@@ -76,6 +117,45 @@ class RemoteTest(unittest.TestCase):
                 self.assertTrue(link.messages[0]["wake"])
                 self.assertTrue(remote._call("send", {"bot": "acp:x", "text": "hi"})["ok"])
                 self.assertFalse(link.messages[1]["wake"])
+            finally:
+                server.shutdown()
+                server.server_close()
+
+    def test_a_post_while_a_turn_runs_steers_instead_of_409(self):
+        link = BusyLink()
+        faces = SimpleNamespace(faces={"acp:x": SimpleNamespace(link=link)})
+        with tempfile.TemporaryDirectory() as folder, mock.patch.object(remote, "INFO", os.path.join(folder, "i")):
+            server = remote.serve(faces)
+            try:
+                result = remote._call("send", {"bot": "acp:x", "text": "steer me", "wake": True})
+                self.assertTrue(result["ok"], result)
+                self.assertEqual(link.steered, [("steer me", True)])
+                self.assertEqual(remote._call("acp:x")["messages"][0]["text"], "steer me")
+            finally:
+                server.shutdown()
+                server.server_close()
+
+    def test_a_post_to_a_stopped_agent_still_gets_409(self):
+        link = StoppedLink()
+        faces = SimpleNamespace(faces={"acp:x": SimpleNamespace(link=link)})
+        with tempfile.TemporaryDirectory() as folder, mock.patch.object(remote, "INFO", os.path.join(folder, "i")):
+            server = remote.serve(faces)
+            try:
+                result = remote._call("send", {"bot": "acp:x", "text": "too late"})
+                self.assertFalse(result["ok"])
+                self.assertIn("still answering", result["error"])
+            finally:
+                server.shutdown()
+                server.server_close()
+
+    def test_a_link_without_steer_falls_back_to_send(self):
+        link = PlainLink()
+        faces = SimpleNamespace(faces={"plain:x": SimpleNamespace(link=link)})
+        with tempfile.TemporaryDirectory() as folder, mock.patch.object(remote, "INFO", os.path.join(folder, "i")):
+            server = remote.serve(faces)
+            try:
+                self.assertTrue(remote._call("send", {"bot": "plain:x", "text": "hi", "wake": True})["ok"])
+                self.assertEqual(link.messages[0]["text"], "hi")
             finally:
                 server.shutdown()
                 server.server_close()
