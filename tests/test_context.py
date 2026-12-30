@@ -6,9 +6,10 @@ import tempfile
 import unittest
 from unittest import mock
 
-from harness.agent import context
+from harness.agent import context, spill
 from harness.agent.models import coalesce_system_messages
 from harness.agent.store import SessionStore
+from harness.agent.workspace import _ws_read
 
 
 class _LocalModel:
@@ -305,6 +306,55 @@ class ResultStubThroughBuild(unittest.TestCase):
         stub = self.store.tool_results(None)[0]["shown"]
         self.assertIn(first, stub)
         self.assertLessEqual(context.estimate(stub), context.RESULT_STUB_TOKENS)
+
+
+class StaleToolResultsDropped(unittest.TestCase):
+    """build() deletes tool_results rows older than the oldest message of the kept
+    conversation, so a result rides only while its turn is in view. The spill file
+    stays as the fallback for a dropped row's full output."""
+
+    def setUp(self):
+        self.dir = tempfile.mkdtemp()
+        self.addCleanup(shutil.rmtree, self.dir, True)
+        self.store = SessionStore(self.dir)
+        self.addCleanup(self.store.close)
+
+    def _turn(self, n):
+        # A turn as the agent stores it: the user message, then the tool result, then the answer.
+        self.store.add("user", f"question {n}")
+        self.store.add_tool_result(f"tool{n}", f"RESULT-{n}", f"RESULT-{n}")
+        self.store.add("bot", f"answer {n}")
+
+    def test_oldest_result_is_gone_after_the_third_turn(self):
+        """Should drop turn 1's result once the kept window (2 turns at this window)
+        no longer holds turn 1, and keep the results of turns still in view."""
+        for n in (1, 2, 3):
+            self._turn(n)
+        built = context.build(self.store, "Ada", model_window=1024)
+        text = "\n".join(message["content"] for message in built)
+        self.assertNotIn("RESULT-1", text)
+        self.assertEqual([row["name"] for row in self.store.tool_results(None)],
+                          ["tool2", "tool3"], "the row itself is deleted, not only hidden")
+
+    def test_a_dropped_rows_spill_file_still_resolves_with_read_file(self):
+        """Should keep the spill file on disk when its tool_results row is dropped."""
+        os.environ["HARNESS_SPILL_DIR"] = self.dir
+        self.addCleanup(os.environ.pop, "HARNESS_SPILL_DIR", None)
+        os.environ["HARNESS_TOOL_OUTPUT_LIMIT"] = "1000"
+        self.addCleanup(os.environ.pop, "HARNESS_TOOL_OUTPUT_LIMIT", None)
+        ws = os.path.realpath(tempfile.mkdtemp())
+        self.addCleanup(shutil.rmtree, ws, True)
+        shown, path = spill.spill("\n".join(f"line {i}" for i in range(1, 200)), "shell")
+        self.assertTrue(path)
+        self.store.add("user", "question 1")
+        self.store.add_tool_result("shell", shown, shown, path)
+        self.store.add("bot", "answer 1")
+        self._turn(2)
+        self._turn(3)
+        context.build(self.store, "Ada", model_window=1024)
+        self.assertNotIn("shell", [row["name"] for row in self.store.tool_results(None)])
+        self.assertTrue(os.path.exists(path), "dropping the row must not delete the spill file")
+        self.assertEqual(_ws_read(ws, path, 5, 2), "line 5\nline 6\n")
 
 
 if __name__ == "__main__":

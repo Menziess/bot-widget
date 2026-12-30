@@ -190,6 +190,25 @@ class SessionStore:
                 for role, text, calls, call_id in rows]
 
     @_locked
+    def oldest_message_ts(self, limit: int | None = None) -> float | None:
+        """Timestamp of the oldest of the newest *limit* messages, or of the oldest overall when
+        *limit* is None. None when there are no messages."""
+        if limit:
+            rows = self.db.execute("select ts from messages order by id desc limit ?",
+                                   (limit,)).fetchall()
+        else:
+            rows = self.db.execute("select ts from messages order by id").fetchall()
+        return rows[-1][0] if rows else None
+
+    @_locked
+    def drop_tool_results_before(self, cutoff: float) -> int:
+        """Delete tool results older than *cutoff* (a message timestamp). The spill files stay
+        on disk, so a dropped row's full output is still readable by path."""
+        cursor = self.db.execute("delete from tool_results where ts < ?", (cutoff,))
+        self.db.commit()
+        return cursor.rowcount
+
+    @_locked
     def reset(self) -> None:
         """Start over: a skill's session is made new for every run."""
         context.reset_tool_names(self)
