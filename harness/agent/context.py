@@ -586,6 +586,7 @@ def reset_tool_names(store, bot: str | None = None) -> None:
     try:
         per_bot = _LAST_TOOL_NAMES.get(store)
         _LAST_BLOCKS.pop(store, None)  # the recomputed blocks must be rebuilt from the reset store
+        _BACKGROUND_CACHE.pop(store, None)  # the background extract must be rebuilt from the reset store
     except TypeError:
         return
     if not per_bot:
@@ -603,6 +604,35 @@ def reset_tool_names(store, bot: str | None = None) -> None:
 # them, so the cacheable prefix cannot move when nothing in it changed. Keyed by the store
 # object like _LAST_TOOL_NAMES, so a new store object never inherits another session's block.
 _LAST_BLOCKS: weakref.WeakKeyDictionary = weakref.WeakKeyDictionary()
+
+# Background extract, per store: (oldest identity, budget, keep_turns, covered count, rendered text).
+# The oldest identity is the folded_upto index plus the oldest message's role and text, so a
+# deletion that shifts the list rebuilds instead of reusing lines for other messages. A build
+# whose older set only grows by messages at its end extracts just those, reusing the cached
+# lines; a summary landing drops the entry, as the extract then leaves the prefix.
+_BACKGROUND_CACHE: weakref.WeakKeyDictionary = weakref.WeakKeyDictionary()
+
+
+def _background_entry(store):
+    """The cached background extract for *store*, or None."""
+    try:
+        return _BACKGROUND_CACHE.get(store)
+    except TypeError:  # a store that cannot be weakly referenced remembers nothing
+        return None
+
+
+def _remember_background(store, oldest, budget: int, keep_turns: int, covered: int, text: str) -> None:
+    try:
+        _BACKGROUND_CACHE[store] = (oldest, budget, keep_turns, covered, text)
+    except TypeError:  # as above: no previous block, so the next build recomputes it
+        pass
+
+
+def _drop_background(store) -> None:
+    try:
+        _BACKGROUND_CACHE.pop(store, None)
+    except TypeError:
+        pass
 
 
 def _cached_block(store, kind: str, key) -> str | None:
@@ -952,14 +982,33 @@ def build_prefix(store, bot: str, model=None, workspace: str | None = None,
     folded_upto = int(store.get("summary_upto") or 0)
     older = all_messages[folded_upto:cutoff] if cutoff > folded_upto else []
 
+    if store.summary:
+        _drop_background(store)  # a summary landed: the extract leaves the prefix
     if older and not store.summary:
         budget = min(4000, max(500, _budget_chars(model_window) // 4))
-        key = (budget, tuple((m["role"], m["text"]) for m in older))
-        extract = _cached_block(store, "background", key)
+        oldest = (folded_upto, older[0].get("role"), older[0].get("text"))
+        entry = _background_entry(store)
+        extract = None
+        if entry and entry[0] == oldest and entry[1] == budget and entry[2] == keep_turns:
+            if entry[3] == len(older):
+                extract = entry[4]
+            elif entry[3] < len(older):
+                # Only the newly-older messages need extracting; the cached lines stay.
+                # The remaining budget is taken from the cached text length, which
+                # overstates the kept lines by their separators, so it errs on the safe side.
+                remaining = budget - (len(entry[4]) - len(_BACKGROUND_PREFIX) - len(_BACKGROUND_SUFFIX))
+                delta = _build_background(older[entry[3]:], budget=remaining) if remaining > 0 else ""
+                if delta and delta != _BACKGROUND_PREFIX + "\n" + _BACKGROUND_SUFFIX:
+                    inner = delta[len(_BACKGROUND_PREFIX) + 1:len(delta) - len(_BACKGROUND_SUFFIX) - 1]
+                    extract = entry[4][:-len(_BACKGROUND_SUFFIX)] + inner + "\n" + _BACKGROUND_SUFFIX
+                else:
+                    extract = entry[4]
+                if extract:
+                    _remember_background(store, oldest, budget, keep_turns, len(older), extract)
         if extract is None:
             extract = _build_background(older, budget=budget)
             if extract:
-                _remember_block(store, "background", key, extract)
+                _remember_background(store, oldest, budget, keep_turns, len(older), extract)
         if extract:
             _push(extract)
 
