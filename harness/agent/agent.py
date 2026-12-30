@@ -1435,7 +1435,39 @@ class LeanAgent:
         self.tools.mark_used(name)
         if name == "read_file":
             read_stub.remember(store, read_stub.read_key(name, arguments), result)
+        if name in ("read_file", "search"):
+            self._remember_last_read(store, name, arguments, result)
         return shown
+
+    def _remember_last_read(self, store: SessionStore, name: str, arguments: dict, result: str) -> None:
+        """Record the path a successful read or search touched, for re-injection after a summary.
+
+        A read_file names its file; a search names the first file it matched, from its
+        `file:line:` rows. A search with no match records nothing, so the previous read stays."""
+        import re
+
+        path = ""
+        if name == "read_file":
+            path = str(arguments.get("path") or "")
+        else:
+            for line in str(result or "").splitlines():
+                match = re.match(r"^(.+?):\d+:", line)
+                if match:
+                    path = match.group(1)
+                    break
+        if not path:
+            return
+        candidate = os.path.expanduser(path)
+        if not os.path.isabs(candidate):
+            workspace = getattr(self.tools, "workspace", "") or ""
+            if workspace and os.path.isfile(os.path.join(workspace, candidate)):
+                candidate = os.path.join(workspace, candidate)
+            else:
+                candidate = os.path.realpath(candidate)
+        try:
+            store.set("last_read", os.path.realpath(candidate))
+        except Exception:
+            pass  # tracking the last read must never break the turn that did it
 
     async def _run_tool(self, session_id: str, tool: Tool, arguments: dict):
         """The tool runs in a thread of its own so the loop can hear a cancel while it works. A cancel gives up the
