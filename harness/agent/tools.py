@@ -164,17 +164,16 @@ class Tool:
     """
 
     def __init__(self, name: str, description: str, parameters: dict, run, writes: bool = False,
-                 short_description: str = "", defer_loading: bool = False):
+                 defer_loading: bool = False):
         self.name = name
         self.description = description
         self.parameters = parameters
         self.run = run
         self.writes = writes
-        self.short_description = short_description or description
         self.defer_loading = defer_loading
 
     def spec(self) -> dict:
-        function = {"name": self.name, "description": self.short_description,
+        function = {"name": self.name, "description": self.description,
                     "parameters": self.parameters}
         if self.defer_loading:
             function["defer_loading"] = True
@@ -509,62 +508,46 @@ def _computer_tools() -> list[Tool]:
     point = {"x": {"type": "integer"}, "y": {"type": "integer"}}
     target = {"app": {"type": "string", "description": "The app it is meant for; refused when another is in front."}}
     return [
-        Tool("computer_click", "Click at a screen position. Needs Accept. One click only.",
+        Tool("computer_click", "Click at a screen position. Needs Accept.",
              {"type": "object", "properties": {**point, "button": {"type": "string"}, **target},
               "required": ["x", "y", "app"]},
-             _computer("click"), writes=True,
-             short_description="Click at a screen position. Needs Accept."),
-        Tool("computer_scroll", "Scroll by a number of steps. Needs Accept.",
+             _computer("click"), writes=True),
+        Tool("computer_scroll", "Scroll by dx, dy steps. Needs Accept.",
              {"type": "object", "properties": {"dx": {"type": "integer"}, "dy": {"type": "integer"}},
               "required": ["dx", "dy"]},
-             _computer("scroll"), writes=True,
-             short_description="Scroll by dx, dy steps. Needs Accept."),
-        Tool("computer_type", "Type text at the focus. Needs Accept. Does not press Enter.",
+             _computer("scroll"), writes=True),
+        Tool("computer_type", "Type text at the current focus. Needs Accept.",
              {"type": "object", "properties": {"text": {"type": "string"}, **target}, "required": ["text", "app"]},
-             _computer("type_text"), writes=True,
-             short_description="Type text at the current focus. Needs Accept."),
-        Tool("computer_key", "Press a key combination such as ctrl+a. Needs Accept.",
+             _computer("type_text"), writes=True),
+        Tool("computer_key", "Press a key combination like ctrl+a. Needs Accept.",
              {"type": "object", "properties": {"combo": {"type": "string"}, **target}, "required": ["combo", "app"]},
-             _computer("key"), writes=True,
-             short_description="Press a key combination like ctrl+a. Needs Accept."),
-        Tool("computer_drag", "Drag from one point to another. Needs Accept.",
+             _computer("key"), writes=True),
+        Tool("computer_drag", "Drag from (x,y) to (to_x,to_y). Needs Accept.",
              {"type": "object", "properties": {**point, "to_x": {"type": "integer"}, "to_y": {"type": "integer"}, **target},
               "required": ["x", "y", "to_x", "to_y", "app"]},
-             _computer("drag"), writes=True,
-             short_description="Drag from (x,y) to (to_x,to_y). Needs Accept."),
-        Tool("computer_press", "macOS only. Press a button, checkbox, link or menu button of an app by its name as the "
-             "accessibility tool lists it with app set, or put value into a text field. Prefer this over "
-             "computer_click and computer_key: no guessed coordinates, and the user can keep working. Give every "
-             "control to press in names, in order, in one call. The answer shows the window's text, top to bottom. "
-             "Needs Accept.",
+             _computer("drag"), writes=True),
+        Tool("computer_press", "Press controls by name, in order, or set a text field. macOS. Needs Accept.",
              {"type": "object", "properties": {"app": {"type": "string"},
                                                "names": {"type": "array", "items": {"type": "string"}},
                                                "role": {"type": "string"}, "value": {"type": "string"}},
               "required": ["app", "names"]},
-             _computer("press"), writes=True,
-             short_description="Press controls by name, in order, or set a text field. macOS. Needs Accept."),
-        Tool("computer_open", "macOS only. Start an app by name, or open a file in it (path). Needs Accept.",
+             _computer("press"), writes=True),
+        Tool("computer_open", "Open an app, or a file in an app. macOS. Needs Accept.",
              {"type": "object", "properties": {"app": {"type": "string"}, "path": {"type": "string"}},
               "required": ["app"]},
-             _computer("open_app"), writes=True,
-             short_description="Open an app, or a file in an app. macOS. Needs Accept."),
-        Tool("computer_menu", "macOS only. Pick a menu item of an app by its path in the menu bar, such as "
-             "File > Save As... Needs Accept.",
+             _computer("open_app"), writes=True),
+        Tool("computer_menu", "Pick a menu item by path, like File > Save. macOS. Needs Accept.",
              {"type": "object", "properties": {"app": {"type": "string"}, "path": {"type": "string"}},
               "required": ["app", "path"]},
-             _computer("menu"), writes=True,
-             short_description="Pick a menu item by path, like File > Save. macOS. Needs Accept."),
-        Tool("computer_window", "Change the window of an app (name as accessibility lists it): state move puts it at "
-             "x, y and gives it a size when width and height are set; minimize, restore (un-minimize), maximize and raise "
-             "(bring it and its app to the front). Moving it off screen is not minimizing. Needs Accept.",
+             _computer("menu"), writes=True),
+        Tool("computer_window", "Move, minimize, restore, or maximize an app window. Needs Accept.",
              {"type": "object", "properties": {"app": {"type": "string"}, **point, "width": {"type": "integer"},
                                                "height": {"type": "integer"},
                                                "state": {"type": "string",
                                                          "enum": ["move", "minimize", "restore", "maximize", "raise"]}},
               "required": ["app", "state"]},
              lambda arguments: _computer("move_app_window" if arguments.get("state") == "move" else "window_state")(
-                 arguments), writes=True,
-             short_description="Move, minimize, restore, or maximize an app window. Needs Accept."),
+                 arguments), writes=True),
     ]
 
 
@@ -579,11 +562,10 @@ def _ask_bot(bot: str, text: str) -> str:
 def _offer_ask_bot(tool: Tool) -> bool:
     """Point ask_bot at the bots that exist right now. False hides it: the description would be a lie."""
     from botwidget.gbot_reply import ask_wording
-    description, short, _line = ask_wording()
-    if not description:
+    short, _line = ask_wording()
+    if not short:
         return False
-    tool.description = description
-    tool.short_description = short
+    tool.description = short
     return True
 
 
@@ -591,87 +573,48 @@ def builtins() -> list[Tool]:
     return [
         Tool("read_file", "Read a text file. Read-only.", {
             "type": "object", "properties": {"path": {"type": "string"}}, "required": ["path"]},
-            lambda arguments: read_file(arguments["path"]),
-            short_description="Read a text file. Read-only."),
-        Tool("list_dir", "List the names in a directory. Read-only.", {
+            lambda arguments: read_file(arguments["path"])),
+        Tool("list_dir", "List directory names. Read-only.", {
             "type": "object", "properties": {"path": {"type": "string"}}},
-            lambda arguments: list_dir(arguments.get("path", ".")),
-            short_description="List directory names. Read-only."),
-        Tool("write_file", "Write a text file exactly as given: end content with a newline if the file should end with one. "
-        "Needs the user's permission.", {
+            lambda arguments: list_dir(arguments.get("path", "."))),
+        Tool("write_file", "Write a text file anywhere. Needs permission.", {
             "type": "object", "properties": {"path": {"type": "string"}, "content": {"type": "string"}},
             "required": ["path", "content"]},
-            lambda arguments: write_file(arguments["path"], arguments["content"]), writes=True,
-            short_description="Write a text file anywhere. Needs permission."),
-        Tool("delete_file", "Delete one file. It moves to a trash folder, so it can be restored. Needs the user's "
-             "permission.", {
+            lambda arguments: write_file(arguments["path"], arguments["content"]), writes=True),
+        Tool("delete_file", "Delete a file to trash. Needs permission.", {
             "type": "object", "properties": {"path": {"type": "string"}}, "required": ["path"]},
-            lambda arguments: trash_file(_path(arguments["path"])), writes=True,
-            short_description="Delete a file to trash. Needs permission."),
-        Tool("vault_list",
-             "List the secrets the user stored, as id and the variable that stands for it. Read-only, no values. Use a "
-             "variable in a shell command, for example curl -H \"Authorization: Bearer " + variable("VAULT_GITHUB_TOKEN") + "\" ...; "
-             "the user is asked each time, and you never see the value.",
+            lambda arguments: trash_file(_path(arguments["path"])), writes=True),
+        Tool("vault_list", "List stored secret IDs and variable names. Read-only.",
              {"type": "object", "properties": {}},
-             lambda _arguments: vault_text(),
-             short_description="List stored secret IDs and variable names. Read-only."),
-        Tool("accessibility",
-             "Call this when the user asks which applications are open, or says to use the accessibility tool. "
-             "Read-only. Lists application names from AT-SPI (Linux) or AX (macOS, with windows); Windows is not "
-             "implemented. query is an optional substring. On macOS, app (a name from the list) lists the controls of "
-             "that app's front window instead: role, name, value and place, so computer_press can press one by name, plus lines of text such as a calculator's display (AXStaticText). "
-             "Never invent names.",
+             lambda _arguments: vault_text()),
+        Tool("accessibility", "List open apps, or with app the controls of its front window. Read-only.",
              {"type": "object", "properties": {"query": {"type": "string"}, "app": {"type": "string"}}},
-             lambda arguments: accessibility_text(str(arguments.get("query") or ""), str(arguments.get("app") or "")),
-             short_description="List open apps, or with app the controls of its front window. Read-only."),
+             lambda arguments: accessibility_text(str(arguments.get("query") or ""), str(arguments.get("app") or ""))),
         *_computer_tools(),
-        Tool("browser_tabs",
-             "List the tabs in the user's Chrome. When none is running, start the normal Chrome (default profile, "
-             "no extra flags) and then list the tabs. Read-only. To click, fill in a form, scroll or go to an "
-             "address in a tab, use browser_act.",
+        Tool("browser_tabs", "List Chrome tabs, starting the normal Chrome when none is running. Read-only.",
              {"type": "object", "properties": {}},
-             lambda _arguments: browser_tabs(),
-             short_description="List Chrome tabs, starting the normal Chrome when none is running. Read-only."),
-        Tool("browser_read",
-             "Read the visible text of one open Chrome tab. Starts the normal Chrome when none is running. "
-             "Read-only. Pass part of the tab title, or omit it for the first tab. Empty text can mean the "
-             "page's script crashed: then use browser_errors.",
+             lambda _arguments: browser_tabs()),
+        Tool("browser_read", "Read one Chrome tab, starting the normal Chrome when none is running. Read-only.",
              {"type": "object", "properties": {"title": {"type": "string"}}},
-             lambda arguments: browser_read(str(arguments.get("title") or "")),
-             short_description="Read one Chrome tab, starting the normal Chrome when none is running. Read-only."),
-        Tool("browser_errors",
-             "Reload an open Chrome tab and report its console errors. Use when browser_read came back empty "
-             "and the page may not have rendered: an HTTP 200 alone does not prove the page works.",
+             lambda arguments: browser_read(str(arguments.get("title") or ""))),
+        Tool("browser_errors", "Reload a Chrome tab and report its console errors.",
              {"type": "object", "properties": {"title": {"type": "string"}}},
-             lambda arguments: browser_errors(str(arguments.get("title") or "")),
-             short_description="Reload a Chrome tab and report its console errors."),
-        Tool("browser_measure",
-             "Measure the rendered rect and computed style of one element (CSS selector) in an open Chrome tab. "
-             "Use to verify a visual fix — position, visibility, layout — after the change: syntax checks, tests "
-             "and restarts do not show where an element actually landed. Read-only.",
+             lambda arguments: browser_errors(str(arguments.get("title") or ""))),
+        Tool("browser_measure", "Measure one element's rendered rect and computed style.",
              {"type": "object", "properties": {"selector": {"type": "string"}, "title": {"type": "string"}}},
-             lambda arguments: browser_measure(str(arguments.get("selector") or ""), str(arguments.get("title") or "")),
-             short_description="Measure one element's rendered rect and computed style."),
-        Tool("browser_act",
-             "Do one thing in an open Chrome tab, as the user would: action click (text = the visible text of a link "
-             "or button), fill (text = the label or placeholder of the field, value = what to put in it; never a "
-             "password), scroll (dy pixels, default 600) or goto (url, http or https). title picks the tab by part of "
-             "its title; omit it for the first tab. Read the tab first with browser_read so the text is exact. "
-             "Needs Accept.",
+             lambda arguments: browser_measure(str(arguments.get("selector") or ""), str(arguments.get("title") or ""))),
+        Tool("browser_act", "Click, fill, scroll or go to an address in a Chrome tab. Needs Accept.",
              {"type": "object", "properties": {"action": {"type": "string", "enum": ["click", "fill", "scroll", "goto"]},
                                                "title": {"type": "string"}, "text": {"type": "string"},
                                                "value": {"type": "string"}, "url": {"type": "string"},
                                                "dy": {"type": "integer"}},
               "required": ["action"]},
-             browser_act, writes=True,
-             short_description="Click, fill, scroll or go to an address in a Chrome tab. Needs Accept."),
-        Tool("ask_bot",
-             "Ask another bot by name. The reply comes back into this chat. Needs the user's permission.",
+             browser_act, writes=True),
+        Tool("ask_bot", "Ask another bot. The reply arrives in this chat. Needs permission.",
              {"type": "object", "properties": {"bot": {"type": "string"}, "text": {"type": "string"}},
               "required": ["bot", "text"]},
              lambda arguments: _ask_bot(str(arguments.get("bot") or ""), str(arguments.get("text") or "")),
-             writes=True,
-             short_description="Ask another bot. The reply arrives in this chat. Needs permission."),
+             writes=True),
     ]
 
 
@@ -714,14 +657,11 @@ class Tools:
         if defer_tools:
             self.add(Tool(
                 "ToolSearch",
-                "Search the deferred tools by name or words. Deferred tools are sent as names only, with no "
-                "parameters, until this loads their full schemas for the next request. Call it before using a "
-                "deferred tool; the answer lists every match and its one-line description.",
+                "Search deferred tools by name or words; loads their full schemas.",
                 {"type": "object", "properties": {"query": {"type": "string",
                                                             "description": "Tool name or words to match, e.g. git or browser."}},
                  "required": ["query"]},
-                self._tool_search,
-                short_description="Search deferred tools by name or words; loads their full schemas."))
+                self._tool_search))
 
     def _is_deferred(self, name: str, tool: Tool | None = None) -> bool:
         """Whether a tool is sent as a name-only stub while defer_tools is on."""
@@ -737,14 +677,14 @@ class Tools:
             if name == "ToolSearch" or name in _CORE or name in _SHARED or not self._is_deferred(name):
                 continue
             if not query or query in name.lower() or words & _words(name) \
-                    or query in self.tools[name].short_description.lower():
+                    or query in self.tools[name].description.lower():
                 matches.append(name)
         if not matches:
             return f"No deferred tool matches '{query}'."
         self._loaded.update(matches)
         self._specs = None  # the next request carries the promoted full specs
         return "Full schemas loaded for the next request:\n" + "\n".join(
-            f"- {name}: {self.tools[name].short_description}" for name in matches)
+            f"- {name}: {self.tools[name].description}" for name in matches)
 
     def _add_workspace_tools(self) -> None:
         """Add workspace-scoped tools if a workspace is set; they override the builtins."""
@@ -769,9 +709,7 @@ class Tools:
         if self.mcp_command and not self._discovered and "list_tools" not in self.tools:
             self.add(Tool(
                 "list_tools",
-                "More tools than the ones listed here exist on an MCP server, and they are not shown until you ask. "
-                "Call this when the task needs a capability the listed tools lack, or before you work around it with shell. "
-                "It connects that server and lists what it publishes, with what each tool does.",
+                "List the MCP server's tools, with what each does.",
                 {"type": "object", "properties": {}},
                 self._list_mcp_tools))
 

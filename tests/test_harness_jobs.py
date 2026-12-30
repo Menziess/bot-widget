@@ -610,7 +610,7 @@ class AgentJobs(unittest.IsolatedAsyncioTestCase):
         self.assertIn("shell_background", model.tool_names)
         self.assertIn("jobs", model.tool_names)
         self.assertIn("job_cancel", model.tool_names)
-        self.assertIn("Same permission", model.specs)
+        self.assertIn("Start a shell command in the background", model.specs)
         self.assertIn("Background shell", model.seen[0])
         self.assertIn("longer than a minute", model.seen[0], "the bot is told when to use it")
 

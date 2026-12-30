@@ -477,7 +477,7 @@ class LeanAgent:
                 return approvals.recent()
             if topic == "bot":
                 workspace = self._workspace_for(self._tool_session) or "none"
-                lines = [f"- {name}{' (asks first)' if tool.writes else ''}: {tool.short_description.split('. ')[0].rstrip('.')}"
+                lines = [f"- {name}{' (asks first)' if tool.writes else ''}: {tool.description.split('. ')[0].rstrip('.')}"
                          for name, tool in sorted(self.tools.tools.items())]
                 return (f"{self.bot}, running on {platform.system()} {platform.release()}. Workspace (relative paths and search start here): {workspace}. "
                         "What I can do, one tool per line:\n" + "\n".join(lines))
@@ -494,28 +494,19 @@ class LeanAgent:
             return {"type": "string", "description": what}
 
         return [
-            Tool("about_me", "Look up how this widget and I are set up, one topic at a time. Call it with no topic "
-                 "for the list of topics. Topic bot lists tools; topic commands lists slash commands, not tools.",
+            Tool("about_me", "Look up widget setup by topic. Commands are slash commands, not tools.",
                  {"type": "object", "properties": {"topic": string("skills, bot, commands, settings or approvals"),
                                                    "key": string("for settings: one setting's name")}}, about),
-            Tool("run_skill", "Start a slash command or skill the user named, for example /settings or /parking. "
-                 "This is not the shell tool and does not run a shell command. Never start a command the user did not "
-                 "ask for. The user is asked first. about_me topic commands lists slash commands; tools are listed "
-                 "under about_me topic bot.",
+            Tool("run_skill", "Start a named slash command or skill. This is not the shell tool.",
                  {"type": "object", "properties": {"name": string("the skill or command, with the slash and any arguments")},
                   "required": ["name"]}, lambda args: self._widget("run", name=str(args.get("name") or "")),
                  writes=True),
-            Tool("move_me", "Move this widget to x, y or to a screen edge (left, right, top, bottom). The user is asked "
-                 "first. For the window of another app use computer_window.",
+            Tool("move_me", "Move this widget to x, y or a screen edge. User is asked first.",
                  {"type": "object", "properties": {"x": {"type": "integer"}, "y": {"type": "integer"},
                                                    "edge": string("left, right, top or bottom")}},
                  lambda args: self._widget("move", x=args.get("x"), y=args.get("y"), edge=args.get("edge")),
                  writes=True),
-            Tool("show_on_screen", "Draw on the user's screen, over every app, where clicks still go through: kind note "
-                 "(text at x, y), circle (a ring of radius pixels at x, y, with optional text under it) or clear. "
-                 "Use it to point at what you mean ('click here') before you act, or to tell the user something at the "
-                 "place it is about. It goes away by itself after seconds (default 8). Screen positions as "
-                 "accessibility lists them. The user is asked first.",
+            Tool("show_on_screen", "Draw a note or circle on the screen. User is asked first.",
                  {"type": "object", "properties": {"kind": string("note, circle or clear"),
                                                    "x": {"type": "integer"}, "y": {"type": "integer"},
                                                    "text": string("what to show, at most 120 characters"),
@@ -1037,9 +1028,8 @@ class LeanAgent:
                 store.set("facts", "\n".join(known + [fact]))
             return "Remembered." if fact else "Nothing to remember."
 
-        return Tool("pin_fact", "Keep one fact in every later request, even after older turns are summarised.",
-                    {"type": "object", "properties": {"fact": {"type": "string"}}, "required": ["fact"]}, pin,
-                    short_description="Save a fact that survives compaction.")
+        return Tool("pin_fact", "Save a fact that survives compaction.",
+                    {"type": "object", "properties": {"fact": {"type": "string"}}, "required": ["fact"]}, pin)
 
     def _memory_tools(self) -> list:
         """Three memory tools for durable, topic-scoped storage."""
@@ -1134,23 +1124,15 @@ class LeanAgent:
         }
         self.tools.add(Tool(
             "shell_background",
-            "Start a shell command in the background and return immediately. "
-            "Same permission and refusal rules as shell. The job keeps running after "
-            "this turn and after the bubble closes. When it exits cleanly, this session gets the exit code and "
-            "a short tail of the output as a new message. A non-zero exit is a background notice you restate "
-            "at the start of your reply, not a message from the user. Optional hook_command and hook_url run then; "
-            "hook_key_file is a path to the webhook bearer token, never the token. Use it for anything that can take "
-            "longer than half a minute, with a timeout in seconds. Once it has started, say so in one sentence and end "
-            "your turn: the result arrives as a new message, so do not poll jobs.",
+            "Start a shell command in the background; result arrives later.",
             command, self._start_job, writes=True))
         self.tools.add(Tool(
             "jobs",
-            "List background shell jobs for this session: id, status and command. Not for waiting: a running job "
-            "reports itself when it ends.",
+            "List background shell jobs for this session.",
             {"type": "object", "properties": {}}, self._list_jobs))
         self.tools.add(Tool(
             "job_cancel",
-            "Stop one background shell job by id. Its result still arrives as a new message. Needs user permission.",
+            "Stop one background shell job by id. Needs permission.",
             {"type": "object", "properties": {"job_id": {"type": "string"}}, "required": ["job_id"]},
             self._cancel_job, writes=True))
         self._job_tools_ready = True
