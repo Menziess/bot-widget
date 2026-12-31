@@ -380,6 +380,7 @@ class Faces(QObject):
         self.wake_heard.connect(self._wake_heard)
         self.wake_utterance.connect(self._wake_utterance)
         self.wake_dropped.connect(self._wake_dropped)
+        self._wake_face = None  # the face woken by "Hey Bot", remembered through capture and delivery
         if wake_word_enabled():
             self._start_wake_listener()  # the setting was already saved; just start listening
         self.relay = grok_relay.Relay(self.relay_message.emit)
@@ -777,10 +778,16 @@ class Faces(QObject):
         if listener is not None:
             listener.cancel()
         for face in self.faces.values():
-            face.bubble.cancel_wake_capture()
+            bubble = getattr(face, "bubble", None)
+            if bubble is not None:
+                bubble.cancel_wake_capture()
+        self._clear_wake_face()
 
     def _wake_target(self):
-        """The face to wake: the one whose bubble is up, else the first face."""
+        """The face to wake: the remembered woken face, else the bubble that is up, else the first face."""
+        remembered = getattr(self, "_wake_face", None)
+        if remembered is not None and remembered in self.faces.values():
+            return remembered
         for face in self.faces.values():
             if face.bubble.isVisible():
                 return face
@@ -788,11 +795,38 @@ class Faces(QObject):
 
     def _wake_heard(self):
         face = self._wake_target()
-        if face is not None:
-            face.bubble._wake_heard()
+        if face is None:
+            return
+        # Remember the woken face: capture and delivery use it, not whoever happens to be
+        # visible then. Feedback goes on the face too, so a hidden bubble still shows it.
+        self._wake_face = face
+        bubble = getattr(face, "bubble", None)
+        if bubble is not None:
+            bubble._wake_heard()
+        face.wake_listening = True
+        if hasattr(face, "setToolTip"):
+            face.setToolTip("Heard \u201cHey Bot\u201d \u2014 listening\u2026")
+
+    def _clear_wake_face(self, face=None):
+        """Drop the face-level wake feedback; ``face`` defaults to the remembered woken face."""
+        face = face if face is not None else getattr(self, "_wake_face", None)
+        if face is None:
+            return
+        if getattr(face, "wake_listening", False):
+            face.wake_listening = False
+            if hasattr(face, "setToolTip"):
+                face.setToolTip("")
+        if getattr(self, "_wake_face", None) is face:
+            self._wake_face = None
 
     def _wake_dropped(self):
-        """Clear wake feedback on every bubble: the target may have changed since the wake."""
+        """Clear wake feedback: the remembered face first, then every bubble (idempotent)."""
+        remembered = getattr(self, "_wake_face", None)
+        if remembered is not None:
+            bubble = getattr(remembered, "bubble", None)
+            if bubble is not None:
+                bubble._wake_drop()
+        self._clear_wake_face()
         for face in self.faces.values():
             bubble = getattr(face, "bubble", None)
             if bubble is not None:
@@ -806,8 +840,10 @@ class Faces(QObject):
         if getattr(face.bubble, "_recording", None) is not None \
                 or getattr(face.bubble, "_transcribing", False):
             face.bubble._wake_drop()  # do not double-send, and do not leave the heard feedback on
+            self._clear_wake_face(face)
             return
         face.bubble._wake_deliver(text)
+        self._clear_wake_face(face)
     CONNECTIONS = {"openbot": "openbot", "grokbot": "gbot", "hermesbot": "hermes"}
     LINKS = {"openbot": OPENBOT_URL, "grokbot": GROKBOT_URL, "hermesbot": HERMES_URL, "download": updates.DOWNLOAD_URL}
 
