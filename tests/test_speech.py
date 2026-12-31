@@ -607,6 +607,72 @@ class BubbleVoice(unittest.TestCase):
         self.assertEqual(self.face.sent, [])
         self.assertEqual(self.bubble._entry.placeholderText(), "Send a message…")
 
+    def _wake_faces(self, other=None):
+        """A Faces holding this bubble's face first; the bubble is hidden, as in the normal closed-bubble wake."""
+        from botwidget.qt_ui.faces import Faces
+        faces = Faces.__new__(Faces)
+        faces.faces = {"test": self.face, "other": other} if other is not None else {"test": self.face}
+        self.face.faces = faces
+        self.face.bubble = self.bubble
+        return faces
+
+    def test_a_closed_bubble_wake_remembers_the_face_and_shows_face_feedback(self):
+        """Should wake the first face even with no bubble visible, and mark the face itself."""
+        other_bubble = mock.Mock()
+        other_bubble.isVisible.return_value = False
+        other = SimpleNamespace(bubble=other_bubble, wake_listening=False)
+        faces = self._wake_faces(other)
+        self.assertFalse(self.bubble.isVisible())
+        faces._wake_heard()
+        self.assertIs(faces._wake_face, self.face)
+        self.assertTrue(self.bubble._wake_capturing)
+        self.assertTrue(self.face.wake_listening)
+        other_bubble._wake_heard.assert_not_called()
+
+    def test_escape_and_mic_cancel_reach_the_remembered_woken_face(self):
+        """Should clear the remembered face and its feedback from Escape and from a mic press."""
+        faces = self._wake_faces()
+        faces._wake_heard()
+        self.bubble._on_escape()
+        self.assertFalse(self.bubble._wake_capturing)
+        self.assertIsNone(faces._wake_face)
+        self.assertFalse(self.face.wake_listening)
+        faces._wake_heard()
+        self.bubble._entry.mic_button.pressed.emit()
+        self.assertFalse(self.bubble._wake_capturing)
+        self.assertIsNone(faces._wake_face)
+
+    def test_a_visibility_change_mid_capture_drops_the_woken_face_not_the_new_one(self):
+        """Should drop the remembered face when it is busy, even if another bubble became visible."""
+        other_bubble = mock.Mock()
+        other_bubble.isVisible.return_value = False
+        other = SimpleNamespace(bubble=other_bubble)
+        faces = self._wake_faces(other)
+        faces._wake_heard()
+        other_bubble.isVisible.return_value = True  # visibility changes mid-capture
+        self.bubble._recording = mock.Mock()  # the woken face is busy holding the mic
+        faces._wake_utterance("Open the door")
+        self.assertEqual(self.face.sent, [])
+        self.assertFalse(self.bubble._wake_capturing)
+        self.assertIsNone(faces._wake_face)
+        self.assertEqual(self.bubble._entry.placeholderText(), "Listening… release to send")
+        other_bubble._wake_drop.assert_not_called()
+        self.bubble._recording = None
+
+    def test_delivery_goes_to_the_remembered_face_not_the_now_visible_one(self):
+        """Should deliver to the woken face even when another bubble became visible mid-capture."""
+        other_bubble = mock.Mock()
+        other_bubble.isVisible.return_value = False
+        other = SimpleNamespace(bubble=other_bubble)
+        faces = self._wake_faces(other)
+        faces._wake_heard()
+        other_bubble.isVisible.return_value = True  # visibility changes mid-capture
+        faces._wake_utterance("Open the door")
+        self.assertEqual(self.face.sent, ["Open the door"])
+        self.assertFalse(self.bubble._wake_capturing)
+        self.assertIsNone(faces._wake_face)
+        other_bubble._wake_deliver.assert_not_called()
+
     def test_typed_input_is_unchanged(self):
         """Should send exactly what was typed, through the same _send path."""
         self.bubble._entry.setText("typed input")
