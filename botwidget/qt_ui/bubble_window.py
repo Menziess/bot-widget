@@ -1430,6 +1430,19 @@ class BubbleWindow(QWidget):
         self._wake_capturing = False
         self._on_transcribed(text)
 
+    def _wake_drop(self):
+        """Drop a wake utterance a mic hold or transcription prevented delivering: clear only the
+        wake feedback, restoring the running voice state, and leave the listener alone."""
+        if not self._wake_capturing:
+            return
+        self._wake_capturing = False
+        if self._recording is not None:
+            self._voice_state("recording", "Listening… release to send")
+        elif self._transcribing:
+            self._voice_state("busy", "Transcribing…")
+        else:
+            self._voice_state("")
+
     def cancel_wake_capture(self):
         """Cancel a wake-word utterance: stop the listener's recording and clear the feedback."""
         if not self._wake_capturing:
