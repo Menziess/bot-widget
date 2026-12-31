@@ -9,6 +9,7 @@ import random
 import threading
 import time
 import uuid
+from pathlib import Path
 
 from PySide6.QtCore import (
     QEasingCurve,
@@ -68,8 +69,10 @@ from botwidget.config import (
     automation_ready,
     muted_bots,
     page_memory_s,
+    queued_messages,
     save_widget_config,
     set_muted,
+    set_queued_messages,
     widget_config,
 )
 from botwidget.delivery import Outbox
@@ -347,7 +350,10 @@ class FaceWindow(MarkedShow, QWidget):
         self.attention_done.connect(self._on_attention_done)
         self.send_now_done.connect(self._on_send_now_done)
         self._send_now_pending = set()  # queued ids with a Send now delivery in flight
-        self._queue = []
+        # Queued messages survive a restart, like a draft: restored, still queued, until the user acts.
+        self._queue = [{"text": item["text"], "files": [Path(file) for file in item["files"]], "id": item["id"]}
+                       for item in queued_messages(agent_id)]
+        self._queue_restored = bool(self._queue)
         self._queue_hold = False
         self._queue_hold_until = 0.0
         self._stopped = False  # the user stopped a turn: what waits in the queue stays until they write again
@@ -1881,6 +1887,8 @@ class FaceWindow(MarkedShow, QWidget):
         self._hover_blocked_until = 0.0
         self._hover_retry = 0.0
         self._queue.clear()
+        self._queue_restored = False
+        self._persist_queue()
         self._depth = 1
         self.react("reset")
         if self.acp:
@@ -2063,9 +2071,11 @@ class FaceWindow(MarkedShow, QWidget):
             self._start_demo()
             return
         stopped, self._stopped = self._stopped, False
+        self._queue_restored = False  # the user acted: a restored queue may drain again
         if self._turn_running():
             self._queue.insert(0 if asking or stopped else len(self._queue),
                                {"text": text, "files": files, "id": uuid.uuid4().hex[:8]})
+            self._persist_queue()
             self._sync_bubble(self._latest(), force=True, replace_menu=self.bubble.commands_held())
             self._poll_timer.start(300)
             return
@@ -2112,8 +2122,14 @@ class FaceWindow(MarkedShow, QWidget):
             return
         begin(self)
 
+    def _persist_queue(self):
+        """Save the queue as it stands, so a restart restores it; an empty queue clears the saved entry."""
+        set_queued_messages(self.agent_id, self._queue)
+
     def _next_queued(self):
         """The turn is over: the oldest queued message goes out, and the next waits for that turn to finish."""
+        if self._queue_restored:
+            return  # restored on startup: stay queued until the user sends or plays one
         if self._stopped:
             return
         if self._turn_running():
@@ -2123,6 +2139,7 @@ class FaceWindow(MarkedShow, QWidget):
         if self._turn_running() or self._queue_hold or not self._queue or self._sending or self._outbox.items:
             return
         item = self._queue.pop(0)
+        self._persist_queue()
         self._queue_hold, self._queue_hold_until = True, time.monotonic() + QUEUE_HOLD_S
         self.on_user_message(item["text"], files=item["files"])
 
@@ -2143,6 +2160,8 @@ class FaceWindow(MarkedShow, QWidget):
                              args=(queued_id, text)).start()
             return
         self._queue.remove(item)
+        self._queue_restored = False
+        self._persist_queue()
         day = datetime.datetime.now(datetime.timezone.utc).strftime("%Y-%m-%d")
         cid = hashlib.sha256(f"{self.agent_id}\n{text}\n{day}".encode()).hexdigest()[:32]
         self._outbox.add(text, cid)
@@ -2165,6 +2184,8 @@ class FaceWindow(MarkedShow, QWidget):
             item = next((i for i in self._queue if i["id"] == queued_id), None)
             if item is not None:
                 self._queue.remove(item)
+                self._queue_restored = False
+                self._persist_queue()
             self._send_status = ""
         else:
             self._send_status = (f"Send now did not go through: {error or 'the agent did not take it'}. "
@@ -2177,6 +2198,7 @@ class FaceWindow(MarkedShow, QWidget):
         if item is None:
             return
         self._queue.remove(item)
+        self._persist_queue()
         self._sync_bubble(self._chat or self._latest(), force=True)
         self.bubble.edit_text(item["text"], item["files"])
         self._activate_here()
