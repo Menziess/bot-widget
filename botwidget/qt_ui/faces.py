@@ -762,7 +762,8 @@ class Faces(QObject):
         self._wake_listener = speech.WakeListener(
             on_wake=lambda: self.wake_heard.emit(),
             on_utterance=lambda text: self.wake_utterance.emit(text),
-            on_drop=lambda: self.wake_dropped.emit())
+            on_drop=lambda: self.wake_dropped.emit(),
+            paused=self._mic_busy)
         self._wake_listener.start()
 
     def _stop_wake_listener(self):
@@ -793,6 +794,15 @@ class Faces(QObject):
                 return face
         return next(iter(self.faces.values()), None)
 
+    def _mic_busy(self) -> bool:
+        """A mic hold (or its transcription) owns the microphone: the wake listener must not record then."""
+        for face in self.faces.values():
+            bubble = getattr(face, "bubble", None)
+            if bubble is not None and (getattr(bubble, "_recording", None) is not None
+                                       or getattr(bubble, "_transcribing", False)):
+                return True
+        return False
+
     def _wake_heard(self):
         face = self._wake_target()
         if face is None:
@@ -804,6 +814,8 @@ class Faces(QObject):
         if bubble is not None:
             bubble._wake_heard()
         face.wake_listening = True
+        if hasattr(face, "update"):
+            face.update()  # paint the wake dot now, bubble open or not
         if hasattr(face, "setToolTip"):
             face.setToolTip("Heard \u201cHey Bot\u201d \u2014 listening\u2026")
 
@@ -814,6 +826,8 @@ class Faces(QObject):
             return
         if getattr(face, "wake_listening", False):
             face.wake_listening = False
+            if hasattr(face, "update"):
+                face.update()
             if hasattr(face, "setToolTip"):
                 face.setToolTip("")
         if getattr(self, "_wake_face", None) is face:

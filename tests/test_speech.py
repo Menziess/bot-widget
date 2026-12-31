@@ -382,6 +382,59 @@ class WakeWord(unittest.TestCase):
         self.assertEqual(heard, ["Close the door"])
 
 
+    def test_paused_listener_does_not_record_until_unpaused(self):
+        """Should not open the recorder while paused, and record again once unpaused."""
+        starts = []
+        paused = [True]
+
+        class FakeRecorder:
+            def start(self, path):
+                starts.append(path)
+                with wave.open(path, "wb") as audio:
+                    audio.setparams((1, 2, speech.SAMPLE_RATE, 0, "NONE", ""))
+                    audio.writeframes(b"\xe8\x03" * 800)
+
+            def stop(self):
+                pass
+
+        listener = speech.WakeListener(
+            window_seconds=0.05, utterance_seconds=0.05, recorder_factory=FakeRecorder,
+            transcribe=lambda _path: "nothing", ready=lambda: [], paused=lambda: paused[0])
+        listener.start()
+        time.sleep(0.3)
+        self.assertEqual(starts, [])
+        paused[0] = False
+        deadline = time.monotonic() + 2
+        while not starts and time.monotonic() < deadline:
+            time.sleep(0.01)
+        listener.stop()
+        self.assertTrue(starts)
+
+    def test_pause_mid_window_aborts_the_recording(self):
+        """Should stop a window already recording when a mic hold starts, instead of holding the mic."""
+        paused = [False]
+        started = threading.Event()
+
+        class FakeRecorder:
+            def start(self, path):
+                started.set()
+
+            def stop(self):
+                pass
+
+        listener = speech.WakeListener(
+            window_seconds=5.0, utterance_seconds=0.05, recorder_factory=FakeRecorder,
+            transcribe=lambda _path: "nothing", ready=lambda: [], paused=lambda: paused[0])
+        result = []
+        thread = threading.Thread(target=lambda: result.append(listener._record(5.0)))
+        thread.start()
+        self.assertTrue(started.wait(2))
+        paused[0] = True
+        thread.join(2)
+        self.assertFalse(thread.is_alive())
+        self.assertEqual(result, [None])
+
+
 class FakeFace:
     def __init__(self):
         self.agent_id = "test"
@@ -390,6 +443,10 @@ class FakeFace:
         self.sent = []
         self.shown = []
         self.warnings = []
+        self.updates = 0
+
+    def update(self):
+        self.updates += 1
 
     def say_briefly(self, text, seconds, role="bot"):
         self.shown.append((role, text))
@@ -672,6 +729,29 @@ class BubbleVoice(unittest.TestCase):
         self.assertFalse(self.bubble._wake_capturing)
         self.assertIsNone(faces._wake_face)
         other_bubble._wake_deliver.assert_not_called()
+
+    def test_closed_bubble_wake_repaints_the_face_dot(self):
+        """Should request a repaint when wake feedback is set and cleared, so the dot shows with no bubble."""
+        faces = self._wake_faces()
+        before = self.face.updates
+        faces._wake_heard()
+        self.assertTrue(self.face.wake_listening)
+        self.assertGreater(self.face.updates, before)
+        faces._wake_dropped()
+        self.assertFalse(self.face.wake_listening)
+        self.assertGreater(self.face.updates, before + 1)
+
+    def test_mic_busy_reports_a_hold_or_transcription(self):
+        """Should report the mic busy while a hold or transcription runs, and free when both end."""
+        faces = self._wake_faces()
+        self.assertFalse(faces._mic_busy())
+        self.bubble._recording = mock.Mock()
+        self.assertTrue(faces._mic_busy())
+        self.bubble._recording = None
+        self.bubble._transcribing = True
+        self.assertTrue(faces._mic_busy())
+        self.bubble._transcribing = False
+        self.assertFalse(faces._mic_busy())
 
     def test_typed_input_is_unchanged(self):
         """Should send exactly what was typed, through the same _send path."""
