@@ -58,6 +58,7 @@ def automation_ready() -> bool:
 
 DOT_COLOR = "#FF4757"
 UPDATE_COLOR = "#3A86FF"
+WAKE_COLOR = "#2ECC71"  # wake word heard: listening for the utterance
 # A message that did not go out: waiting for OpenBot, or refused.
 WARN_COLOR = "#FFA502"
 POLL_INTERVAL = 3  # seconds, when the bot is quiet

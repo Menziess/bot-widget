@@ -381,10 +381,11 @@ class WakeListener:
     def __init__(self, *, on_wake=None, on_utterance=None, on_drop=None,
                  window_seconds: float = WAKE_WINDOW_SECONDS,
                  utterance_seconds: float = WAKE_UTTERANCE_SECONDS, recorder_factory=None,
-                 transcribe=None, energy_gate: bool = True, ready=None):
+                 transcribe=None, energy_gate: bool = True, ready=None, paused=None):
         self._on_wake = on_wake or (lambda: None)
         self._on_utterance = on_utterance or (lambda text: None)
         self._on_drop = on_drop or (lambda: None)
+        self._paused = paused or (lambda: False)  # mic busy: do not open the recorder at all
         self._window_seconds = window_seconds
         self._utterance_seconds = utterance_seconds
         self._recorder_factory = recorder_factory or Recorder
@@ -441,18 +442,21 @@ class WakeListener:
             except Exception:
                 pass
 
-    def _wait(self, seconds: float, *, abort_on_cancel: bool = False) -> bool:
-        """Wait in small steps so stop (and, for a recording, cancel) is noticed promptly.
-        False when asked to stop, or to cancel a recording."""
+    def _wait(self, seconds: float, *, abort_on_cancel: bool = False, abort_on_pause: bool = False) -> bool:
+        """Wait in small steps so stop (and, for a recording, cancel or a mic hold) is noticed promptly.
+        False when asked to stop, to cancel a recording, or to pause for a mic hold."""
         deadline = time.monotonic() + seconds
-        while not self._stop.is_set() and not (abort_on_cancel and self._cancel.is_set()):
+        while not self._stop.is_set() and not (abort_on_cancel and self._cancel.is_set()) \
+                and not (abort_on_pause and self._paused()):
             if time.monotonic() >= deadline:
                 return True
             time.sleep(min(0.05, max(0.0, deadline - time.monotonic())))
         return False
 
     def _record(self, seconds: float) -> str | None:
-        """Record one window; None when stopped, cancelled, or the recorder failed."""
+        """Record one window; None when stopped, cancelled, paused for a mic hold, or the recorder failed."""
+        if self._paused():
+            return None
         fd, path = tempfile.mkstemp(prefix="botwidget-wake-", suffix=".wav")
         os.close(fd)
         recorder = self._recorder_factory()
@@ -463,13 +467,13 @@ class WakeListener:
             self._current = None
             _remove(path)
             return None
-        self._wait(seconds, abort_on_cancel=True)
+        self._wait(seconds, abort_on_cancel=True, abort_on_pause=True)
         self._current = None
         try:
             recorder.stop()
         except Exception:
             pass
-        if self._stop.is_set() or self._cancel.is_set():
+        if self._stop.is_set() or self._cancel.is_set() or self._paused():
             _remove(path)
             return None
         return path

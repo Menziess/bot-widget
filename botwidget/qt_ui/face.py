@@ -63,6 +63,7 @@ from botwidget.config import (
     OPENBOT_URL,
     POLL_INTERVAL,
     UPDATE_COLOR,
+    WAKE_COLOR,
     WARN_COLOR,
     WORK_POLL_INTERVAL,
     always_on_top,
@@ -338,6 +339,7 @@ class FaceWindow(MarkedShow, QWidget):
         self._left_at = None
 
         self.has_pending = False
+        self.wake_listening = False  # "Hey Bot" heard: painted on the face, bubble or not
         self.pinned = False
         self._local = []
         self._outbox = Outbox()
@@ -566,7 +568,7 @@ class FaceWindow(MarkedShow, QWidget):
             region = hit_region(pixmap, self.width(), self.height())
             side = DOT_SIZE + 4
             right, bottom = self.width() - side, self.height() - side
-            for x, y in ((0, 0), (right, 0), (right, bottom)):
+            for x, y in ((0, 0), (right, 0), (right, bottom), (0, bottom)):
                 region += QRect(x, y, side, side)
             self.setMask(region)
 
@@ -585,6 +587,10 @@ class FaceWindow(MarkedShow, QWidget):
             s = DOT_SIZE
             painter.drawPolygon(QPolygonF([QPointF(2 + x * s, y * s) for x, y in
                                            ((.5, 0), (1, .5), (.68, .5), (.68, 1), (.32, 1), (.32, .5), (0, .5))]))
+        if getattr(self, "wake_listening", False):
+            painter.setPen(Qt.NoPen)
+            painter.setBrush(QColor(WAKE_COLOR))
+            painter.drawEllipse(0, self.height() - DOT_SIZE - 2, DOT_SIZE, DOT_SIZE)
         if self.unsent():
             painter.setPen(Qt.NoPen)
             painter.setBrush(QColor(WARN_COLOR))
