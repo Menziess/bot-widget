@@ -126,6 +126,7 @@ def settings(state: dict) -> list:
         plain_block("rule"),
         _toggle("Sound on a new answer", "toggle/sound", state["sound"]),
         _toggle(f"No sound from {QUIET_FROM}:00 to {QUIET_TO:02d}:00", "toggle/quiet_hours", state["quiet_hours"]),
+        _toggle("Wake word: say \u201cHey Bot\u201d to speak", "toggle/wake_word", state.get("wake_word", False)),
         plain_block("rule"),
     ]
     if state.get("can_glass"):

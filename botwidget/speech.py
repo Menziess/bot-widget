@@ -12,6 +12,9 @@ import shutil
 import signal
 import subprocess
 import sys
+import tempfile
+import threading
+import time
 import wave
 from array import array
 
@@ -322,3 +325,180 @@ def transcribe_wav(path: str, *, executable: str | None = None, model: str | Non
     if not text:
         raise SpeechError("Nothing heard in the recording.")
     return text
+
+
+# Wake word: short-window transcription + phrase match, not streaming and not a wake-word model.
+# A dedicated model (e.g. openWakeWord / Porcupine) would listen cheaper and lower-latency, but it
+# adds a binary/model download and a second recogniser to keep in step with whisper. Reusing
+# whisper-cli on 2 s windows keeps one offline path: audio never leaves the machine, the same
+# recorder/model as push-to-talk is used, and the energy gate below skips silent windows so the
+# CPU cost is paid only when somebody actually speaks. The price is latency (a window plus a
+# transcription) and a higher false-positive risk than a trained model, so a match must be the
+# exact two words, in order, and only then is the following utterance recorded.
+WAKE_PHRASE = "hey bot"
+WAKE_WINDOW_SECONDS = 2.0
+WAKE_UTTERANCE_SECONDS = 5.0
+WAKE_ENERGY_MIN = 200  # peak sample amplitude; below this a window is treated as silence
+
+
+def is_wake_phrase(text: str) -> bool:
+    """Whether a transcript contains the wake phrase as two whole words, in order.
+
+    Punctuation and case do not matter ("Hey, Bot!" matches); near words do not
+    ("Hey Bob", "Hello Bot", "Hey" alone)."""
+    words = re.findall(r"[a-z0-9']+", (text or "").lower())
+    phrase = WAKE_PHRASE.split()
+    return any(words[i:i + len(phrase)] == phrase for i in range(len(words) - len(phrase) + 1))
+
+
+def peak_amplitude(path: str) -> int:
+    """The loudest sample in a WAV, or 0 when the file cannot be read."""
+    try:
+        with wave.open(path, "rb") as audio:
+            samples = array("h", audio.readframes(audio.getnframes()))
+    except (OSError, wave.Error, EOFError, ValueError):
+        return 0
+    return max(map(abs, samples), default=0)
+
+
+def has_speech(path: str) -> bool:
+    """Whether a window is loud enough to be worth transcribing; silence costs no whisper run."""
+    return peak_amplitude(path) > WAKE_ENERGY_MIN
+
+
+class WakeListener:
+    """Continuously listen for "Hey Bot", then record one utterance and hand it back as text.
+
+    Runs on a daemon thread. ``on_wake`` fires (on the listener thread) as soon as the phrase
+    matches, before the utterance is recorded, so the UI can show feedback; ``on_utterance``
+    fires with the transcribed utterance only when a match was heard. ``cancel()`` discards
+    an utterance in progress and resumes listening. Nothing is sent without a match.
+    """
+
+    def __init__(self, *, on_wake=None, on_utterance=None, window_seconds: float = WAKE_WINDOW_SECONDS,
+                 utterance_seconds: float = WAKE_UTTERANCE_SECONDS, recorder_factory=None,
+                 transcribe=None, energy_gate: bool = True, ready=None):
+        self._on_wake = on_wake or (lambda: None)
+        self._on_utterance = on_utterance or (lambda text: None)
+        self._window_seconds = window_seconds
+        self._utterance_seconds = utterance_seconds
+        self._recorder_factory = recorder_factory or Recorder
+        self._transcribe = transcribe or transcribe_wav
+        self._energy_gate = energy_gate
+        self._ready = ready or missing
+        self._stop = threading.Event()
+        self._cancel = threading.Event()
+        self._thread = None
+        self._current = None  # the recorder of the window being taken, so cancel() can stop it
+
+    @property
+    def active(self) -> bool:
+        return self._thread is not None and self._thread.is_alive()
+
+    def start(self) -> None:
+        if self.active:
+            return
+        self._stop.clear()
+        self._cancel.clear()
+        self._thread = threading.Thread(target=self._listen, daemon=True, name="wake-word")
+        self._thread.start()
+
+    def stop(self) -> None:
+        self._stop.set()
+        self._cancel.set()
+        if self._thread is not None:
+            self._thread.join(timeout=15)
+            self._thread = None
+
+    def cancel(self) -> None:
+        """Discard the utterance being recorded, if any, and go back to listening for the phrase."""
+        self._cancel.set()
+        current, self._current = self._current, None
+        if current is not None:
+            try:
+                current.stop()
+            except Exception:
+                pass
+
+    def _wait(self, seconds: float, *, abort_on_cancel: bool = False) -> bool:
+        """Wait in small steps so stop (and, for a recording, cancel) is noticed promptly.
+        False when asked to stop, or to cancel a recording."""
+        deadline = time.monotonic() + seconds
+        while not self._stop.is_set() and not (abort_on_cancel and self._cancel.is_set()):
+            if time.monotonic() >= deadline:
+                return True
+            time.sleep(min(0.05, max(0.0, deadline - time.monotonic())))
+        return False
+
+    def _record(self, seconds: float) -> str | None:
+        """Record one window; None when stopped, cancelled, or the recorder failed."""
+        fd, path = tempfile.mkstemp(prefix="botwidget-wake-", suffix=".wav")
+        os.close(fd)
+        recorder = self._recorder_factory()
+        self._current = recorder
+        try:
+            recorder.start(path)
+        except Exception:
+            self._current = None
+            _remove(path)
+            return None
+        self._wait(seconds, abort_on_cancel=True)
+        self._current = None
+        try:
+            recorder.stop()
+        except Exception:
+            pass
+        if self._stop.is_set() or self._cancel.is_set():
+            _remove(path)
+            return None
+        return path
+
+    def _listen(self) -> None:
+        while not self._stop.is_set():
+            if self._ready():
+                # No recorder/transcriber/model yet: back off instead of spinning on failures.
+                if not self._wait(5.0):
+                    return
+                continue
+            try:
+                path = self._record(self._window_seconds)
+            except Exception:
+                path = None
+            if path is None:
+                self._cancel.clear()
+                if not self._wait(0.2):
+                    return
+                continue
+            try:
+                if self._energy_gate and not has_speech(path):
+                    continue
+                text = self._transcribe(path)
+            except Exception:
+                continue
+            finally:
+                _remove(path)
+            if self._stop.is_set() or self._cancel.is_set():
+                self._cancel.clear()
+                continue
+            if not is_wake_phrase(text):
+                continue
+            self._on_wake()
+            utterance = self._record(self._utterance_seconds)
+            if utterance is None:
+                self._cancel.clear()
+                continue
+            try:
+                heard = self._transcribe(utterance)
+            except Exception:
+                heard = ""
+            finally:
+                _remove(utterance)
+            if heard.strip():
+                self._on_utterance(heard)
+
+
+def _remove(path: str) -> None:
+    try:
+        os.remove(path)
+    except OSError:
+        pass

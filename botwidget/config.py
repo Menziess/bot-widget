@@ -72,7 +72,7 @@ SETTING_KEYS = ("drafts", "queues", "save_battery", "sound", "quiet_hours", "all
                 "local_command", "local_repo", "muted_bots", "glass_clear", "grokbot_target", "hermesbot_target",
                 "outside_bots", "grok_relay",
                 "acp_bots", "connections", "sources_off", "remote_control", "page_memory_s", "task_notify",
-                "whisper_cli", "whisper_model", "whisper_language")
+                "whisper_cli", "whisper_model", "whisper_language", "wake_word")
 
 
 # With quiet hours on, the sound stays off from this hour until the other, around midnight.
@@ -111,6 +111,11 @@ def check_updates() -> bool:
 def remote_control() -> bool:
     """Off unless the user switched it on: the commands of `botwidget bots|read|ask|approve|decline` need it."""
     return widget_config().get("remote_control") is True
+
+
+def wake_word_enabled() -> bool:
+    """Off by default: the mic button is the only voice input until the user switches "Hey Bot" on."""
+    return widget_config().get("wake_word") is True
 
 
 def save_battery() -> bool:

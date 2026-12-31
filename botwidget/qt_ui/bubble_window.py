@@ -1002,6 +1002,7 @@ class BubbleWindow(QWidget):
         self._voice_sent = False  # a transcribed message is out: the field stays disabled until the bot replies
         self._voice_seen_working = False  # the turn was seen running: an idle poll after that releases the field
         self._voice_mouse_down = False  # the mouse button is held, even after the bubble moved the mic away
+        self._wake_capturing = False  # "Hey Bot" was heard: an utterance is being recorded
         self._voice_release_watcher = QTimer(self)
         self._voice_release_watcher.setInterval(40)
         self._voice_release_watcher.timeout.connect(self._voice_mouse_released)
@@ -1073,6 +1074,9 @@ class BubbleWindow(QWidget):
     # ── Push-to-talk ────────────────────────────────────────────
 
     def _start_voice(self):
+        if self._wake_capturing:
+            self.cancel_wake_capture()  # pressing the mic cancels a wake-word utterance, instead of holding
+            return
         if self._transcribing:
             return
         self._voice_mouse_down = True
@@ -1416,8 +1420,31 @@ class BubbleWindow(QWidget):
             self._entry.clear()
         self._show_commands([])
 
+    def _wake_heard(self):
+        """Feedback when "Hey Bot" matches: the mic shows listening until the utterance arrives or is cancelled."""
+        self._wake_capturing = True
+        self._voice_state("recording", "Heard \u201cHey Bot\u201d \u2014 listening\u2026")
+
+    def _wake_deliver(self, text: str):
+        """Send a wake-word utterance through the same path as a mic release."""
+        self._wake_capturing = False
+        self._on_transcribed(text)
+
+    def cancel_wake_capture(self):
+        """Cancel a wake-word utterance: stop the listener's recording and clear the feedback."""
+        if not self._wake_capturing:
+            return
+        self._wake_capturing = False
+        faces = getattr(self.face, "faces", None)
+        if faces is not None and hasattr(faces, "cancel_wake"):
+            faces.cancel_wake()
+        self._voice_state("")
+
     def _on_escape(self):
         """A page or the command list returns to the chat. The chat closes. A typed command list only closes itself."""
+        if self._wake_capturing:
+            self.cancel_wake_capture()
+            return
         if self._input and self._entry.commands_open:
             self._close_commands()
             return

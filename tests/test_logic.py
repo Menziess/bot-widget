@@ -3067,9 +3067,10 @@ class BubbleHover(unittest.TestCase):
         bubble = self.open_settings()
         switches = [w for w in bubble._control_widgets if isinstance(w, Switch)]
         buttons = [w for w in bubble._control_widgets if isinstance(w, ActionButton)]
-        self.assertEqual(len(switches), 7)
+        self.assertEqual(len(switches), 8)
         self.assertEqual(action_labels(buttons), ["Quit Bot Widget"])
-        self.assertEqual([w.isChecked() for w in switches], [True, False, True, False, True, False, True])
+        self.assertEqual([w.isChecked() for w in switches],
+                         [True, False, False, True, False, True, False, True])
         rows = [w.geometry().top() for w in switches]
         self.assertEqual(rows, sorted(rows), "in the order of the page")
         self.assertEqual(len(set(rows)), len(rows), "each in a row of its own")
@@ -6625,6 +6626,9 @@ class MenuPages(unittest.TestCase):
 
     def test_the_settings_page_shows_every_switch_as_it_stands(self):
         text = self.text(menu_pages.settings(self.STATE))
+        self.assertIn("☐ Wake word", text, "off by default")
+        self.assertIn("toggle/wake_word", self.commands(menu_pages.settings(self.STATE)))
+        self.assertIn("☑ Wake word", self.text(menu_pages.settings({**self.STATE, "wake_word": True})))
         self.assertIn("☑ Sound on a new answer", text)
         self.assertIn("☐ Start at login", text)
         self.assertIn("☑ Show on all desktops", text)
