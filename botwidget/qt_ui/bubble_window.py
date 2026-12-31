@@ -1001,6 +1001,10 @@ class BubbleWindow(QWidget):
         self._transcribing = False
         self._voice_sent = False  # a transcribed message is out: the field stays disabled until the bot replies
         self._voice_seen_working = False  # the turn was seen running: an idle poll after that releases the field
+        self._voice_mouse_down = False  # the mouse button is held, even after the bubble moved the mic away
+        self._voice_release_watcher = QTimer(self)
+        self._voice_release_watcher.setInterval(40)
+        self._voice_release_watcher.timeout.connect(self._voice_mouse_released)
         self._entry.mic_button.pressed.connect(self._start_voice)
         self._entry.mic_button.released.connect(self._stop_voice)
         self.transcribed.connect(self._on_transcribed)
@@ -1071,10 +1075,15 @@ class BubbleWindow(QWidget):
     def _start_voice(self):
         if self._transcribing:
             return
+        self._voice_mouse_down = True
+        self._voice_release_watcher.start()
         if self._recording is not None:
             self._stop_voice()  # the release got lost (the bubble was rebuilt under the pointer): a press ends it
             return
+        self.face.clear_warn()  # a new attempt must not carry the previous warning into its recording
         if speech.missing():
+            self._voice_release_watcher.stop()
+            self._voice_mouse_down = False
             self.face.offer_voice_setup()
             return
         fd, path = tempfile.mkstemp(prefix="botwidget-voice-", suffix=".wav")
@@ -1087,6 +1096,8 @@ class BubbleWindow(QWidget):
                 os.remove(path)
             except OSError:
                 pass
+            self._voice_release_watcher.stop()
+            self._voice_mouse_down = False
             self.face.warn(str(error))
             return
         self._recording, self._record_path = recorder, path
@@ -1097,6 +1108,8 @@ class BubbleWindow(QWidget):
     def _stop_voice(self):
         if self._recording is None:
             return
+        self._voice_mouse_down = False
+        self._voice_release_watcher.stop()
         recorder, path = self._recording, self._record_path
         self._recording, self._record_path = None, None
         self._last_record_path = path
@@ -1105,6 +1118,16 @@ class BubbleWindow(QWidget):
         self._voice_state("busy", "Transcribing…")
         recorder.stop()
         threading.Thread(target=self._transcribe_now, args=(path,), daemon=True, name="speech").start()
+
+    def _voice_mouse_released(self):
+        """The mouse button went up while the bubble had moved the mic out from under the pointer: end the hold."""
+        if QApplication.mouseButtons() & Qt.LeftButton:
+            return
+        if self._recording is not None:
+            self._stop_voice()
+        elif self._voice_mouse_down:
+            self._voice_mouse_down = False
+            self._voice_release_watcher.stop()
 
     def _transcribe_now(self, path: str):
         """The transcriber thread: hand the result back through a signal, so the field updates on the UI thread."""
@@ -1780,7 +1803,9 @@ class BubbleWindow(QWidget):
         # running and goes idle again (interrupt/stop ends the turn without a reply).
         if queueing and self._voice_sent:
             self._voice_seen_working = True
-        elif not queueing and self._voice_seen_working:
+        elif not queueing and self._voice_sent and self._voice_seen_working:
+            # The turn ran and went idle again: a typed message after a voice message is sendable right away.
+            # The poll right after a send still sees no turn yet, so that idle state alone does not release it.
             self._voice_sent = False
             self._voice_seen_working = False
         if self._entry.isEnabled() == locked:

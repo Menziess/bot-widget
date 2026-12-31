@@ -262,17 +262,27 @@ def whisper_language(env=None) -> str:
     return _setting("whisper_language", "WHISPER_LANGUAGE", env) or "auto"
 
 
-def check_recording(path: str) -> None:
+# Below this duration a press is a click, not speech: whisper pads the clip and
+# returns junk or nothing, so refuse before paying for a transcription.
+MIN_RECORD_SECONDS = 0.5
+
+
+def check_recording(path: str, *, min_seconds: float = MIN_RECORD_SECONDS) -> None:
     """Say what is wrong with a recording the transcriber could only fail on or make nothing of."""
     try:
         with wave.open(path, "rb") as audio:
-            samples = array("h", audio.readframes(audio.getnframes()))
+            frames = audio.getnframes()
+            samples = array("h", audio.readframes(frames))
+            rate = audio.getframerate()
     except FileNotFoundError:
         return  # the transcriber names it
     except (wave.Error, EOFError, ValueError):
         samples = array("h")
+        rate = SAMPLE_RATE
     if not samples:
         raise SpeechError("Nothing was recorded: hold the button while you speak.")
+    if rate and frames / rate < min_seconds:
+        raise SpeechError(f"Recording too short: hold the button for at least {min_seconds:g} seconds while you speak.")
     # A microphone that is off or not allowed gives zeros; a quiet room already gives more than this.
     if max(map(abs, samples)) <= 2:
         where = (" Allow Bot Widget under System Settings > Privacy & Security > Microphone."

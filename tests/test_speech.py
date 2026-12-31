@@ -103,12 +103,24 @@ class PureSpeech(unittest.TestCase):
             open(path, "wb").close()
             with self.assertRaisesRegex(speech.SpeechError, "hold the button"):
                 speech.check_recording(path)
-            for frames, error in ((b"", "hold the button"), (b"\x01\x00" * 100, "only silence")):
+            for frames, error in ((b"", "hold the button"), (b"\x01\x00" * speech.SAMPLE_RATE, "only silence")):
                 with wave.open(path, "wb") as audio:
                     audio.setparams((1, 2, speech.SAMPLE_RATE, 0, "NONE", ""))
                     audio.writeframes(frames)
                 with self.assertRaisesRegex(speech.SpeechError, error):
                     speech.check_recording(path)
+        # A half-second clip with real audio is still too short: refuse before transcribing.
+        with tempfile.TemporaryDirectory() as folder:
+            path = os.path.join(folder, "short.wav")
+            with wave.open(path, "wb") as audio:
+                audio.setparams((1, 2, speech.SAMPLE_RATE, 0, "NONE", ""))
+                audio.writeframes(b"\x40\x00" * int(speech.SAMPLE_RATE * 0.2))
+            with self.assertRaisesRegex(speech.SpeechError, "too short"):
+                speech.check_recording(path)
+            with tempfile.NamedTemporaryFile(suffix=".bin") as model:
+                with self.assertRaisesRegex(speech.SpeechError, "too short"):
+                    speech.transcribe_wav(path, executable="/usr/bin/whisper-cli",
+                                           model=model.name, runner=lambda *a, **k: (_ for _ in ()).throw(AssertionError("should not run")))
 
     def test_transcribe_failure_and_silence_send_nothing(self):
         """Should turn a bad exit, a timeout, and an empty transcript into a SpeechError."""
@@ -158,6 +170,9 @@ class FakeFace:
 
     def warn(self, note):
         self.warnings.append(note)
+
+    def clear_warn(self):
+        self.warnings.clear()
 
     def on_user_message(self, text, files=()):
         self.sent.append(text)
@@ -244,6 +259,15 @@ class BubbleVoice(unittest.TestCase):
         self.assertEqual(self.face.sent, [])
         self.assertTrue(any("No microphone recorder" in note for note in self.face.warnings))
 
+    def test_a_new_press_clears_the_previous_warning(self):
+        """Should drop the last warning at once, so it is not read as a verdict on the new recording."""
+        self.face.warn("Recording too short")
+        recorder = mock.Mock()
+        with mock.patch.object(speech, "Recorder", return_value=recorder):
+            self.bubble._entry.mic_button.pressed.emit()
+        self.assertEqual(self.face.warnings, [])
+        self.assertTrue(recorder.start.called)
+
     def test_a_press_with_something_missing_offers_setup_and_records_nothing(self):
         """Should ask to set voice input up instead of starting the recorder."""
         self.face.offer_voice_setup = mock.Mock()
@@ -301,6 +325,33 @@ class BubbleVoice(unittest.TestCase):
         self.bubble.set_queueing(False)  # turn over (answered or interrupted): release
         self.assertFalse(self.bubble._entry.isReadOnly())
         self.assertFalse(self.bubble._voice_sent)
+
+    def test_release_with_the_pointer_no_longer_over_the_mic_still_stops(self):
+        """Should stop when the mouse goes up after the bubble moved the mic away, and not before."""
+        from PySide6.QtCore import Qt
+        recorder = mock.Mock()
+        with mock.patch.object(speech, "Recorder", return_value=recorder), \
+             mock.patch.object(speech, "transcribe_wav", return_value="hi"):
+            self.bubble._entry.mic_button.pressed.emit()
+            self.assertTrue(self.bubble._voice_release_watcher.isActive())
+            self.assertIsNotNone(self.bubble._recording)
+            with mock.patch("PySide6.QtWidgets.QApplication.mouseButtons", return_value=Qt.LeftButton):
+                self.bubble._voice_mouse_released()  # still down: keep holding
+            self.assertIsNotNone(self.bubble._recording)
+            with mock.patch("PySide6.QtWidgets.QApplication.mouseButtons", return_value=Qt.NoButton):
+                self.bubble._voice_mouse_released()
+            self.assertIsNone(self.bubble._recording)
+            self._wait_idle()
+        self.assertEqual(self.face.sent, ["hi"])
+
+    def test_a_stop_releases_the_field_after_a_voice_message(self):
+        """Should reopen the field once the turn ends, even without a new bot message."""
+        self.bubble._voice_sent = True
+        self.bubble._voice_seen_working = True
+        self.bubble._entry.setReadOnly(True)
+        self.bubble.set_queueing(False)
+        self.assertFalse(self.bubble._voice_sent)
+        self.assertFalse(self.bubble._entry.isReadOnly())
 
     def test_typed_input_is_unchanged(self):
         """Should send exactly what was typed, through the same _send path."""

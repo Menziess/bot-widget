@@ -710,6 +710,8 @@ class FaceWindow(MarkedShow, QWidget):
             self._asked = False
             self.bubble._voice_sent = False  # no reply is coming: a voice hold must not outlive the turn
             self.bubble._voice_seen_working = False
+            if not self.bubble._transcribing and self.bubble._recording is None:
+                self.bubble._entry.setReadOnly(False)
             self._sync_bubble(self._latest(), force=True)
 
     def _on_update_dot(self, point) -> bool:
@@ -1562,6 +1564,13 @@ class FaceWindow(MarkedShow, QWidget):
         self._refresh_note, self._refresh_note_until = note, time.monotonic() + REFRESH_NOTE_S
         self._sync_bubble(self._latest(), force=True)
 
+    def clear_warn(self):
+        """Drop any warning line at once, so a fresh attempt does not inherit the last one's."""
+        if not self._refresh_note:
+            return
+        self._refresh_note, self._refresh_note_until = "", 0.0
+        self._sync_bubble(self._latest(), force=True)
+
     def _on_grok_polled(self):
         if self._alive:
             self._sync_bubble(self._latest())
@@ -1722,7 +1731,9 @@ class FaceWindow(MarkedShow, QWidget):
             if getattr(self.bubble, "_voice_sent", False):
                 # A new bot message: the voice-sent message has its response, the field opens again.
                 self.bubble._voice_sent = False
-                self.bubble._entry.setReadOnly(False)
+                self.bubble._voice_seen_working = False
+                if self.bubble._entry.isReadOnly() and not self.bubble._transcribing and self.bubble._recording is None:
+                    self.bubble._entry.setReadOnly(False)
         visible = self._with_local(stored)
         # A reply must still open the bubble when this is the first time the conversation is drawn.
         show_now = False

@@ -192,7 +192,7 @@ def options_for(agent_id: str) -> dict:
             "key_file": bot["key_file"], "debug_launch": bot.get("debug_launch", False)}
 
 
-SELF_EDIT_NOTE = "Please wait while I'm modifying my own code…"
+SELF_EDIT_NOTE = "Editing my code…"
 
 
 def _append_message(messages: list, role: str, text: str, fold: bool, message_id: str = "") -> None:
