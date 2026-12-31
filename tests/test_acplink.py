@@ -509,6 +509,7 @@ class AcpTurns(unittest.TestCase):
         for piece in ("Let", " me", " take", " a", " lo", "ok"):
             link._updated(Update("thought", piece))
         self.assertEqual(link.chat()["activity"], "Let me take a look")
+        self.assertEqual(link.chat()["thought"], "Let me take a look", "read sees the whole thought, not only its last line")
         link._updated(Update("thought", "\nNext"))
         self.assertEqual(link.chat()["activity"], "Next", "the line the thought is on now")
         link._updated(Update("tool", "shell ls"))
@@ -871,7 +872,7 @@ class AcpFace(unittest.TestCase):
             self.assertIsNone(window.grok)
             self.assertIsNone(window.hermes)
             self.assertEqual(window._latest(), {"messages": [], "activity": "", "failed": "", "turn": False, "approvals": [],
-                                              "tool": "", "live": False, "waking": False, "resend": ""})
+                                              "tool": "", "live": False, "waking": False, "resend": "", "thought": ""})
 
     def test_a_missing_voice_part_asks_with_a_choice_and_the_choice_asks_the_bot(self):
         from unittest import mock
@@ -896,6 +897,9 @@ class AcpFace(unittest.TestCase):
                 window._menu_command("voice/small")
             self.assertIn("ggml-small.bin", send.call_args.args[0])
             self.assertEqual(window._voice_setup_blocks(), [])
+            with mock.patch.object(window, "on_user_message") as send:
+                window.menu_command.emit("voice/small")
+            self.assertIn("ggml-small.bin", send.call_args.args[0])
 
 
 class LoopClosed(unittest.TestCase):

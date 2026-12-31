@@ -179,13 +179,62 @@ def whisper_model_path(env=None) -> str:
     return small if os.path.isfile(small) else os.path.join(folder, MODELS["base"])
 
 
+def _lib_dirs(executable: str) -> list[str]:
+    """Directories that hold libwhisper.so.1 for a whisper-cli installed next to them.
+
+    A local (non-package-manager) install puts the binaries in one folder and the libraries
+    in a sibling ``opt/whisper/lib``; a package install puts them in the system library path.
+    Only directories that actually contain the library are returned."""
+    home = os.path.expanduser("~/.local/opt/whisper/lib")
+    candidates = [home, os.path.join(os.path.dirname(os.path.abspath(executable)), "..", "opt", "whisper", "lib"),
+                   "/usr/lib/x86_64-linux-gnu", "/usr/lib"]
+    found = []
+    for folder in candidates:
+        folder = os.path.normpath(folder)
+        if folder not in found and os.path.isfile(os.path.join(folder, "libwhisper.so.1")):
+            found.append(folder)
+    return found
+
+
+def transcribe_env(executable: str) -> dict:
+    """os.environ plus the library path whisper-cli needs, so a local install starts without
+    LD_LIBRARY_PATH having been exported (a login shell export does not reach the widget)."""
+    env = dict(os.environ)
+    dirs = _lib_dirs(executable)
+    if dirs:
+        env["LD_LIBRARY_PATH"] = os.pathsep.join(dirs + ([env["LD_LIBRARY_PATH"]] if env.get("LD_LIBRARY_PATH") else []))
+        backend = os.path.join(dirs[0], "ggml", "backends0", "libggml-cpu-x64.so")
+        if os.path.isfile(backend) and "GGML_BACKEND_PATH" not in env:
+            env["GGML_BACKEND_PATH"] = backend
+    return env
+
+
+_whisper_ok: dict = {}
+
+
+def whisper_cli_runs(executable: str) -> bool:
+    """Whether whisper-cli actually starts (its libraries load), cached per executable path."""
+    if executable in _whisper_ok:
+        return _whisper_ok[executable]
+    try:
+        ok = subprocess.run([executable, "-h"], capture_output=True, timeout=5,
+                            env=transcribe_env(executable)).returncode == 0
+    except (OSError, subprocess.TimeoutExpired):
+        ok = False
+    _whisper_ok[executable] = ok
+    return ok
+
+
 def missing() -> list[str]:
     """What voice input still needs, in words for the user; empty when it is ready."""
     needs = []
     if not find_recorder():
         needs.append("a microphone recorder")
-    if not find_whisper_cli():
+    cli = find_whisper_cli()
+    if not cli:
         needs.append("whisper.cpp (speech to text)")
+    elif not whisper_cli_runs(cli):
+        needs.append("whisper.cpp (its libraries do not load)")
     if not os.path.isfile(whisper_model_path()):
         needs.append("a speech model")
     return needs
@@ -246,7 +295,8 @@ def transcribe_wav(path: str, *, executable: str | None = None, model: str | Non
         language = whisper_language()
     argv = [executable, "-m", model, "-f", path]
     argv += ["-l", language or "auto"]
-    run = runner or (lambda argv, timeout: subprocess.run(argv, capture_output=True, text=True, timeout=timeout))
+    env = transcribe_env(executable)
+    run = runner or (lambda argv, timeout: subprocess.run(argv, capture_output=True, text=True, timeout=timeout, env=env))
     try:
         result = run(argv, timeout=timeout)
     except subprocess.TimeoutExpired as error:

@@ -972,7 +972,8 @@ class BubbleWindow(QWidget):
         self._notice_from_end = 0
         self._scroll.verticalScrollBar().valueChanged.connect(self._move_notice)
         self._entry = BubbleEntry(self._card)
-        self._entry.setPlaceholderText("Send a message…")
+        self._placeholder = None
+        self._set_placeholder("Send a message…")
         self._entry.history = self.face.prompt_history
         self._entry.setText(draft(self.face.agent_id))
         self._draft_timer = QTimer(self)
@@ -998,6 +999,7 @@ class BubbleWindow(QWidget):
         self._record_path = None
         self._last_record_path = None
         self._transcribing = False
+        self._voice_sent = False  # a transcribed message is out: the field stays disabled until the bot replies
         self._entry.mic_button.pressed.connect(self._start_voice)
         self._entry.mic_button.released.connect(self._stop_voice)
         self.transcribed.connect(self._on_transcribed)
@@ -1087,6 +1089,8 @@ class BubbleWindow(QWidget):
             self.face.warn(str(error))
             return
         self._recording, self._record_path = recorder, path
+        # Read-only, not disabled: the mic button is a child of the field and must stay pressable to release.
+        self._entry.setReadOnly(True)  # no poll runs while recording: hold at once, not via set_queueing
         self._voice_state("recording", "Listening… release to send")
 
     def _stop_voice(self):
@@ -1095,9 +1099,10 @@ class BubbleWindow(QWidget):
         recorder, path = self._recording, self._record_path
         self._recording, self._record_path = None, None
         self._last_record_path = path
+        self._transcribing = True
+        self._entry.setReadOnly(True)
         self._voice_state("busy", "Transcribing…")
         recorder.stop()
-        self._transcribing = True
         threading.Thread(target=self._transcribe_now, args=(path,), daemon=True, name="speech").start()
 
     def _transcribe_now(self, path: str):
@@ -1109,10 +1114,38 @@ class BubbleWindow(QWidget):
         else:
             self.transcribed.emit(text)
 
+    def _set_placeholder(self, text: str):
+        """Set the placeholder only on a real change, and repaint the whole viewport: Qt otherwise leaves the
+        first glyph of the previous placeholder behind (e.g. a stray 'T' next to 'Send a message…')."""
+        if self._placeholder == text:
+            return
+        self._placeholder = text
+        self._entry.setPlaceholderText(text)
+        self._entry.viewport().update()
+        self._entry.update()
+
+    def _busy_active(self) -> bool:
+        """The loading border runs during a bot turn and while a recording is transcribed."""
+        return bool(self._busy_lines) or self._transcribing
+
+    def _sync_busy_border(self):
+        if self._busy_active():
+            if not self._busy_on:
+                self._busy_on = True
+                self._busy.start()
+            self._draw_busy()
+        else:
+            self._busy_on = False
+            self._busy.stop()
+            self._edge.hide()
+
     def _voice_state(self, state: str, hint: str = ""):
         self._entry.mic_button.set_state(state)
         self._entry.show_mic()
-        self._entry.setPlaceholderText(hint)
+        self._set_placeholder(hint)
+        self._sync_busy_border()
+        if not state and not self._voice_sent:
+            self._entry.setReadOnly(False)  # a failed or empty transcription holds nothing
 
     def _on_transcribed(self, text: str):
         self._transcribing = False
@@ -1124,6 +1157,8 @@ class BubbleWindow(QWidget):
         draft_text = self._entry.text().strip()
         self._entry.setText(f"{draft_text} {spoken}".strip())
         sent = self._entry.text()
+        self._voice_sent = True
+        self._entry.setReadOnly(True)  # hold the field until the face sees a new bot message
         self._send()
         self.face.say_briefly(sent, HEARD_S, role="user")  # spoken words were never seen in the field
         self._discard_record()
@@ -1739,16 +1774,26 @@ class BubbleWindow(QWidget):
         open, it is the answer. The / button is a stop square while the bot works. Locked: the bot is rewriting its
         own code, so nothing can be typed until it is done."""
         self._entry.slash_button.set_stopping(queueing)
+        # Locked disables the whole field (mic included); a voice hold is read-only only, so the mic can release.
+        # _voice_sent is cleared by the face when a new bot message arrives, not by queueing alone:
+        # the poll right after a send still sees no turn, so clearing here would re-enable the field at once.
         if self._entry.isEnabled() == locked:
             self._entry.setEnabled(not locked)
+        voice_hold = self._transcribing or self._recording is not None or self._voice_sent
+        if self._entry.isReadOnly() != voice_hold:
+            self._entry.setReadOnly(voice_hold)
+        # A voice hint ("Listening…" / "Transcribing…") owns the placeholder until the voice state clears it;
+        # overwriting it here leaves the two strings mixed in the field.
+        if self._transcribing or self._recording is not None:
+            return
         if locked:
-            self._entry.setPlaceholderText(SELF_EDIT_NOTE)
+            self._set_placeholder(SELF_EDIT_NOTE)
         elif answering:
-            self._entry.setPlaceholderText("Type your answer…")
+            self._set_placeholder("Type your answer…")
         elif not queueing:
-            self._entry.setPlaceholderText("Send a message…")
+            self._set_placeholder("Send a message…")
         else:
-            self._entry.setPlaceholderText(f"Queue a message… ({waiting} waiting)" if waiting else "Queue a message…")
+            self._set_placeholder(f"Queue a message… ({waiting} waiting)" if waiting else "Queue a message…")
 
     def _extras(self) -> int:
         """Height below the text for the link row and the input field."""
@@ -1973,7 +2018,7 @@ class BubbleWindow(QWidget):
 
     def _draw_busy(self):
         """Lay the light along the outline the bubble has now; the timer only moves it."""
-        if not (self._busy_lines and self._geom):
+        if not (self._busy_active() and self._geom):
             self._edge.hide()
             return
         _panels, box_w, _inner = self._geom
@@ -2203,13 +2248,7 @@ class BubbleWindow(QWidget):
         restyle = kind != self.kind
         self.kind = kind
         self._geom = self._parts()
-        if self._busy_lines:
-            if not self._busy_on:
-                self._busy_on = True
-                self._busy.start()
-        else:
-            self._busy_on = False
-            self._busy.stop()
+        self._sync_busy_border()
         # same_think skips a fresh open. A longer thought still grows the cloud that is already there.
         if silent:
             pass
@@ -2455,8 +2494,8 @@ class BubbleWindow(QWidget):
         self._place_scroll(self._scroll_value())
 
     def _tick_busy(self):
-        """Move the light on for as long as the bot is working."""
-        if not self._busy_lines:
+        """Move the light on for as long as the bot is working or a recording is transcribed."""
+        if not self._busy_active():
             self._busy_on = False
             self._busy.stop()
             self._edge.hide()
@@ -2737,7 +2776,7 @@ class BubbleWindow(QWidget):
             self._placed()
             return
         self.changed = time.monotonic()
-        if not self._busy_on and self._busy_lines:
+        if not self._busy_on and self._busy_active():
             self._busy_on = True
             self._busy.start()
         pix = self._paint_chrome()

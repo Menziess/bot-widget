@@ -384,7 +384,8 @@ class AcpLink:
             messages = [dict(message) for message in self.messages]
             busy = self._running()
             activity = "" if self._halted else self._activity
-            return {"messages": messages, "activity": SELF_EDIT_NOTE if self.self_editing else activity, "failed": self.failed,
+            return {"messages": messages, "activity": SELF_EDIT_NOTE if self.self_editing else activity,
+                    "thought": "" if self._halted else self._thought, "failed": self.failed,
                     "resend": self._resend,
                     "turn": busy, "approvals": self._approval_rows(),
                     "live": self._live and busy,

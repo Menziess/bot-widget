@@ -289,6 +289,8 @@ class FaceWindow(MarkedShow, QWidget):
     grok_polled = Signal()  # Grok Bot was asked for new answers
     reset_chat = Signal()  # forget the conversation, from any thread: runs reset on the UI thread
     stop_turn = Signal()  # stop the turn that is answering, from any thread: runs _stop_turn on the UI thread
+    menu_command = Signal(str)  # a menu button was clicked, from any thread: runs _menu_command on the UI thread
+    offer_voice = Signal()  # the mic was pressed with something missing, from any thread: runs offer_voice_setup
 
     def __init__(self, agent_id: str, name: str,
                  spot=None, slot: int = 0, thread_id: str | None = None, faces=None,
@@ -421,6 +423,8 @@ class FaceWindow(MarkedShow, QWidget):
         self.bubble.stop.connect(self._stop_turn)
         self.stop_turn.connect(self._stop_turn)
         self.reset_chat.connect(self.reset)
+        self.menu_command.connect(self._menu_command)
+        self.offer_voice.connect(self.offer_voice_setup)
         self._thinking = ThinkingRow(self)
 
         if spot:
@@ -1709,6 +1713,12 @@ class FaceWindow(MarkedShow, QWidget):
         elif last and last != self._last_bot:
             self._last_bot = last
             self._answer_pending = True
+        if len(bots) > getattr(self, "_bot_count", 0):
+            self._bot_count = len(bots)
+            if getattr(self.bubble, "_voice_sent", False):
+                # A new bot message: the voice-sent message has its response, the field opens again.
+                self.bubble._voice_sent = False
+                self.bubble._entry.setReadOnly(False)
         visible = self._with_local(stored)
         # A reply must still open the bubble when this is the first time the conversation is drawn.
         show_now = False

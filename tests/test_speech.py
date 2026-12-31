@@ -61,6 +61,22 @@ class PureSpeech(unittest.TestCase):
         self.assertEqual(text, "Open de deur.")
         self.assertEqual(seen["argv"], ["/usr/bin/whisper-cli", "-m", model.name, "-f", "/tmp/x.wav", "-l", "nl"])
 
+    def test_transcribe_env_finds_the_local_library_and_missing_tests_the_cli(self):
+        """Should add LD_LIBRARY_PATH for a local install, and say so when the binary cannot start."""
+        with tempfile.TemporaryDirectory() as folder:
+            lib = os.path.join(folder, "opt", "whisper", "lib")
+            os.makedirs(lib)
+            open(os.path.join(lib, "libwhisper.so.1"), "wb").close()
+            env = speech.transcribe_env(os.path.join(folder, "bin", "whisper-cli"))
+            self.assertIn(lib, env["LD_LIBRARY_PATH"].split(os.pathsep))
+        speech._whisper_ok.clear()
+        with mock.patch.object(speech.subprocess, "run", return_value=SimpleNamespace(returncode=127)):
+            self.assertFalse(speech.whisper_cli_runs("/usr/bin/whisper-cli"))
+        with mock.patch.object(speech, "find_whisper_cli", return_value="/usr/bin/whisper-cli"), \
+             mock.patch.object(speech, "find_recorder", return_value="/usr/bin/pw-record"), \
+             mock.patch.object(speech, "whisper_model_path", return_value="/tmp/model.bin"):
+            self.assertIn("whisper.cpp (its libraries do not load)", speech.missing())
+
     def test_setup_request_installs_only_what_is_missing(self):
         """Should name the missing brew packages and the chosen model, and detect the language by default."""
         with mock.patch.object(speech, "find_whisper_cli", return_value=None), \
@@ -183,7 +199,26 @@ class BubbleVoice(unittest.TestCase):
         self.assertEqual(self.face.sent, ["Hallo bot"])
         self.assertEqual(self.face.shown, [("user", "Hallo bot")])
         self.assertEqual(self.bubble._entry.text(), "")
+        self.assertTrue(self.bubble._entry.isReadOnly(), "held until a new bot message clears _voice_sent")
+        self.assertTrue(self.bubble._voice_sent)
         transcribe.assert_called_once()
+
+    def test_the_input_disables_on_press_without_waiting_for_a_poll(self):
+        """Should disable the field at mic press and re-enable it when a transcription fails."""
+        recorder = mock.Mock()
+        with mock.patch.object(speech, "Recorder", return_value=recorder), \
+             mock.patch.object(speech, "transcribe_wav", side_effect=speech.SpeechError("boom")):
+            self.bubble._entry.mic_button.pressed.emit()
+            self.assertTrue(self.bubble._entry.isReadOnly(), "held as soon as recording starts")
+            self.assertTrue(self.bubble._entry.mic_button.isEnabled(), "the mic stays pressable while the field is held")
+            from PySide6.QtCore import Qt
+            from PySide6.QtTest import QTest
+            self.bubble._entry.setFocus()
+            QTest.keyClick(self.bubble._entry, Qt.Key_A)
+            self.assertEqual(self.bubble._entry.text(), "", "typing is blocked while recording")
+            self.bubble._entry.mic_button.released.emit()
+            self._wait_idle()
+        self.assertFalse(self.bubble._entry.isReadOnly(), "a failed transcription frees the field again")
 
     def test_a_failed_transcription_shows_an_error_and_sends_nothing(self):
         """Should warn, keep the typed draft, and send nothing when transcription fails."""
@@ -230,6 +265,40 @@ class BubbleVoice(unittest.TestCase):
         self.assertTrue(mic.isHidden())
         self.bubble._entry.setText("")
         self.assertFalse(mic.isHidden())
+
+    def test_the_voice_hint_survives_a_poll_that_resets_the_placeholder(self):
+        """Should keep 'Transcribing…' while transcribing, not mix it with 'Send a message…'."""
+        self.bubble._transcribing = True
+        self.bubble._voice_state("busy", "Transcribing…")
+        self.bubble.set_queueing(False)
+        self.assertEqual(self.bubble._entry.placeholderText(), "Transcribing…")
+        self.bubble._transcribing = False
+        self.bubble._voice_state("")
+        self.bubble.set_queueing(False)
+        self.assertEqual(self.bubble._entry.placeholderText(), "Send a message…")
+
+    def test_the_loading_border_runs_while_transcribing(self):
+        """Should animate the busy border during transcribing, and stop when the voice state clears."""
+        self.bubble._transcribing = True
+        self.bubble._voice_state("busy", "Transcribing…")
+        self.assertTrue(self.bubble._busy.isActive())
+        self.bubble._transcribing = False
+        self.bubble._voice_state("")
+        self.assertFalse(self.bubble._busy.isActive())
+
+    def test_the_input_is_disabled_until_the_bot_answers_a_voice_message(self):
+        """Should disable the field while transcribing and while the bot works after a voice send."""
+        self.bubble._transcribing = True
+        self.bubble.set_queueing(False)
+        self.assertTrue(self.bubble._entry.isReadOnly())
+        self.bubble._transcribing = False
+        self.bubble._voice_sent = True
+        self.bubble.set_queueing(True)
+        self.assertTrue(self.bubble._entry.isReadOnly())
+        self.assertTrue(self.bubble._entry.mic_button.isEnabled(), "the mic stays pressable while held")
+        self.bubble.set_queueing(False)  # the poll right after a send still sees no turn
+        self.assertTrue(self.bubble._entry.isReadOnly(), "still held until a bot message arrives")
+        self.assertTrue(self.bubble._voice_sent)
 
     def test_typed_input_is_unchanged(self):
         """Should send exactly what was typed, through the same _send path."""

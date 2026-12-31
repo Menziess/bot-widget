@@ -38,6 +38,14 @@ class FakeStopSignal:
         self.emitted += 1
 
 
+class FakeSignal:
+    def __init__(self):
+        self.emitted = []
+
+    def emit(self, *args):
+        self.emitted.append(args)
+
+
 class RemoteTest(unittest.TestCase):
     def test_send_then_read_through_the_file_info(self):
         link = FakeLink()
@@ -121,6 +129,26 @@ class RemoteTest(unittest.TestCase):
                 server.shutdown()
                 server.server_close()
 
+
+    def test_menu_and_voice_reach_the_face_and_read_shows_the_bubble(self):
+        link = FakeLink()
+        menu, voice = FakeSignal(), FakeSignal()
+        face = SimpleNamespace(link=link, menu_command=menu, offer_voice=voice,
+                              bubble=SimpleNamespace(full_text="Yes, fast (142 MB)"), _voice_setup=True)
+        faces = SimpleNamespace(faces={"acp:x": face})
+        with tempfile.TemporaryDirectory() as folder, mock.patch.object(remote, "INFO", os.path.join(folder, "i")):
+            server = remote.serve(faces)
+            try:
+                self.assertTrue(remote._call("menu", {"bot": "acp:x", "menu": "voice/base"})["ok"])
+                self.assertEqual(menu.emitted, [("voice/base",)])
+                self.assertTrue(remote._call("voice", {"bot": "acp:x", "voice": True})["ok"])
+                self.assertEqual(voice.emitted, [()])
+                chat = remote._call("acp:x")
+                self.assertEqual(chat["bubble"], "Yes, fast (142 MB)")
+                self.assertTrue(chat["voice_setup"])
+            finally:
+                server.shutdown()
+                server.server_close()
 
     def test_interrupt_stops_the_turn_through_the_cli(self):
         link = FakeLink()
