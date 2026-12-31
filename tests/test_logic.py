@@ -8085,6 +8085,25 @@ class BubbleTextDocument(unittest.TestCase):
         self.assertIn("Robo", doc.toPlainText())
         self.assertIn("hello there", doc.toPlainText())
 
+    def test_two_sentences_on_separate_source_lines_stay_separate(self):
+        from botwidget.qt_ui.text_doc import selected_text
+        doc, _panels = self.document([{"role": "bot", "text": "First sentence.\nSecond sentence."}])
+        self.assertEqual(doc.toPlainText(), "First sentence.\nSecond sentence.",
+                          "a source line break stays a break in the rendered document")
+        self.assertEqual(selected_text(doc, 0, 10**9), "First sentence.\nSecond sentence.",
+                          "a copied selection keeps the break between the sentences")
+        self.assertEqual(selected_text(doc, 15, 10**9), "Second sentence.",
+                          "a selection starting on the separator copies the second sentence alone, "
+                          "not glued to the first and not with a stray leading break")
+
+    def test_a_wrapped_paragraph_joins_with_a_space_and_the_next_line_with_a_break(self):
+        from botwidget.qt_ui.text_doc import selected_text
+        text = "word " * 30 + "\nSecond sentence."
+        doc, _panels = self.document([{"role": "bot", "text": text}])
+        self.assertEqual(selected_text(doc, 0, 10**9),
+                         "word " * 29 + "word\nSecond sentence.",
+                         "wrapped rows rejoin with a space, the next source line with a break")
+
     def test_a_table_row_wider_than_measured_does_not_wrap_again_and_push_the_text_below(self):
         table = "| Ticket | Titel | Status |\n|---|---|---|\n| DT-14479 | Send all custom alerts | Backlog |"
         messages = [{"role": "bot", "text": table}, {"role": "user", "text": "Daarna"}]
