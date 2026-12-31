@@ -289,6 +289,83 @@ class WakeWord(unittest.TestCase):
         listener.stop()
         self.assertEqual(heard, ["Close the door"])
 
+    def test_empty_utterance_drops_instead_of_leaving_the_heard_feedback_on(self):
+        """Should drop on an empty utterance transcription, send nothing, and keep listening."""
+        heard, dropped = [], []
+        dropped_event = threading.Event()
+        listener = self._listener(["Hey Bot", "   "],
+                                   on_utterance=lambda text: heard.append(text),
+                                   on_drop=lambda: (dropped.append(1), dropped_event.set()))
+        listener.start()
+        self.assertTrue(dropped_event.wait(5))
+        time.sleep(0.2)
+        listener.stop()
+        self.assertEqual(heard, [])
+        self.assertEqual(dropped, [1], "one wake, one drop; later silent windows must not drop again")
+
+    def _loud_recorder(self, fail_on=()):
+        """A recorder factory writing a loud WAV, failing start() on the given 1-based calls."""
+        calls = []
+
+        class FakeRecorder:
+            def start(self, path):
+                calls.append(1)
+                if len(calls) in fail_on:
+                    raise RuntimeError("no recorder")
+                with wave.open(path, "wb") as audio:
+                    audio.setparams((1, 2, speech.SAMPLE_RATE, 0, "NONE", ""))
+                    audio.writeframes(b"\xe8\x03" * 800)
+
+            def stop(self):
+                pass
+
+        return FakeRecorder
+
+    def test_failed_utterance_transcription_drops_instead_of_sending(self):
+        """Should drop when the utterance transcription raises, send nothing, and keep listening."""
+        calls = []
+
+        def transcribe(_path):
+            calls.append(1)
+            if len(calls) == 1:
+                return "Hey Bot"
+            if len(calls) == 2:
+                raise RuntimeError("whisper failed")
+            return "nothing"
+
+        heard, dropped = [], []
+        dropped_event = threading.Event()
+        listener = speech.WakeListener(
+            window_seconds=0.05, utterance_seconds=0.05, recorder_factory=self._loud_recorder(),
+            transcribe=transcribe, ready=lambda: [],
+            on_utterance=lambda text: heard.append(text),
+            on_drop=lambda: (dropped.append(1), dropped_event.set()))
+        listener.start()
+        self.assertTrue(dropped_event.wait(5))
+        time.sleep(0.2)
+        listener.stop()
+        self.assertEqual(heard, [])
+        self.assertEqual(dropped, [1])
+
+    def test_none_recorder_result_drops_and_resumes_listening(self):
+        """Should drop when the utterance recorder fails, send nothing, and keep listening."""
+        remaining = iter(["Hey Bot", "Open the door", "nothing"])
+        heard, dropped = [], []
+        dropped_event = threading.Event()
+        listener = speech.WakeListener(
+            window_seconds=0.05, utterance_seconds=0.05,
+            recorder_factory=self._loud_recorder(fail_on={2}),  # the utterance, not the wake window
+            transcribe=lambda _path: next(remaining, "nothing"), ready=lambda: [],
+            on_utterance=lambda text: heard.append(text),
+            on_drop=lambda: (dropped.append(1), dropped_event.set()))
+        listener.start()
+        self.assertTrue(dropped_event.wait(5))
+        time.sleep(0.2)
+        self.assertTrue(listener.active, "a failed utterance recorder must not kill the listener")
+        listener.stop()
+        self.assertEqual(heard, [])
+        self.assertEqual(dropped, [1])
+
     def test_stop_during_transcription_keeps_thread_and_start_resumes_without_duplicate(self):
         """Should not clear the listener while a long transcription lives, and re-enabling should resume it."""
         heard = []
@@ -517,6 +594,18 @@ class BubbleVoice(unittest.TestCase):
         self.assertFalse(self.bubble._wake_capturing)
         self.assertEqual(self.bubble._entry.placeholderText(), "Listening… release to send")
         self.bubble._recording = None
+
+    def test_a_dropped_wake_capture_clears_the_heard_feedback(self):
+        """Should clear _wake_capturing and restore normal mic behaviour when a wake ends undelivered."""
+        from botwidget.qt_ui.faces import Faces
+        self.bubble._wake_heard()
+        self.assertTrue(self.bubble._wake_capturing)
+        faces = Faces.__new__(Faces)
+        faces.faces = {"test": SimpleNamespace(bubble=self.bubble)}
+        faces._wake_dropped()
+        self.assertFalse(self.bubble._wake_capturing)
+        self.assertEqual(self.face.sent, [])
+        self.assertEqual(self.bubble._entry.placeholderText(), "Send a message…")
 
     def test_typed_input_is_unchanged(self):
         """Should send exactly what was typed, through the same _send path."""

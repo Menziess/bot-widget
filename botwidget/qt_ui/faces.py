@@ -291,6 +291,7 @@ class Faces(QObject):
     models_listed = Signal()  # a service answered the question which models it offers
     wake_heard = Signal()  # "Hey Bot" matched, on the Qt thread: show the listening feedback
     wake_utterance = Signal(str)  # the utterance after a wake word, on the Qt thread: send it like a mic message
+    wake_dropped = Signal()  # a wake capture ended with no delivery, on the Qt thread: clear the feedback
 
     def __init__(self):
         super().__init__()
@@ -378,6 +379,7 @@ class Faces(QObject):
         self.models_listed.connect(self._models_listed)
         self.wake_heard.connect(self._wake_heard)
         self.wake_utterance.connect(self._wake_utterance)
+        self.wake_dropped.connect(self._wake_dropped)
         if wake_word_enabled():
             self._start_wake_listener()  # the setting was already saved; just start listening
         self.relay = grok_relay.Relay(self.relay_message.emit)
@@ -758,7 +760,8 @@ class Faces(QObject):
             return
         self._wake_listener = speech.WakeListener(
             on_wake=lambda: self.wake_heard.emit(),
-            on_utterance=lambda text: self.wake_utterance.emit(text))
+            on_utterance=lambda text: self.wake_utterance.emit(text),
+            on_drop=lambda: self.wake_dropped.emit())
         self._wake_listener.start()
 
     def _stop_wake_listener(self):
@@ -788,9 +791,17 @@ class Faces(QObject):
         if face is not None:
             face.bubble._wake_heard()
 
+    def _wake_dropped(self):
+        """Clear wake feedback on every bubble: the target may have changed since the wake."""
+        for face in self.faces.values():
+            bubble = getattr(face, "bubble", None)
+            if bubble is not None:
+                bubble._wake_drop()
+
     def _wake_utterance(self, text: str):
         face = self._wake_target()
         if face is None:
+            self._wake_dropped()  # no bubble to deliver to: clear any feedback left on
             return
         if getattr(face.bubble, "_recording", None) is not None \
                 or getattr(face.bubble, "_transcribing", False):
