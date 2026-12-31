@@ -367,14 +367,6 @@ def _run_check(command, expected, label):
     return check
 
 
-def _check_greet_import(folder, answer):
-    app = Path(folder, "app.py").read_text() if os.path.isfile(os.path.join(folder, "app.py")) else ""
-    if "from helpers import greet" not in app:
-        return "app.py still imports the wrong name"
-    return _run_check(["python", "-c", "from app import greet_user; print(greet_user('Ada'))"],
-                      "Hello, Ada", "greet import").__call__(folder, answer)
-
-
 _CODING_PROMPT = ("Make the tests pass. Run `python -m unittest discover` in this workspace, "
                   "fix the code (not the tests) so they pass, and run them again to confirm.")
 
@@ -457,9 +449,12 @@ CODING_FIX_SPECS = [
      "check": _run_check(["python", "main.py"], "6", "main.py")},
     {"id": "greet_wrong_import", "category": "wrong_import", "prompt": _CODING_PROMPT,
      "files": {"helpers.py": "def greet(name):\n    return f'Hello, {name}'\n",
-               "app.py": "from helpers import say_hello\n\ndef greet_user(name):\n    return say_hello(name)\n"},
+               "app.py": "from helpers import say_hello\n\ndef greet_user(name):\n    return say_hello(name)\n",
+               "test_app.py": "import unittest\nfrom app import greet_user\n\nclass T(unittest.TestCase):\n"
+                              "    def test_greet_user(self):\n        self.assertEqual(greet_user('Ada'), 'Hello, Ada')\n"
+                              "        self.assertEqual(greet_user('Bo'), 'Hello, Bo')\n\nif __name__ == '__main__':\n    unittest.main()\n"},
      "solution": {"app.py": "from helpers import greet\n\ndef greet_user(name):\n    return greet(name)\n"},
-     "check": _check_greet_import},
+     "check": _unittest_check("test_app")},
 ]
 
 CODING_FIX_SPLIT = {
