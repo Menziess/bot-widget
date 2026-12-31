@@ -77,16 +77,7 @@ from harness.agent.workspace import (
 from harness.stream_text import fold_chunk, note_raw, silent_nudge
 
 MAX_STEPS = 200  # default for HARNESS_MAX_STEPS: a tool loop that never settles must still end the turn
-FINAL_ANSWER_TOOL = "final_answer"  # the only tool offered once the step cap is hit
-FINAL_ANSWER_SPEC = {"type": "function", "function": {
-    "name": FINAL_ANSWER_TOOL,
-    "description": "Give the final answer for this turn. Call this when the step cap is reached: "
-                   "do not call any other tool. Put the whole answer in answer.",
-    "parameters": {"type": "object", "properties": {"answer": {"type": "string",
-                     "description": "The final answer to show the user, from what you already found."}},
-                   "required": ["answer"]}}}
-FINAL_ANSWER_NUDGE = ("Step cap reached: you have used {max_steps} steps in this turn. Do not call any "
-                       "other tool. Call final_answer with your final answer now, from what you already have.")
+FINAL_ANSWER_TOOL = "final_answer"  # a final_answer call on the frozen last step still carries the answer
 PLANNING_INTERVAL = 0  # default for HARNESS_PLANNING_INTERVAL: every N tool steps, record a one-line plan; 0 is off
 TOOL_WRITE_STUB = 120  # characters of a spilled tool result the session keeps at write time; the whole output stays in the spill file
 SEARCH_STEPS = 10  # default for HARNESS_SEARCH_STEPS: this many steps of only searches in a row end the turn; 0 is off
@@ -306,6 +297,7 @@ class LeanAgent:
         self._route = "main"  # the route of the turn in progress, for the usage line
         self._summary_task = None  # compaction from the previous turn, running in the background
         self._last_request = None  # the messages just sent, so a summary can extend them instead of re-prefilling
+        self._last_specs = None  # the capped tool list those messages were sent with
         self.conn = None
         self._cancelled: set[str] = set()
         self._turns: set[str] = set()  # a session with a turn running: only then does a cancel mean anything
@@ -770,8 +762,10 @@ class LeanAgent:
         governor.reset()  # direct _answer callers (job follow-ups) get a fresh limit too
         goal_judge = GoalJudge() if goal_judge_enabled() else None
         required = ""
-        capped = False  # the step cap was hit: one more step, final_answer only, then the turn ends
+        capped = False  # the step cap was hit: one more step on the frozen request, tools forbidden, then the turn ends
         cap_notice = ""
+        frozen_messages: list[dict] | None = None  # the last request, replayed byte-identically on the capped step
+        frozen_specs: list[dict] | None = None
         max_steps = max(_env_int("HARNESS_MAX_STEPS", MAX_STEPS), 1)
         loop = LoopDetector(_env_int("HARNESS_LOOP_REPEATS", LOOP_REPEATS), _env_int("HARNESS_SEARCH_STEPS", SEARCH_STEPS),
                             _env_int("HARNESS_FAIL_STEPS", FAIL_STEPS), max_steps=max_steps)
@@ -829,7 +823,14 @@ class LeanAgent:
                 digest = self._prompt_digest(messages)
             await self._usage(session_id, store)
             while True:  # the max_steps stop rule in the table ends this; a closing step ends it too
-                await self._drain_steers(session_id, store, messages)
+                if capped and frozen_messages is not None:
+                    # Frozen last step: replay the previous request exactly, so the cached prefix
+                    # survives; required="none" forbids tool calls, so the step must answer in text.
+                    step_messages = copy.deepcopy(frozen_messages)
+                    step_specs = frozen_specs
+                else:
+                    await self._drain_steers(session_id, store, messages)
+                    step_messages, step_specs = messages, None
                 steps += 1
                 mark = answer.text  # what stays on screen if this step turns out to be progress
                 try:
@@ -837,9 +838,9 @@ class LeanAgent:
                 except Exception:
                     prior_results = []
                 try:
-                    step = await self._step_or_retry_stall(session_id, store, messages, usage, answer,
+                    step = await self._step_or_retry_stall(session_id, store, step_messages, usage, answer,
                                                            governor.nudged, required,
-                                                           specs=[FINAL_ANSWER_SPEC] if capped else None)
+                                                           specs=step_specs)
                 except ModelError as error:
                     # H8: the API refused the whole prompt: shorten the history and go on, once.
                     if retried or not _condense_worthy(error) or not await self._condense(store, messages):
@@ -859,9 +860,9 @@ class LeanAgent:
                 last = {"finish": step.finish, "calls": len(step.calls), "thought_chars": step.thought_chars,
                         "text_tail": step.text[-200:], **({"condensed": True} if retried else {})}
                 if capped:
-                    # The one forced step after the cap: final_answer becomes the answer, plain text is
-                    # accepted as the answer, and any other call is dropped, not run — so the turn ends
-                    # here however the model answered, and no tool loop can continue past the cap.
+                    # The one frozen step after the cap: plain text is the answer, a final_answer call
+                    # still carries it, and any other call is dropped, not run — so the turn ends here
+                    # however the model answered, and no tool loop can continue past the cap.
                     await self._abandon_pending(step)
                     last["step_limit"] = max_steps
                     if step.cancelled:
@@ -941,14 +942,15 @@ class LeanAgent:
                     continue
                 if verdict.action == "stop":
                     if verdict.reason.kind == "max_steps":
-                        # Stop tool calling, but do not end on a notice alone: one forced step may
-                        # only call final_answer, so the turn still gets its answer.
+                        # Freeze the request this step was sent: the next step replays it with tools
+                        # forbidden, so the turn still gets its answer without moving the prefix.
                         capped = True
                         cap_notice = verdict.reason.notice
                         last["step_limit"] = verdict.reason.budget
-                        messages.append({"role": "user",
-                                          "content": FINAL_ANSWER_NUDGE.format(max_steps=max_steps)})
-                        required = FINAL_ANSWER_TOOL
+                        if self._last_request is not None:
+                            frozen_messages = copy.deepcopy(self._last_request)
+                            frozen_specs = copy.deepcopy(self._last_specs) if self._last_specs is not None else None
+                        required = "none"
                         continue
                     notice = verdict.reason.notice
                     last["loop"] = verdict.reason.subject
@@ -2249,6 +2251,7 @@ class LeanAgent:
                 capped = context.cap_schemas(offered, getattr(self.model, "context_size", 0))
                 context.fit(messages, capped, getattr(self.model, "context_size", 0))
                 self._last_request = copy.deepcopy(messages)  # the request about to be sent, verbatim
+                self._last_specs = copy.deepcopy(capped)  # the capped tool list those messages were sent with
                 for event in self.model.stream(messages, tools=capped, stop=stop,
                                                opened=lambda reply: self._replies.__setitem__(session_id, reply),
                                                **({"tool": tool} if tool else {})):
