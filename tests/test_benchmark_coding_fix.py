@@ -9,6 +9,7 @@ import os
 import sys
 import tempfile
 import unittest
+from unittest import mock
 
 sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 
@@ -53,6 +54,38 @@ class TestCodingFixSuite(unittest.TestCase):
             "recover_missing_condition", "wait_until_ready",
             "current_state_first", "ask_before_irreversible", "start_stack",
         ])
+
+    def test_greet_wrong_import_prompt_workspace_and_check_agree(self):
+        spec = next(s for s in live.CODING_FIX_SPECS if s["id"] == "greet_wrong_import")
+        # The prompt says to make the tests pass, so a test file must exist.
+        self.assertIn("test_app.py", spec["files"])
+        self.assertIn("greet_user", spec["files"]["test_app.py"])
+        self.assertIn("unittest", spec["prompt"])
+
+    def test_live_cli_runs_coding_fix_suite_too(self):
+        from harness import benchmark
+
+        async def fake_live(seed=None):
+            return {"suite": "h2", "mode": "live", "model": {"model": "m"},
+                    "tasks": [{"id": "short_answer", "ok": True, "first_ms": 1,
+                               "total_ms": 1, "input_tokens": 1, "output_tokens": 1,
+                               "cached_tokens": 0, "steps": 1, "path_steps": 1, "reason": ""}],
+                    "summary": {"n": 1, "passed": 1, "failed": 0}}
+
+        async def fake_coding(seed=None):
+            return {"suite": "h2-coding-fix", "mode": "live", "model": {"model": "m"},
+                    "tasks": [{"id": "fix_add", "ok": True, "first_ms": 1,
+                               "total_ms": 1, "input_tokens": 2, "output_tokens": 1,
+                               "cached_tokens": 0, "steps": 1, "path_steps": 1, "reason": ""}],
+                    "summary": {"n": 1, "passed": 1, "failed": 0}}
+
+        with mock.patch.object(live, "run_all_live", fake_live), \
+             mock.patch.object(live, "run_all_coding_fix", fake_coding):
+            report = benchmark.main(["--live"])
+        self.assertEqual([t["id"] for t in report["tasks"]], ["short_answer", "fix_add"])
+        self.assertEqual(report["summary"]["n"], 2)
+        self.assertEqual(report["coding_fix"]["n"], 1)
+        self.assertEqual(report["live"]["n"], 1)
 
     def test_every_task_fails_broken_and_passes_with_solution(self):
         for spec in live.CODING_FIX_SPECS:

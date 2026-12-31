@@ -731,7 +731,7 @@ def main(argv=None):
     parser.add_argument("--out", metavar="PATH", help="Write JSON report to file")
     parser.add_argument("--json", action="store_true", help="Print JSON report to stdout")
     parser.add_argument("--live", action="store_true",
-                        help="Measure the same tasks against a real model (opt-in; not used by tests)")
+                        help="Measure the live tasks plus the coding-fix suite against a real model (opt-in; not used by tests)")
     parser.add_argument("--seed", type=int, metavar="N",
                         help="Fixed seed sent to the model for reproducible A/B pairs (live mode only)")
     parser.add_argument("--compare", nargs="+", metavar="BEFORE.json",
@@ -789,8 +789,15 @@ def main(argv=None):
             reps=args.reps, with_pi=args.pi, agent_python=args.agent_python or None,
             pythonpath=args.pythonpath or None, **({"base_url": args.base_url} if args.base_url else {})))
     elif args.live:
-        from harness.benchmark_live import run_all_live
-        report = asyncio.run(run_all_live(seed=args.seed))
+        from harness.benchmark_live import run_all_coding_fix, run_all_live
+        live_report = asyncio.run(run_all_live(seed=args.seed))
+        coding_report = asyncio.run(run_all_coding_fix(seed=args.seed))
+        tasks = live_report["tasks"] + coding_report["tasks"]
+        report = {"suite": "h2", "mode": "live", "model": live_report.get("model"),
+                  "tasks": tasks, "summary": _summary(tasks),
+                  "live": live_report["summary"], "coding_fix": coding_report["summary"]}
+        if args.seed is not None:
+            report["seed"] = args.seed
     else:
         report = asyncio.run(run_all())
 

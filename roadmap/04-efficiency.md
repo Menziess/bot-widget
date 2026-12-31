@@ -174,17 +174,22 @@ guard, off-by-one, wrong import, failing test, and one multi-file edit. The
 suite is split into disjoint train (5), dev (4) and test (4) groups
 (`CODING_FIX_SPLIT`), run with `run_all_coding_fix(split=...)`; tuning stays
 on train, the reported score comes from test. The ten existing live tasks are
-unchanged. Offline proof of solvability: `tests/test_benchmark_coding_fix.py`
-applies each `solution` and re-runs its check, and confirms the broken state
-fails first.
+unchanged, and `python -m harness.benchmark --live` now runs them plus the
+13 coding-fix tasks in one combined report. Offline proof of solvability:
+`tests/test_benchmark_coding_fix.py` applies each `solution` and re-runs its
+check, and confirms the broken state fails first.
 
 External validation is a separate, periodic-only pilot in
 `harness/benchmark_external.py` (SWE-bench Lite and Terminal-Bench subsets,
 fixed seed 1 and temperature 0.7, at least 5 runs per task), gated behind
 `HARNESS_EXTERNAL_PILOT=1` and the `--external` flag, so the normal live run
-stays fast and offline. Its reporting math (pass@1 from first runs, median
-steps and input tokens, flip rate between consecutive runs) is covered by
-`tests/test_benchmark_external.py` with fixtures only.
+stays fast and offline. Datasets are local JSONL files in
+`HARNESS_EXTERNAL_DATASETS` (one task record per line: prompt, starting
+`files`, and a `check` command re-run after the turn); the model is fixed via
+`HARNESS_PILOT_MODEL`, and the real runner drives the agent in a temp
+workspace per rep. Its reporting math (pass@1 from first runs, median steps
+and input tokens, flip rate between consecutive runs) and the loader are
+covered by `tests/test_benchmark_external.py` with fixtures only.
 
 No live or external-pilot run is recorded here yet: this environment has no
 model key, so the coding-fix suite and the pilot have not been measured
