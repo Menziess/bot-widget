@@ -21,6 +21,16 @@ class _LocalModel:
     model_owned_by = ""
 
 
+class PromiseEnforcementRule(unittest.TestCase):
+    """A promise must name its enforcement in the same message; the rule stays in SYSTEM."""
+
+    def test_system_requires_enforcement_for_promises(self):
+        text = context.SYSTEM
+        self.assertIn("A promise you state in a message must name, in the same message, how it will be enforced",
+                      text)
+        self.assertIn("A promise with no enforcement named is not made", text)
+
+
 class StaticSystemPrefix(unittest.TestCase):
     """The first system message is static text only, so the cached prefix stays byte-identical
     between turns even when runtime facts or the workspace differ."""
