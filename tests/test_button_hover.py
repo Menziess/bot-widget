@@ -25,6 +25,18 @@ class ButtonHover(unittest.TestCase):
         button._follow_pointer()
         self.assertEqual(button.grab().toImage().pixelColor(50, 14).name(), before)
 
+    def test_a_dark_button_is_white_text_for_dark_panels(self):
+        app = QApplication.instance() or QApplication([])
+        window = QWidget()
+        window.resize(200, 100)
+        button = ActionButton("▶ Send now", window, dark=True)
+        button.setGeometry(10, 10, 100, 28)
+        window.show()
+        self.addCleanup(window.close)
+        self.assertIn("#ffffff", button.styleSheet())
+        self.assertIn("rgba(255, 255, 255, 14)", button.styleSheet())
+        self.assertIn("#ffffff", ActionButton.DARK_STYLE)
+
     def test_an_action_of_a_row_is_hovered_by_the_pointer_position_alone(self):
         app = QApplication.instance() or QApplication([])
         window = QWidget()

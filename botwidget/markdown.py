@@ -201,10 +201,12 @@ def text_block(size: int, indent: int, prefix: str, grey: bool, chunks: list) ->
             "grey": grey, "head": False, "chunks": chunks}
 
 
-def control_block(control: str, label: str, command: str, on: bool | None = None) -> dict:
+def control_block(control: str, label: str, command: str, on: bool | None = None,
+                  dark: bool = False) -> dict:
     """A real form element in the bubble: a "toggle" with a state, a "slider" with a value (0 to 100), or a "button".
-    The window draws the widget."""
+    The window draws the widget. *dark* marks a button drawn over a dark panel, so its text is white."""
     return {"kind": "control", "control": control, "label": label, "command": command, "on": on,
+            "dark": dark,
             "size": 15, "indent": 0, "prefix": "", "grey": False, "chunks": []}
 
 
@@ -307,7 +309,7 @@ def conversation_blocks(messages: list, bot_name: str, limit: int = 6,
             blocks.append(text_block(11, 0, "", True, [(label, "b")]))
         blocks.extend(md_blocks(text))
         if queued and send_now:
-            blocks.append(control_block("button", "▶ Send now", f"send_now/{queued}"))
+            blocks.append(control_block("button", "▶ Send now", f"send_now/{queued}", dark=True))
     return blocks
 
 

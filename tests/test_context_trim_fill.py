@@ -31,7 +31,7 @@ class TrimFill(unittest.TestCase):
                 os.environ[name] = value
 
     def _small_store(self) -> SessionStore:
-        """One short turn: base alone sits under 0.9 at 1400, the full block tips it over."""
+        """One short turn: base alone sits under 0.9 at 1600, the full block tips it over."""
         folder = tempfile.mkdtemp()
         self.addCleanup(shutil.rmtree, folder, True)
         store = SessionStore(folder)
@@ -55,7 +55,7 @@ class TrimFill(unittest.TestCase):
                          "under the threshold nothing changes")
 
         # Same store: the wide build cached the full block, the narrow one must re-check it.
-        narrow = context.build(store, "Ada", model_window=1400)
+        narrow = context.build(store, "Ada", model_window=1600)
         narrow_block = self._memory_block(narrow)
         kept = narrow_block.count("MARKER-")
         self.assertGreater(kept, 1, "trimming stops as soon as the prefix fits, not at one memory")

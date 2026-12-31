@@ -228,9 +228,15 @@ class ActionButton(PointerWatch, QPushButton):
              f" QPushButton[hot=\"true\"] {{ background: rgba(11, 109, 211, 26); color: {SAND_ACCENT}; }}"
              f" QPushButton:pressed {{ background: rgba(11, 109, 211, 46); }}")
 
-    def __init__(self, label: str, parent=None):
+    DARK_STYLE = ("QPushButton { background: rgba(255, 255, 255, 14); color: #ffffff; border: none;"
+                  " border-radius: 14px; padding: 0px 14px; min-height: 0px; "
+                  f"font-family: '{SAND_SANS}'; font-size: {BUBBLE_FONT}px; }}"
+                  " QPushButton[hot=\"true\"] { background: rgba(11, 109, 211, 64); color: #ffffff; }"
+                  " QPushButton:pressed { background: rgba(11, 109, 211, 100); color: #ffffff; }")
+
+    def __init__(self, label: str, parent=None, dark: bool = False):
         super().__init__(label, parent)
-        self.setStyleSheet(self.STYLE)
+        self.setStyleSheet(self.DARK_STYLE if dark else self.STYLE)
         self.setCursor(Qt.PointingHandCursor)
         self.setFocusPolicy(Qt.NoFocus)
         self._watch_pointer()

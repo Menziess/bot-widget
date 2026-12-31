@@ -2076,7 +2076,7 @@ class BubbleWindow(QWidget):
                                                line_height(line))))
                 y += line_height(line)
         key = tuple((line["control"], line["label"], line["command"], line.get("on"), line.get("value"),
-                     tuple((action["label"], action["command"]) for action in line.get("actions") or []))
+                     line.get("dark"), tuple((action["label"], action["command"]) for action in line.get("actions") or []))
                     for line, _rect in wanted)
         if key != self._controls_key:
             for widget in self._control_widgets:
@@ -2132,7 +2132,7 @@ class BubbleWindow(QWidget):
         if line["control"] == "toggle":
             widget = Switch(line["label"], bool(line["on"]), self._text)
         else:
-            widget = ActionButton(line["label"], self._text)
+            widget = ActionButton(line["label"], self._text, dark=bool(line.get("dark")))
         widget.clicked.connect(lambda _checked=False, command=line["command"]: self.command.emit(command))
         return widget
 

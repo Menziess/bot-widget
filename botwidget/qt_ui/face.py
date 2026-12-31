@@ -1676,7 +1676,7 @@ class FaceWindow(MarkedShow, QWidget):
                 blocks += conversation_blocks(
                     [{"role": "user", "text": attachments.label_with(item["text"], item["files"]),
                       "queued": item["id"]}], self.bot_name, limit=1, max_chars=10 ** 9)
-                blocks.append(control_block("button", "▶ Send now", f"send_now/{item['id']}"))
+                blocks.append(control_block("button", "▶ Send now", f"send_now/{item['id']}", dark=True))
         if not self._has_attention():  # the bot does not think while it waits for you
             blocks += [role_panel("bot"), plain_block("busy")]
         text = block_text(blocks) + "|field" + ("|busy" if any(block.get("kind") == "busy" for block in blocks) else "")
