@@ -371,15 +371,20 @@ class WakeListener:
 
     Runs on a daemon thread. ``on_wake`` fires (on the listener thread) as soon as the phrase
     matches, before the utterance is recorded, so the UI can show feedback; ``on_utterance``
-    fires with the transcribed utterance only when a match was heard. ``cancel()`` discards
-    an utterance in progress and resumes listening. Nothing is sent without a match.
+    fires with the transcribed utterance only when a match was heard. ``on_drop`` fires on
+    every other terminal path after a match (empty or failed transcription, no recorder,
+    cancel/stop during capture), so the feedback never stays on without a delivery.
+    ``cancel()`` discards an utterance in progress and resumes listening. Nothing is sent
+    without a match.
     """
 
-    def __init__(self, *, on_wake=None, on_utterance=None, window_seconds: float = WAKE_WINDOW_SECONDS,
+    def __init__(self, *, on_wake=None, on_utterance=None, on_drop=None,
+                 window_seconds: float = WAKE_WINDOW_SECONDS,
                  utterance_seconds: float = WAKE_UTTERANCE_SECONDS, recorder_factory=None,
                  transcribe=None, energy_gate: bool = True, ready=None):
         self._on_wake = on_wake or (lambda: None)
         self._on_utterance = on_utterance or (lambda text: None)
+        self._on_drop = on_drop or (lambda: None)
         self._window_seconds = window_seconds
         self._utterance_seconds = utterance_seconds
         self._recorder_factory = recorder_factory or Recorder
@@ -499,9 +504,13 @@ class WakeListener:
             if not is_wake_phrase(text):
                 continue
             self._on_wake()
-            utterance = self._record(self._utterance_seconds)
+            try:
+                utterance = self._record(self._utterance_seconds)
+            except Exception:
+                utterance = None
             if utterance is None:
                 self._cancel.clear()
+                self._dropped()
                 continue
             try:
                 heard = self._transcribe(utterance)
@@ -513,9 +522,19 @@ class WakeListener:
             # that phase is only honoured here, so a cancelled utterance is dropped.
             if self._stop.is_set() or self._cancel.is_set():
                 self._cancel.clear()
+                self._dropped()
                 continue
             if heard.strip():
                 self._on_utterance(heard)
+            else:
+                self._dropped()  # empty/failed transcription: clear the heard feedback, send nothing
+
+    def _dropped(self) -> None:
+        """Tell the UI the capture after a wake ended without a delivery."""
+        try:
+            self._on_drop()
+        except Exception:
+            pass
 
 
 def _remove(path: str) -> None:

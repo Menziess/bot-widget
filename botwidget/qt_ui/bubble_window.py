@@ -1441,7 +1441,7 @@ class BubbleWindow(QWidget):
         elif self._transcribing:
             self._voice_state("busy", "Transcribing…")
         else:
-            self._voice_state("")
+            self._voice_state("", "Send a message…")
 
     def cancel_wake_capture(self):
         """Cancel a wake-word utterance: stop the listener's recording and clear the feedback."""
