@@ -708,6 +708,8 @@ class FaceWindow(MarkedShow, QWidget):
             self.link.cancel()
             # Now, not when the agent has wound down: the busy animations end with the click.
             self._asked = False
+            self.bubble._voice_sent = False  # no reply is coming: a voice hold must not outlive the turn
+            self.bubble._voice_seen_working = False
             self._sync_bubble(self._latest(), force=True)
 
     def _on_update_dot(self, point) -> bool:
@@ -1688,6 +1690,8 @@ class FaceWindow(MarkedShow, QWidget):
         if self._asked and self._failed_note and not self._working and self._failed_since_asked(chat.get("failed_at")):
             # The turn for the message that went out ended in failure: no answer is coming, so no more thinking.
             self._asked = False
+            self.bubble._voice_sent = False
+            self.bubble._voice_seen_working = False
             self.react("error")
         if chat.get("resend") and not self._working and chat["resend"] != getattr(self, "_resend_shown", ""):
             # A parse failure kept the message: put it back in the field to resend without retyping.

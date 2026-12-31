@@ -293,12 +293,14 @@ class BubbleVoice(unittest.TestCase):
         self.assertTrue(self.bubble._entry.isReadOnly())
         self.bubble._transcribing = False
         self.bubble._voice_sent = True
-        self.bubble.set_queueing(True)
-        self.assertTrue(self.bubble._entry.isReadOnly())
-        self.assertTrue(self.bubble._entry.mic_button.isEnabled(), "the mic stays pressable while held")
         self.bubble.set_queueing(False)  # the poll right after a send still sees no turn
-        self.assertTrue(self.bubble._entry.isReadOnly(), "still held until a bot message arrives")
+        self.assertTrue(self.bubble._entry.isReadOnly(), "still held: the turn has not been seen yet")
         self.assertTrue(self.bubble._voice_sent)
+        self.bubble.set_queueing(True)  # the turn runs
+        self.assertTrue(self.bubble._entry.mic_button.isEnabled(), "the mic stays pressable while held")
+        self.bubble.set_queueing(False)  # turn over (answered or interrupted): release
+        self.assertFalse(self.bubble._entry.isReadOnly())
+        self.assertFalse(self.bubble._voice_sent)
 
     def test_typed_input_is_unchanged(self):
         """Should send exactly what was typed, through the same _send path."""

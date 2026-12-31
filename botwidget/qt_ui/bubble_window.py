@@ -1000,6 +1000,7 @@ class BubbleWindow(QWidget):
         self._last_record_path = None
         self._transcribing = False
         self._voice_sent = False  # a transcribed message is out: the field stays disabled until the bot replies
+        self._voice_seen_working = False  # the turn was seen running: an idle poll after that releases the field
         self._entry.mic_button.pressed.connect(self._start_voice)
         self._entry.mic_button.released.connect(self._stop_voice)
         self.transcribed.connect(self._on_transcribed)
@@ -1775,8 +1776,13 @@ class BubbleWindow(QWidget):
         own code, so nothing can be typed until it is done."""
         self._entry.slash_button.set_stopping(queueing)
         # Locked disables the whole field (mic included); a voice hold is read-only only, so the mic can release.
-        # _voice_sent is cleared by the face when a new bot message arrives, not by queueing alone:
-        # the poll right after a send still sees no turn, so clearing here would re-enable the field at once.
+        # The face clears _voice_sent on a new bot message; here it also clears once the turn has been seen
+        # running and goes idle again (interrupt/stop ends the turn without a reply).
+        if queueing and self._voice_sent:
+            self._voice_seen_working = True
+        elif not queueing and self._voice_seen_working:
+            self._voice_sent = False
+            self._voice_seen_working = False
         if self._entry.isEnabled() == locked:
             self._entry.setEnabled(not locked)
         voice_hold = self._transcribing or self._recording is not None or self._voice_sent
