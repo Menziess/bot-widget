@@ -21,6 +21,7 @@ from botwidget import (
     grok_relay,
     grokbot,
     hermesbot,
+    speech,
     startup,
     updates,
 )
@@ -45,6 +46,7 @@ from botwidget.config import (
     set_source_enabled,
     source_enabled,
     sources_off,
+    wake_word_enabled,
     widget_config,
 )
 from botwidget.openbot import gbot_installed, grok_bot_status, list_bots, openbot_installed
@@ -287,6 +289,8 @@ class Faces(QObject):
     grok_probed = Signal()  # the roster came back, so the Grok Bot face can take its own avatar
     relay_message = Signal(object)  # a relay message, handled on the Qt thread
     models_listed = Signal()  # a service answered the question which models it offers
+    wake_heard = Signal()  # "Hey Bot" matched, on the Qt thread: show the listening feedback
+    wake_utterance = Signal(str)  # the utterance after a wake word, on the Qt thread: send it like a mic message
 
     def __init__(self):
         super().__init__()
@@ -372,6 +376,10 @@ class Faces(QObject):
         self._settle_placeholder()
         self.relay_message.connect(self.apply_relay)
         self.models_listed.connect(self._models_listed)
+        self.wake_heard.connect(self._wake_heard)
+        self.wake_utterance.connect(self._wake_utterance)
+        if wake_word_enabled():
+            self._start_wake_listener()  # the setting was already saved; just start listening
         self.relay = grok_relay.Relay(self.relay_message.emit)
         self.relay.start()
 
@@ -685,6 +693,7 @@ class Faces(QObject):
             "update": self.update.version if self.update else "",
             "staged_update": self.update.version if self.staged and self.update else "",
             "sound": config.get("sound") is True, "quiet_hours": config.get("quiet_hours") is True,
+            "wake_word": wake_word_enabled(),
             "always_on_top": always_on_top(), "can_pick_desktops": CAN_PICK_DESKTOPS,
             "can_glass": glass.available(), "glass_clear": glass.clear_percent(),
             "all_desktops": all_desktops(), "login": startup.is_enabled(), "check_updates": check_updates(),
@@ -731,7 +740,57 @@ class Faces(QObject):
         "check_updates": lambda faces, on: save_widget_config(check_updates=on),
         "save_battery": lambda faces, on: save_widget_config(save_battery=on),
         "auto_update": lambda faces, on: save_widget_config(auto_update=on),
+        "wake_word": lambda faces, on: faces._set_wake_word(on),
     }
+
+    def _set_wake_word(self, on: bool):
+        """Persist the toggle and start or stop listening at once; the mic press/release path is untouched."""
+        save_widget_config(wake_word=on)
+        if on:
+            self._start_wake_listener()
+        else:
+            self._stop_wake_listener()
+
+    def _start_wake_listener(self):
+        if getattr(self, "_wake_listener", None) and self._wake_listener.active:
+            return
+        self._wake_listener = speech.WakeListener(
+            on_wake=lambda: self.wake_heard.emit(),
+            on_utterance=lambda text: self.wake_utterance.emit(text))
+        self._wake_listener.start()
+
+    def _stop_wake_listener(self):
+        listener = getattr(self, "_wake_listener", None)
+        if listener is not None:
+            listener.stop()
+            self._wake_listener = None
+
+    def cancel_wake(self):
+        """Cancel the utterance being recorded after a wake word; listening resumes."""
+        listener = getattr(self, "_wake_listener", None)
+        if listener is not None:
+            listener.cancel()
+        for face in self.faces.values():
+            face.bubble.cancel_wake_capture()
+
+    def _wake_target(self):
+        """The face to wake: the one whose bubble is up, else the first face."""
+        for face in self.faces.values():
+            if face.bubble.isVisible():
+                return face
+        return next(iter(self.faces.values()), None)
+
+    def _wake_heard(self):
+        face = self._wake_target()
+        if face is not None:
+            face.bubble._wake_heard()
+
+    def _wake_utterance(self, text: str):
+        face = self._wake_target()
+        if face is None or getattr(face.bubble, "_recording", None) is not None \
+                or getattr(face.bubble, "_transcribing", False):
+            return  # the user is holding the mic or a transcription is running: do not double-send
+        face.bubble._wake_deliver(text)
     CONNECTIONS = {"openbot": "openbot", "grokbot": "gbot", "hermesbot": "hermes"}
     LINKS = {"openbot": OPENBOT_URL, "grokbot": GROKBOT_URL, "hermesbot": HERMES_URL, "download": updates.DOWNLOAD_URL}
 

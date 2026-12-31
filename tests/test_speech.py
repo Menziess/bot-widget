@@ -5,6 +5,7 @@ or speech model is needed."""
 import os
 import subprocess
 import tempfile
+import threading
 import time
 import unittest
 import wave
@@ -13,7 +14,7 @@ from unittest import mock
 
 os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
 
-from botwidget import speech
+from botwidget import config, speech
 
 
 class PureSpeech(unittest.TestCase):
@@ -151,6 +152,102 @@ class PureSpeech(unittest.TestCase):
             recorder.stop()
         killpg.assert_called_once_with(4242, speech.signal.SIGINT)
         proc.wait.assert_called_once()
+
+
+class WakeWordSetting(unittest.TestCase):
+    def test_wake_word_is_off_until_saved_on(self):
+        """Should default off, and persist through save_widget_config like the other toggles."""
+        with tempfile.TemporaryDirectory() as folder:
+            old = config.CONFIG_PATH
+            self.addCleanup(setattr, config, "CONFIG_PATH", old)
+            config.CONFIG_PATH = os.path.join(folder, "widget.json")
+            config._config_read[:] = [None, {}]
+            self.assertFalse(config.wake_word_enabled())
+            config.save_widget_config(wake_word=True)
+            config._config_read[:] = [None, {}]
+            self.assertTrue(config.wake_word_enabled())
+            config.save_widget_config(wake_word=False)
+            config._config_read[:] = [None, {}]
+            self.assertFalse(config.wake_word_enabled())
+
+
+class WakeWord(unittest.TestCase):
+    def test_wake_phrase_matches_exact_two_words_only(self):
+        """Should match "Hey Bot" in any case/punctuation, and reject near words and fragments."""
+        for text in ("Hey Bot", "hey bot", "Hey, Bot!", "Well, hey bot, what is up?"):
+            self.assertTrue(speech.is_wake_phrase(text), text)
+        for text in ("Hey Bob", "Hello Bot", "Hey", "Bot", "Hey Botany", "", "Hey there"):
+            self.assertFalse(speech.is_wake_phrase(text), text)
+
+    def test_energy_gate_skips_silent_windows(self):
+        """Should skip transcription for silence and run it for a loud window."""
+        with tempfile.TemporaryDirectory() as folder:
+            for amplitude, expected in ((1, False), (1000, True)):
+                path = os.path.join(folder, f"{amplitude}.wav")
+                with wave.open(path, "wb") as audio:
+                    audio.setparams((1, 2, speech.SAMPLE_RATE, 0, "NONE", ""))
+                    audio.writeframes(bytes([amplitude & 0xFF, (amplitude >> 8) & 0xFF]) * 100)
+                self.assertEqual(speech.has_speech(path), expected)
+
+    def _listener(self, transcripts, **kwargs):
+        """A listener on a fake recorder that writes a loud WAV; transcripts are consumed in order."""
+        class FakeRecorder:
+            def start(self, path):
+                with wave.open(path, "wb") as audio:
+                    audio.setparams((1, 2, speech.SAMPLE_RATE, 0, "NONE", ""))
+                    audio.writeframes(b"\xe8\x03" * 800)  # amplitude 1000
+
+            def stop(self):
+                pass
+
+        remaining = list(transcripts)
+        return speech.WakeListener(
+            window_seconds=kwargs.pop("window_seconds", 0.05),
+            utterance_seconds=kwargs.pop("utterance_seconds", 0.05),
+            recorder_factory=FakeRecorder,
+            transcribe=lambda _path: remaining.pop(0) if remaining else "nothing",
+            ready=lambda: [], **kwargs)
+
+    def test_no_send_without_a_wake_match(self):
+        """Should never call on_wake or on_utterance for non-matching transcripts."""
+        woken, heard = [], []
+        listener = self._listener(["Hello Bob", "Hey there", "Hello Bot"],
+                                 on_wake=lambda: woken.append(1),
+                                 on_utterance=lambda text: heard.append(text))
+        listener.start()
+        time.sleep(0.3)
+        listener.stop()
+        self.assertEqual(woken, [])
+        self.assertEqual(heard, [])
+
+    def test_a_match_records_the_following_utterance_and_sends_it(self):
+        """Should wake on the phrase and deliver only the following utterance as text."""
+        heard = []
+        done = threading.Event()
+        listener = self._listener(
+            ["Hello Bob", "Hey Bot", "Open the door"],
+            on_wake=lambda: None,
+            on_utterance=lambda text: (heard.append(text), done.set()))
+        listener.start()
+        self.assertTrue(done.wait(5))
+        listener.stop()
+        self.assertEqual(heard, ["Open the door"])
+
+    def test_cancel_discards_the_utterance_and_resumes_listening(self):
+        """Should drop the utterance recording on cancel, deliver nothing, and keep listening."""
+        heard, woken = [], []
+        woken_event = threading.Event()
+        listener = self._listener(
+            ["Hey Bot", "Open the door", "Hey Bot", "Close the door"],
+            window_seconds=0.05, utterance_seconds=5.0,
+            on_wake=lambda: (woken.append(1), woken_event.set()),
+            on_utterance=lambda text: heard.append(text))
+        listener.start()
+        self.assertTrue(woken_event.wait(5))
+        listener.cancel()
+        time.sleep(0.3)
+        listener.stop()
+        self.assertEqual(heard, [])
 
 
 class FakeFace:
