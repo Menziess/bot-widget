@@ -130,7 +130,9 @@ def selected_text(doc, start: int, end: int) -> str:
     parts, block = [], doc.findBlock(start)
     while block.isValid() and block.position() < end:
         first, last = max(start, block.position()), min(end, block.position() + block.length() - 1)
-        if last > first or not parts:
+        if last > first:
+            # A block that gives no characters (a separator position, an empty line) adds no part:
+            # the next block that does gives the separator, so a line break never vanishes or doubles.
             text = block.text()[first - block.position():last - block.position()]
             parts.append((" " if block.userState() == 1 else "\n", text))
         block = block.next()
