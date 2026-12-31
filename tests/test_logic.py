@@ -2823,6 +2823,43 @@ class BubbleHover(unittest.TestCase):
         self.assertEqual(self.window._queue, [])
         self.assertEqual(bubble._entry.text(), "Change me")
         self.assertNotIn("Queued", bubble.full_text)
+        self.assertEqual(config.queued_messages("t"), [], "editing a queued message clears its saved entry")
+
+    def test_a_queued_message_survives_a_restart_as_queued_in_order(self):
+        from pathlib import Path
+
+        self.type_while_working("First")
+        self.window.on_user_message("Second")
+        self.window.on_user_message("With file", files=[Path("/x/one.png")])
+        queued = list(self.window._queue)
+        self.assertEqual([item["text"] for item in queued], ["First", "Second", "With file"])
+        again = self.face.FaceWindow("t", "Test", spot=(300, 400))
+        self.addCleanup(again.close_face)
+        again._poll_timer.stop()
+        self.assertEqual(again._queue, queued, "restored in order, with the same ids and files")
+        self.assertEqual(again._outbox.items, [], "restoring does not send it")
+        again._next_queued()
+        self.assertEqual(again._queue, queued, "restored queue stays queued until the user acts")
+        self.assertEqual(again._outbox.items, [])
+        again._edit_queued(queued[0]["id"])
+        self.assertEqual([item["text"] for item in again._queue], ["Second", "With file"])
+        self.assertEqual([item["text"] for item in config.queued_messages("t")], ["Second", "With file"])
+
+    def test_the_saved_queue_shrinks_as_it_goes_out(self):
+        self.start_working()
+        self.window.on_user_message("First")
+        self.window.on_user_message("Second")
+        self.assertEqual([item["text"] for item in config.queued_messages("t")], ["First", "Second"])
+        self.state["activity"] = ""
+        self.window._sync_bubble(self.face.latest_chat("t"))
+        self.assertEqual([item["text"] for item in config.queued_messages("t")], ["Second"],
+                          "First went out, so only Second stays saved")
+        self.window._outbox.items.clear()
+        self.state["activity"] = "reading"
+        self.window._sync_bubble(self.face.latest_chat("t"))
+        self.state["activity"] = ""
+        self.window._sync_bubble(self.face.latest_chat("t"))
+        self.assertEqual(config.queued_messages("t"), [], "nothing left queued, nothing left saved")
 
     def test_play_on_a_queued_message_while_the_bot_works_delivers_it_and_dequeues_it(self):
         import time

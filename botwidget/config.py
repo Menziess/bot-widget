@@ -68,7 +68,7 @@ WORK_POLL_INTERVAL = 1  # second, while the turn is running
 CONFIG_PATH = os.path.join(APP_DIR, "widget.json")
 
 
-SETTING_KEYS = ("drafts", "save_battery", "sound", "quiet_hours", "all_desktops", "always_on_top", "check_updates", "auto_update", "login_default_applied", "unlinked_hint_shown", "variant",
+SETTING_KEYS = ("drafts", "queues", "save_battery", "sound", "quiet_hours", "all_desktops", "always_on_top", "check_updates", "auto_update", "login_default_applied", "unlinked_hint_shown", "variant",
                 "local_command", "local_repo", "muted_bots", "glass_clear", "grokbot_target", "hermesbot_target",
                 "outside_bots", "grok_relay",
                 "acp_bots", "connections", "sources_off", "remote_control", "page_memory_s", "task_notify",
@@ -146,6 +146,36 @@ def set_draft(agent_id: str, text: str):
     if text:
         drafts[agent_id] = text
     save_widget_config(drafts=drafts)
+
+
+def _clean_queue(items) -> list:
+    """Queued messages as stored: only well-formed items, in order, files as strings."""
+    if not isinstance(items, list):
+        return []
+    cleaned = []
+    for item in items:
+        if not isinstance(item, dict) or not isinstance(item.get("text"), str) or not isinstance(item.get("id"), str) or not item["id"]:
+            continue
+        files = item.get("files")
+        if not isinstance(files, list):
+            continue
+        cleaned.append({"text": item["text"], "files": [str(file) for file in files], "id": item["id"]})
+    return cleaned
+
+
+def queued_messages(agent_id: str) -> list:
+    """Messages waiting in a bot's queue, as they were when the widget last ran."""
+    queues = widget_config().get("queues")
+    return _clean_queue(queues.get(agent_id)) if isinstance(queues, dict) else []
+
+
+def set_queued_messages(agent_id: str, items: list):
+    raw = widget_config().get("queues")
+    queues = {k: _clean_queue(v) for k, v in raw.items() if k != agent_id} if isinstance(raw, dict) else {}
+    cleaned = _clean_queue(items)
+    if cleaned:
+        queues[agent_id] = cleaned
+    save_widget_config(queues=queues)
 
 
 _config_read: list = [None, {}]
