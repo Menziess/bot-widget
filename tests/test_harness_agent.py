@@ -761,8 +761,27 @@ def _cap_call(i, name="ping", **args):
     return {"id": f"c{i}", "type": "function", "function": {"name": name, "arguments": json.dumps(args)}}
 
 
+class _RecordingModel:
+    """ScriptModel that also keeps a copy of every request it was sent."""
+
+    def __init__(self, scripts=()):
+        from tests.test_h7_diffs import ScriptModel
+        self._inner = ScriptModel(scripts)
+        self.seen = []  # messages per stream call
+        self.seen_tools = []  # tools kwarg per stream call
+
+    def __getattr__(self, name):
+        return getattr(self._inner, name)
+
+    def stream(self, messages, tools=None, stop=None, opened=None, tool=""):
+        import copy
+        self.seen.append(copy.deepcopy(messages))
+        self.seen_tools.append(copy.deepcopy(tools))
+        yield from self._inner.stream(messages, tools=tools, stop=stop, opened=opened, tool=tool)
+
+
 class StepCap(unittest.IsolatedAsyncioTestCase):
-    """The step cap: at HARNESS_MAX_STEPS the turn stops calling tools and is forced to final_answer."""
+    """The step cap: at HARNESS_MAX_STEPS the turn replays the frozen request once, tools forbidden."""
 
     async def _run(self, scripts, **env):
         for key, value in env.items():
@@ -776,9 +795,9 @@ class StepCap(unittest.IsolatedAsyncioTestCase):
 
         from harness.agent.agent import LeanAgent
         from harness.agent.tools import Tool
-        from tests.test_h7_diffs import ScriptModel, _Conn
+        from tests.test_h7_diffs import _Conn
 
-        model = ScriptModel(scripts)
+        model = _RecordingModel(scripts)
         agent = LeanAgent("st", model, folder=folder)
         conn = _Conn()
         agent.on_connect(conn)
@@ -795,13 +814,26 @@ class StepCap(unittest.IsolatedAsyncioTestCase):
                         ("finish", "tool_calls")])
         agent, model, text = await self._run(scripts, HARNESS_MAX_STEPS="2")
         self.assertEqual(len(self.pings), 2, "no tool runs after the cap")
-        self.assertEqual(model.required, ["", "", "final_answer"], "the forced step must call final_answer")
+        self.assertEqual(model.required, ["", "", "none"], "the frozen last step forbids tool calls")
         self.assertEqual(model.scripts, [])
         self.assertIn("Final from cap.", text)
         self.assertNotIn("I stopped after 2 steps", text, "final_answer replaces the stop notice")
         store = agent.stores[next(iter(agent.stores))]
         self.assertEqual([m["text"] for m in store.messages() if m["role"] == "bot" and m["text"]],
                          ["Final from cap."])
+
+    async def test_frozen_last_step_replays_previous_request(self):
+        scripts = [[("tool_calls", [_cap_call(i, n=i)]), ("finish", "tool_calls")] for i in range(2)]
+        scripts.append([("text", "from what I already have"), ("finish", "stop")])
+        _agent, model, text = await self._run(scripts, HARNESS_MAX_STEPS="2")
+        self.assertEqual(len(model.seen), 3)
+        self.assertEqual(model.seen[-1], model.seen[-2],
+                         "the frozen last step must be byte-identical to the step before it")
+        self.assertNotEqual(model.seen[0], model.seen[1], "a normal turn still grows between steps")
+        self.assertEqual(model.seen_tools[-1], model.seen_tools[-2],
+                         "the frozen last step must hold the tool list of the step before it")
+        self.assertEqual(model.required[-1], "none", "the frozen step forbids further tool calls")
+        self.assertIn("from what I already have", text)
 
     async def test_under_cap_turn_finishes_normally(self):
         scripts = [[("tool_calls", [_cap_call(0, n=1)]), ("finish", "tool_calls")],

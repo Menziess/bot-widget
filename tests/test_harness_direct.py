@@ -667,7 +667,7 @@ class DirectAgent(unittest.IsolatedAsyncioTestCase):
         result = await agent.prompt(session, [Block("loop")])
         self.assertEqual(result.stop_reason, "end_turn")
         self.assertEqual(len(model.scripts), 0)
-        self.assertEqual(model.required[-1], "final_answer", "the forced step after the cap calls final_answer")
+        self.assertEqual(model.required[-1], "none", "the frozen step after the cap forbids tool calls")
 
     async def test_a_broken_mcp_command_does_not_take_the_turn_down(self):
         """Should remember that the MCP server failed and still answer."""

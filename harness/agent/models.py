@@ -220,8 +220,10 @@ class ChatCompletions:
         payload: dict = {"model": self.model}
         if tools:
             payload["tools"] = self._stable_tools(tools)
-            if tool:
-                payload["tool_choice"] = {"type": "function", "function": {"name": tool}}
+        if tool == "none":
+            payload["tool_choice"] = "none"  # forbid tool calls: the frozen last step answers in text
+        elif tool and tools:
+            payload["tool_choice"] = {"type": "function", "function": {"name": tool}}
         payload["messages"] = coalesce_system_messages(messages)
         if any(message.get("cache") is True for message in payload["messages"]):
             # A cache-marked stable prefix (context.build(cached=True)): ask the provider to
@@ -575,7 +577,9 @@ class AnthropicMessages:
                 body["tools"].append(converted)
             # One mark on the last tool caches the whole tools array; the API caps breakpoints at four.
             body["tools"][-1]["cache_control"] = {"type": "ephemeral"}
-            if tool:
+            if tool == "none":
+                body["tool_choice"] = {"type": "none"}
+            elif tool:
                 body["tool_choice"] = {"type": "tool", "name": tool}
         return body
 
