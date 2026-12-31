@@ -249,6 +249,61 @@ class WakeWord(unittest.TestCase):
         listener.stop()
         self.assertEqual(heard, [])
 
+    def _blocking_listener(self, heard, done_text):
+        """A listener whose second transcription (the utterance) blocks until released."""
+        class FakeRecorder:
+            def start(self, path):
+                with wave.open(path, "wb") as audio:
+                    audio.setparams((1, 2, speech.SAMPLE_RATE, 0, "NONE", ""))
+                    audio.writeframes(b"\xe8\x03" * 800)
+
+            def stop(self):
+                pass
+
+        entered, release = threading.Event(), threading.Event()
+        remaining = ["Hey Bot", "Hey Bot", done_text]
+        calls = []
+        def transcribe(_path):
+            calls.append(1)
+            if len(calls) == 2:
+                entered.set()
+                release.wait(5)
+                return "Open the door"
+            return remaining.pop(0) if remaining else "nothing"
+        done = threading.Event()
+        listener = speech.WakeListener(
+            window_seconds=0.05, utterance_seconds=0.05, recorder_factory=FakeRecorder,
+            transcribe=transcribe, ready=lambda: [],
+            on_utterance=lambda text: (heard.append(text), done.set() if text == done_text else None))
+        return listener, entered, release, done
+
+    def test_cancel_during_utterance_transcription_drops_delivery(self):
+        """Should drop an utterance cancelled while its transcription runs, then resume listening."""
+        heard = []
+        listener, entered, release, done = self._blocking_listener(heard, "Close the door")
+        listener.start()
+        self.assertTrue(entered.wait(5))
+        listener.cancel()  # no recorder is active in this phase: only the flag can drop it
+        release.set()
+        self.assertTrue(done.wait(5))
+        listener.stop()
+        self.assertEqual(heard, ["Close the door"])
+
+    def test_stop_during_transcription_keeps_thread_and_start_resumes_without_duplicate(self):
+        """Should not clear the listener while a long transcription lives, and re-enabling should resume it."""
+        heard = []
+        listener, entered, release, done = self._blocking_listener(heard, "Close the door")
+        listener.start()
+        self.assertTrue(entered.wait(5))
+        listener.stop(timeout=0.2)
+        self.assertTrue(listener.active, "stop must not clear a still-running thread")
+        self.assertIsNotNone(listener._thread)
+        listener.start()  # re-enable while stopping: queue a resume, do not spawn a second listener
+        release.set()
+        self.assertTrue(done.wait(5))
+        listener.stop()
+        self.assertEqual(heard, ["Close the door"])
+
 
 class FakeFace:
     def __init__(self):
@@ -449,6 +504,19 @@ class BubbleVoice(unittest.TestCase):
         self.bubble.set_queueing(False)
         self.assertFalse(self.bubble._voice_sent)
         self.assertFalse(self.bubble._entry.isReadOnly())
+
+    def test_a_dropped_wake_utterance_clears_the_heard_feedback_and_keeps_a_mic_hold(self):
+        """Should clear _wake_capturing and restore Listening… when the mic is held, sending nothing."""
+        from botwidget.qt_ui.faces import Faces
+        self.bubble._wake_heard()
+        self.bubble._recording = mock.Mock()  # a mic hold, so _wake_utterance must drop
+        faces = Faces.__new__(Faces)
+        faces.faces = {"test": SimpleNamespace(bubble=self.bubble)}
+        faces._wake_utterance("Open the door")
+        self.assertEqual(self.face.sent, [])
+        self.assertFalse(self.bubble._wake_capturing)
+        self.assertEqual(self.bubble._entry.placeholderText(), "Listening… release to send")
+        self.bubble._recording = None
 
     def test_typed_input_is_unchanged(self):
         """Should send exactly what was typed, through the same _send path."""

@@ -752,7 +752,9 @@ class Faces(QObject):
             self._stop_wake_listener()
 
     def _start_wake_listener(self):
-        if getattr(self, "_wake_listener", None) and self._wake_listener.active:
+        existing = getattr(self, "_wake_listener", None)
+        if existing is not None and existing.active:
+            existing.start()  # resume a stopping listener; never spawn a duplicate
             return
         self._wake_listener = speech.WakeListener(
             on_wake=lambda: self.wake_heard.emit(),
@@ -763,7 +765,8 @@ class Faces(QObject):
         listener = getattr(self, "_wake_listener", None)
         if listener is not None:
             listener.stop()
-            self._wake_listener = None
+            if not listener.active:
+                self._wake_listener = None  # keep it while its thread still lives
 
     def cancel_wake(self):
         """Cancel the utterance being recorded after a wake word; listening resumes."""
@@ -787,9 +790,12 @@ class Faces(QObject):
 
     def _wake_utterance(self, text: str):
         face = self._wake_target()
-        if face is None or getattr(face.bubble, "_recording", None) is not None \
+        if face is None:
+            return
+        if getattr(face.bubble, "_recording", None) is not None \
                 or getattr(face.bubble, "_transcribing", False):
-            return  # the user is holding the mic or a transcription is running: do not double-send
+            face.bubble._wake_drop()  # do not double-send, and do not leave the heard feedback on
+            return
         face.bubble._wake_deliver(text)
     CONNECTIONS = {"openbot": "openbot", "grokbot": "gbot", "hermesbot": "hermes"}
     LINKS = {"openbot": OPENBOT_URL, "grokbot": GROKBOT_URL, "hermesbot": HERMES_URL, "download": updates.DOWNLOAD_URL}

@@ -388,6 +388,7 @@ class WakeListener:
         self._ready = ready or missing
         self._stop = threading.Event()
         self._cancel = threading.Event()
+        self._restart = False  # start() while a stopping thread still lives: resume when it exits
         self._thread = None
         self._current = None  # the recorder of the window being taken, so cancel() can stop it
 
@@ -397,18 +398,33 @@ class WakeListener:
 
     def start(self) -> None:
         if self.active:
+            if self._stop.is_set():
+                self._restart = True  # resume once the stopping thread exits, instead of a duplicate
             return
         self._stop.clear()
         self._cancel.clear()
-        self._thread = threading.Thread(target=self._listen, daemon=True, name="wake-word")
+        self._restart = False
+        self._thread = threading.Thread(target=self._run, daemon=True, name="wake-word")
         self._thread.start()
 
-    def stop(self) -> None:
+    def _run(self) -> None:
+        try:
+            self._listen()
+        finally:
+            restart, self._restart = self._restart, False
+            self._thread = None
+            if restart:
+                self.start()
+
+    def stop(self, timeout: float = 15) -> None:
         self._stop.set()
         self._cancel.set()
-        if self._thread is not None:
-            self._thread.join(timeout=15)
-            self._thread = None
+        self._restart = False
+        thread = self._thread
+        if thread is not None:
+            thread.join(timeout=timeout)
+            if not thread.is_alive() and self._thread is thread:
+                self._thread = None  # keep the thread while it still lives, so no duplicate starts
 
     def cancel(self) -> None:
         """Discard the utterance being recorded, if any, and go back to listening for the phrase."""
@@ -493,6 +509,11 @@ class WakeListener:
                 heard = ""
             finally:
                 _remove(utterance)
+            # Transcription is blocking and has no recorder to stop: a cancel/stop in
+            # that phase is only honoured here, so a cancelled utterance is dropped.
+            if self._stop.is_set() or self._cancel.is_set():
+                self._cancel.clear()
+                continue
             if heard.strip():
                 self._on_utterance(heard)
 
