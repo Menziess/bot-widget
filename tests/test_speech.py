@@ -504,6 +504,18 @@ class BubbleVoice(unittest.TestCase):
         self.assertTrue(self.bubble._voice_sent)
         transcribe.assert_called_once()
 
+    def test_the_hotkey_toggles_recording(self):
+        """Should start on one press, stop on the next, and transcribe once."""
+        recorder = mock.Mock()
+        with mock.patch.object(speech, "Recorder", return_value=recorder), \
+             mock.patch.object(speech, "transcribe_wav", return_value="Hallo bot") as transcribe:
+            self.bubble.toggle_voice()
+            self.assertTrue(recorder.start.called)
+            self.bubble.toggle_voice()
+            self._wait_idle()
+        self.assertEqual(self.face.sent, ["Hallo bot"])
+        transcribe.assert_called_once()
+
     def test_the_input_disables_on_press_without_waiting_for_a_poll(self):
         """Should disable the field at mic press and re-enable it when a transcription fails."""
         recorder = mock.Mock()

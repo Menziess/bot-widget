@@ -488,8 +488,9 @@ class AcpLink:
         with self._lock:
             base = self._note or self._context
             # A number alone ("1 background job") stays after the process is gone and says nothing
-            # the user can act on. The line is the command, and only while it is still running.
-            line = self._job_line if self._jobs and self._job_line else ""
+            # the user can act on. The line is the command while it runs, and the
+            # "reading the result" line while a finished job waits to be picked up.
+            line = self._job_line if self._job_line and (self._jobs or self._job_line.startswith("Background job")) else ""
             if base and line:
                 return f"{base} · {line}"
             return base or line
@@ -849,7 +850,9 @@ class AcpLink:
                         running = int(update.extra.get("jobs") or 0)
                         self.jobs_finished += max(0, self._jobs - running)
                         self._jobs = running
-                        if not running:
+                        # A finished job's line ("reading the result") must stay while it is
+                        # being picked up; the result delivery clears it via followup=False.
+                        if not running and not update.extra.get("job"):
                             self._job_line = ""
                     if update.extra.get("followup") is not None:
                         self._followup = bool(update.extra.get("followup"))

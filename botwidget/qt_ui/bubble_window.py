@@ -1073,6 +1073,19 @@ class BubbleWindow(QWidget):
 
     # ── Push-to-talk ────────────────────────────────────────────
 
+    def toggle_voice(self):
+        """The hotkey: start recording, or stop it if one is already running.
+
+        The mic button is a press-and-release hold; a keybinding cannot hold, so the
+        hotkey toggles. The press/release path above stays untouched.
+        """
+        if self._transcribing:
+            return
+        if self._recording is not None:
+            self._stop_voice()
+            return
+        self._start_voice()
+
     def _start_voice(self):
         if self._wake_capturing:
             self.cancel_wake_capture()  # pressing the mic cancels a wake-word utterance, instead of holding

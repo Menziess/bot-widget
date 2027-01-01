@@ -104,6 +104,16 @@ def _hotkey_handler(callback):
     return _HANDLER(on_event)
 
 
+def install_voice_hotkey() -> bool:
+    """No desktop keybinding here: the voice hotkey is a GNOME-only binding."""
+    return False
+
+
+def uninstall_voice_hotkey() -> bool:
+    """Nothing was installed here."""
+    return False
+
+
 def register_hotkey(callback) -> bool:
     """Call callback on Control+Option+Space, in any app. False when the system refuses the key."""
     class EventTypeSpec(ctypes.Structure):

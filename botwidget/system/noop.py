@@ -44,3 +44,13 @@ def hide_from_dock() -> None:
 def register_hotkey(callback) -> bool:
     """No global key combination here yet."""
     return False
+
+
+def install_voice_hotkey() -> bool:
+    """No desktop keybinding here: the voice hotkey is a GNOME-only binding."""
+    return False
+
+
+def uninstall_voice_hotkey() -> bool:
+    """Nothing was installed here."""
+    return False

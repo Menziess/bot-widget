@@ -28,6 +28,70 @@ from botwidget.system.noop import (  # noqa: F401 - part of this module's interf
 
 SOUND_FILE = "/usr/share/sounds/freedesktop/stereo/complete.oga"
 
+# The voice hotkey: GNOME has no in-process global keys under Wayland, so the binding lives in
+# custom-keybindings and runs the remote command that toggles recording on the first face.
+# The key is fixed and free: Super+V was taken by toggle-message-tray, so the voice hotkey is Super+R.
+VOICE_HOTKEY_LABEL = "Super+R"
+VOICE_HOTKEY_KEY = "<Super>r"
+_VOICE_KEYBINDING_PATH = "/org/gnome/settings-daemon/plugins/media-keys/custom-keybindings/custom0"
+
+
+def _gsettings(*args: str) -> bool:
+    return subprocess.run(["gsettings", *args], capture_output=True, text=True).returncode == 0
+
+
+def _voice_bindings() -> list:
+    """The custom-keybinding paths GNOME currently has, or [] when gsettings cannot say."""
+    done = subprocess.run(["gsettings", "get", "org.gnome.settings-daemon.plugins.media-keys",
+                           "custom-keybindings"], capture_output=True, text=True)
+    if done.returncode != 0:
+        return []
+    import ast
+    try:
+        return list(ast.literal_eval(done.stdout.strip()))
+    except (ValueError, SyntaxError):
+        return []
+
+
+def install_voice_hotkey() -> bool:
+    """Bind Super+R to the voice toggle, keeping every other custom binding.
+
+    The command is the remote `voice-toggle` of the first face, so it needs the
+    remote server; the toggle itself refuses when remote control is off.
+    """
+    if not shutil.which("gsettings"):
+        return False
+    paths = _voice_bindings()
+    path = _VOICE_KEYBINDING_PATH if _VOICE_KEYBINDING_PATH not in paths else \
+        next((f"{_VOICE_KEYBINDING_PATH[:-1]}{i}" for i in range(1, 10)
+              if f"{_VOICE_KEYBINDING_PATH[:-1]}{i}" not in paths), None)
+    if path is None:
+        return False
+    if path not in paths:
+        if not _gsettings("set", "org.gnome.settings-daemon.plugins.media-keys", "custom-keybindings",
+                          str(paths + [path])):
+            return False
+    return _gsettings("set",
+                      f"org.gnome.settings-daemon.plugins.media-keys.custom-keybinding:{path}", "name",
+                      "Bot Widget voice") and \
+        _gsettings("set",
+                   f"org.gnome.settings-daemon.plugins.media-keys.custom-keybinding:{path}", "binding",
+                   VOICE_HOTKEY_KEY) and \
+        _gsettings("set",
+                   f"org.gnome.settings-daemon.plugins.media-keys.custom-keybinding:{path}", "command",
+                   "botwidget voice-toggle")
+
+
+def uninstall_voice_hotkey() -> bool:
+    """Remove the voice binding, keeping every other custom binding."""
+    if not shutil.which("gsettings"):
+        return False
+    paths = _voice_bindings()
+    keep = [p for p in paths if not p.startswith(_VOICE_KEYBINDING_PATH[:-1])]
+    if len(keep) == len(paths):
+        return True
+    return _gsettings("set", "org.gnome.settings-daemon.plugins.media-keys", "custom-keybindings", str(keep))
+
 # Qt's xcb plugin leans on X11 libraries that the PySide6 wheel does not ship.
 # Debian and Ubuntu have them as separate packages; we put them in the Qt lib
 # folder ourselves, so a pip or uv install works without root.

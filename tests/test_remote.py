@@ -213,7 +213,8 @@ class RemoteTest(unittest.TestCase):
     def test_menu_and_voice_reach_the_face_and_read_shows_the_bubble(self):
         link = FakeLink()
         menu, voice = FakeSignal(), FakeSignal()
-        face = SimpleNamespace(link=link, menu_command=menu, offer_voice=voice,
+        toggle = FakeSignal()
+        face = SimpleNamespace(link=link, menu_command=menu, offer_voice=voice, voice_toggle=toggle,
                               bubble=SimpleNamespace(full_text="Yes, fast (142 MB)"), _voice_setup=True)
         faces = SimpleNamespace(faces={"acp:x": face})
         with tempfile.TemporaryDirectory() as folder, mock.patch.object(remote, "INFO", os.path.join(folder, "i")):
@@ -223,6 +224,8 @@ class RemoteTest(unittest.TestCase):
                 self.assertEqual(menu.emitted, [("voice/base",)])
                 self.assertTrue(remote._call("voice", {"bot": "acp:x", "voice": True})["ok"])
                 self.assertEqual(voice.emitted, [()])
+                self.assertTrue(remote._call("acp:x", {"voice_toggle": True})["ok"])
+                self.assertEqual(toggle.emitted, [()])
                 chat = remote._call("acp:x")
                 self.assertEqual(chat["bubble"], "Yes, fast (142 MB)")
                 self.assertTrue(chat["voice_setup"])

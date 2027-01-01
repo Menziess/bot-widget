@@ -116,6 +116,10 @@ def settings(state: dict) -> list:
     blocks.append(_row((f"Running the {state['channel']} version, v{state['version']}", "dim")))
     if state.get("hotkey"):
         blocks.append(_row((f"Open the chat from any app with {state['hotkey']}", "dim")))
+    blocks.append(_toggle("Voice hotkey: press Super+R to record, press again to send",
+                           "toggle/voice_hotkey", state.get("voice_hotkey", False)))
+    if state.get("voice_hotkey_label"):
+        blocks.append(_row((f"Record from any app with {state['voice_hotkey_label']}", "dim")))
     if state.get("switch_label"):
         blocks.append(_button(state["switch_label"], "action/switch"))
     if state.get("local_repo_open"):

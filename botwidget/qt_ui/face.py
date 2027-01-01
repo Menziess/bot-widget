@@ -295,6 +295,7 @@ class FaceWindow(MarkedShow, QWidget):
     stop_turn = Signal()  # stop the turn that is answering, from any thread: runs _stop_turn on the UI thread
     menu_command = Signal(str)  # a menu button was clicked, from any thread: runs _menu_command on the UI thread
     offer_voice = Signal()  # the mic was pressed with something missing, from any thread: runs offer_voice_setup
+    voice_toggle = Signal()  # the voice hotkey, from any thread: runs toggle_voice on the UI thread
 
     def __init__(self, agent_id: str, name: str,
                  spot=None, slot: int = 0, thread_id: str | None = None, faces=None,
@@ -433,6 +434,7 @@ class FaceWindow(MarkedShow, QWidget):
         self.reset_chat.connect(self.reset)
         self.menu_command.connect(self._menu_command)
         self.offer_voice.connect(self.offer_voice_setup)
+        self.voice_toggle.connect(self.toggle_voice)
         self._thinking = ThinkingRow(self)
 
         if spot:
@@ -2292,6 +2294,16 @@ class FaceWindow(MarkedShow, QWidget):
         twin = question_id.removesuffix(CUSTOM_SUFFIX) if question_id.endswith(CUSTOM_SUFFIX) \
             else question_id + CUSTOM_SUFFIX
         return question_id in answers or twin in answers
+
+    def toggle_voice(self):
+        """The voice hotkey: open the bubble, then toggle recording on it.
+
+        Opens the bubble first, because the mic only exists while it is pinned. A
+        second press stops the recording instead of starting another.
+        """
+        if not self.pinned:
+            self.pin()
+        self.bubble.toggle_voice()
 
     def offer_voice_setup(self):
         """The mic was pressed with something missing: the bot asks whether to install it."""

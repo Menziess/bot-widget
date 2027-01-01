@@ -23,7 +23,8 @@ from botwidget import attachments
 INFO = os.path.join(tempfile.gettempdir(), "bot_widget_remote.json")
 ASK_WAIT_S = 300
 # The one list of remote subcommands. The widget entry and the usage line read it from here.
-COMMANDS = ("bots", "read", "ask", "wake", "reply", "approve", "decline", "interrupt", "reset", "menu", "voice")
+COMMANDS = ("bots", "read", "ask", "wake", "reply", "approve", "decline", "interrupt", "reset", "menu", "voice",
+            "voice-toggle")
 
 
 IMAGE_EXT = {"image/png": ".png", "image/jpeg": ".jpg", "image/gif": ".gif", "image/webp": ".webp"}
@@ -73,7 +74,7 @@ def serve(faces) -> ThreadingHTTPServer:
             self.wfile.write(data)
 
         def _handle(self, bot: str, text, decision: dict | None = None, interrupt: bool = False, reset: bool = False,
-                    wake: bool = False, images=None, menu=None, voice: bool = False):
+                    wake: bool = False, images=None, menu=None, voice: bool = False, voice_toggle: bool = False):
             if self.headers.get("Authorization") != f"Bearer {token}":
                 return self._reply(403, {"error": "bad token"})
             if bot == "":
@@ -81,7 +82,7 @@ def serve(faces) -> ThreadingHTTPServer:
                           for fid, face in faces.faces.items()]
                 return self._reply(200, {"bots": list(faces.faces), "faces": listed})
             face = faces.faces.get(bot)
-            if face is None or face.link is None:
+            if face is None or (face.link is None and not voice_toggle):
                 return self._reply(404, {"error": f"no running bot {bot!r}", "bots": list(faces.faces)})
             if decision is not None:
                 done = face.link.decide(decision["id"], decision["accept"], "cli", decision["by"])
@@ -94,6 +95,9 @@ def serve(faces) -> ThreadingHTTPServer:
                 return self._reply(200, {"ok": True})
             if menu is not None:
                 face.menu_command.emit(menu)
+                return self._reply(200, {"ok": True})
+            if voice_toggle:
+                face.voice_toggle.emit()
                 return self._reply(200, {"ok": True})
             if voice:
                 face.offer_voice.emit()
@@ -126,9 +130,10 @@ def serve(faces) -> ThreadingHTTPServer:
             body = json.loads(self.rfile.read(int(self.headers.get("Content-Length") or 0)) or b"{}")
             decision = ({"id": str(body["id"]), "accept": bool(body["accept"]), "by": str(body["by"])}
                         if "accept" in body else None)
-            self._handle(str(body.get("bot") or ""), str(body.get("text") or ""), decision, bool(body.get("interrupt")),
+            # `bot` may ride in the path (voice-toggle) rather than the body.
+            self._handle(str(body.get("bot") or self.path.removeprefix("/").strip()), str(body.get("text") or ""), decision, bool(body.get("interrupt")),
                          bool(body.get("reset")), bool(body.get("wake")), body.get("images") or body.get("files"),
-                         body.get("menu"), bool(body.get("voice")))
+                         body.get("menu"), bool(body.get("voice")), bool(body.get("voice_toggle")))
 
     server = ThreadingHTTPServer(("127.0.0.1", 0), Handler)
     fd = os.open(INFO, os.O_WRONLY | os.O_CREAT | os.O_TRUNC, 0o600)
@@ -219,6 +224,13 @@ def main(args: list) -> None:
     elif command == "voice" and len(rest) == 1:
         done = _call("voice", {"bot": rest[0], "voice": True})
         print("ok" if done.get("ok") else done.get("error", "failed"))
+    elif command == "voice-toggle":
+        faces = _call("")["faces"]
+        if not faces:
+            print("no running bot", file=sys.stderr)
+            return
+        done = _call(faces[0]["id"], {"voice_toggle": True})
+        print("ok" if done.get("ok") else done.get("error", "failed"))
     else:
         sys.exit("usage: botwidget bots | read BOT | ask BOT TEXT | wake BOT TEXT | reply ID TEXT | "
-                 "approve|decline BOT REQUEST_ID --as NAME | interrupt BOT | reset BOT | menu BOT COMMAND | voice BOT")
+                 "approve|decline BOT REQUEST_ID --as NAME | interrupt BOT | reset BOT | menu BOT COMMAND | voice BOT | voice-toggle")

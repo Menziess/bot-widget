@@ -1414,6 +1414,11 @@ class LeanAgent:
             "Stop one background shell job by id. Needs permission.",
             {"type": "object", "properties": {"job_id": {"type": "string"}}, "required": ["job_id"]},
             self._cancel_job, writes=True))
+        self.tools.add(Tool(
+            "job_trace",
+            "Read the append-only lifecycle trace of background shell jobs for this session: "
+            "start, finish, cancel, exit code and duration, newest last.",
+            {"type": "object", "properties": {}}, self._job_trace))
         self._job_tools_ready = True
 
     def _note_adopted_jobs(self) -> None:
@@ -1448,6 +1453,13 @@ class LeanAgent:
             return "(no background jobs)"
         return self.jobs.list(self._tool_session)
 
+    def _job_trace(self, _arguments: dict) -> str:
+        """The append-only lifecycle trace for this session, so a reader follows
+        a job without polling `jobs`. Generic: every job and its start/finish."""
+        if self.jobs is None:
+            return "(no background jobs)"
+        return self.jobs.trace_text(self._tool_session)
+
     def _cancel_job(self, arguments: dict) -> str:
         if self.jobs is None:
             raise ToolError("no background jobs")
@@ -1476,7 +1488,8 @@ class LeanAgent:
         if self.conn is None:
             return
         count = self.jobs.running_count() if self.jobs else 0
-        meta = {"jobs_only": True, "jobs": count, "job": self.jobs.running_line() if self.jobs else ""}
+        meta = {"jobs_only": True, "jobs": count,
+                "job": self.jobs.jobs_status() if self.jobs else ""}
         if followup is not None:
             meta["followup"] = followup
         update = UsageUpdate(session_update="usage_update", used=0, size=0, field_meta=meta)
@@ -1484,6 +1497,12 @@ class LeanAgent:
 
     def _job_finished(self, session_id: str, text: str) -> None:
         """Watcher thread: queue the result. Never enter a turn that is already running."""
+        # The bubble note refreshes at completion, so a finished job is not left
+        # described as still running while the result waits for a free turn.
+        if self.jobs is not None and not self._shutting:
+            loop = self._aio
+            if loop is not None and not loop.is_closed():
+                asyncio.run_coroutine_threadsafe(self._jobs_ping(session_id), loop)
         if self._shutting:
             return
         loop = self._aio

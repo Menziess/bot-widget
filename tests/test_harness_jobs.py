@@ -347,7 +347,9 @@ class Jobs(unittest.TestCase):
         self.assertTrue(wait_until(lambda: done, 10))
         self.assertIn("exit_code: 0", done[0][1])
         self.assertIn("late", done[0][1])
-        self.assertEqual(os.listdir(folder), [], "nothing is left behind")
+        # The append-only trace survives; everything else is cleaned up.
+        self.assertEqual([name for name in os.listdir(folder) if name != "trace.jsonl"], [],
+                          "nothing is left behind")
         self.assertEqual(JobRunner(self.folder, lambda *_: None, state_dir=folder)._next, 1)
 
     @unittest.skipIf(os.name == "nt", "process groups and sh are POSIX")
@@ -396,6 +398,23 @@ class Jobs(unittest.TestCase):
         self.assertIn("Already running", again)
         self.assertIn("j1", again)
         self.assertEqual(self.runner.running_count(), 1)
+
+    def test_the_trace_is_append_only_and_filtered_by_session(self):
+        """Should record start and finish with exit and duration, and read them back per session."""
+        folder = tempfile.mkdtemp()
+        self.addCleanup(shutil.rmtree, folder, True)
+        runner = JobRunner(self.folder, lambda *_: None, state_dir=folder)
+        self.addCleanup(runner.kill_all)
+        runner.start("s1", py("print('one')"))
+        runner.start("s2", py("import sys; print('two'); sys.exit(3)"))
+        self.assertTrue(wait_until(lambda: len(runner.read_trace()) >= 4))
+        rows = runner.read_trace("s1")
+        self.assertEqual([row["event"] for row in rows if row["command"] == rows[0]["command"]],
+                          ["started", "finished"])
+        self.assertEqual(rows[1]["exit_code"], 0)
+        self.assertIn("dur=", runner.trace_text("s1"))
+        self.assertIn("two", runner.trace_text("s2"))
+        self.assertIn("exit=3", runner.trace_text("s2"))
 
     def test_output_is_a_tail_and_secrets_are_redacted(self):
         """Should keep the end of a long output and hide a token."""

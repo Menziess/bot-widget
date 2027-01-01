@@ -11,12 +11,14 @@ from botwidget.system.noop import (  # noqa: F401 - part of this module's interf
     activate_app,
     clear_backdrop,
     hide_from_dock,
+    install_voice_hotkey,
     is_shown_here,
     move_to_active_space,
     on_active_space,
     raise_window,
     register_hotkey,
     set_backdrop,
+    uninstall_voice_hotkey,
 )
 
 CAN_PICK_DESKTOPS = False

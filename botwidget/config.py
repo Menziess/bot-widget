@@ -73,7 +73,7 @@ SETTING_KEYS = ("drafts", "queues", "save_battery", "sound", "quiet_hours", "all
                 "local_command", "local_repo", "muted_bots", "glass_clear", "grokbot_target", "hermesbot_target",
                 "outside_bots", "grok_relay",
                 "acp_bots", "connections", "sources_off", "remote_control", "page_memory_s", "task_notify",
-                "whisper_cli", "whisper_model", "whisper_language", "wake_word")
+                "whisper_cli", "whisper_model", "whisper_language", "wake_word", "voice_hotkey")
 
 
 # With quiet hours on, the sound stays off from this hour until the other, around midnight.

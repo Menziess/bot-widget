@@ -55,15 +55,28 @@ from botwidget.qt_ui.bubble_window import MarkedShow
 from botwidget.qt_ui.face import FaceWindow, global_pointer
 from botwidget.qt_ui.native import native_id, raise_window, set_flags
 from botwidget.qt_ui.prewarm import prewarm
+
+
+def _voice_hotkey_label() -> str:
+    """The key the voice hotkey is bound to, on the platform that binds it."""
+    try:
+        from botwidget.system.linux import VOICE_HOTKEY_LABEL
+        return VOICE_HOTKEY_LABEL
+    except ImportError:
+        return ""
+
+
 from botwidget.system.current import (
     CAN_PICK_DESKTOPS,
     HOTKEY_LABEL,
     activate_app,
     can_install_update,
+    install_voice_hotkey,
     pointer_window,
     register_double_escape,
     send_behind_windows,
     set_double_escape_enabled,
+    uninstall_voice_hotkey,
 )
 from harness.agent.workspace import (
     check_approvals,
@@ -338,6 +351,7 @@ class Faces(QObject):
             self._catcher.show()
             desktops.apply(self._catcher)
         self.raise_bubbles()
+        self._restore_voice_hotkey()
         app = QGuiApplication.instance()
         if app is not None:
             app.primaryScreenChanged.connect(self._place_catcher)
@@ -692,6 +706,8 @@ class Faces(QObject):
         return {
             "version": __version__, "channel": channel.running(), "switch_label": channel.switch_label(),
             "hotkey": HOTKEY_LABEL if self.hotkey_on else "",
+            "voice_hotkey": config.get("voice_hotkey") is True,
+            "voice_hotkey_label": getattr(self, "_voice_hotkey_label", ""),
             "code_update": self.code_update, "code_update_error": self.code_update_error,
             "update": self.update.version if self.update else "",
             "staged_update": self.update.version if self.staged and self.update else "",
@@ -744,6 +760,7 @@ class Faces(QObject):
         "save_battery": lambda faces, on: save_widget_config(save_battery=on),
         "auto_update": lambda faces, on: save_widget_config(auto_update=on),
         "wake_word": lambda faces, on: faces._set_wake_word(on),
+        "voice_hotkey": lambda faces, on: faces._set_voice_hotkey(on),
     }
 
     def _set_wake_word(self, on: bool):
@@ -1294,6 +1311,31 @@ class Faces(QObject):
         save_widget_config(all_desktops=on)
         for face in self.faces.values():
             face.apply_desktops()
+
+    def _set_voice_hotkey(self, on: bool):
+        """On: bind the voice hotkey in the desktop; off: unbind it. The binding
+        needs the remote server, so enabling also asks for remote control."""
+        if on:
+            save_widget_config(voice_hotkey=True, remote_control=True)
+            if not install_voice_hotkey():
+                # The desktop refused: keep the setting off, rather than showing a
+                # hotkey that does nothing.
+                save_widget_config(voice_hotkey=False)
+                return
+            self._voice_hotkey_label = _voice_hotkey_label()
+        else:
+            uninstall_voice_hotkey()
+            save_widget_config(voice_hotkey=False)
+            self._voice_hotkey_label = ""
+
+    def _restore_voice_hotkey(self):
+        """Re-install the binding at startup when the toggle was left on: gsettings
+        bindings outlive the widget, but a fresh install keeps the menu label honest
+        if they were dropped. Runs only when the setting is on."""
+        if widget_config().get("voice_hotkey") is not True:
+            return
+        if install_voice_hotkey():
+            self._voice_hotkey_label = _voice_hotkey_label()
 
     def _set_always_on_top(self, on: bool):
         save_widget_config(always_on_top=on)

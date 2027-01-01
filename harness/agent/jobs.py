@@ -211,6 +211,7 @@ class JobRunner:
         self.timeout = timeout
         self.jobs: dict[str, Job] = {}
         self.secrets: set[str] = set()
+        self._trace_lock = threading.Lock()
         self._next = 1 + max((int(name[1:-5]) for name in os.listdir(self.dir)
                               if name.startswith("j") and name.endswith(".json") and name[1:-5].isdigit()), default=0)
         self._closed = False
@@ -257,6 +258,42 @@ class JobRunner:
         with open(self._path(job.id, "json"), "w") as fh:
             json.dump(record, fh)
 
+    def _trace(self, event: str, job: Job, **extra) -> None:
+        """One append-only trace line per lifecycle event, so a reader can follow a job without
+        polling `jobs`. Written in the jobs state directory, next to the job's own record file;
+        a failed write only logs, never blocks a job."""
+        entry = {"ts": time.time(), "event": event, "job_id": job.id, "session_id": job.session_id,
+                 "command": redact(job.command, self.secrets)}
+        entry.update(extra)
+        with self._trace_lock:
+            try:
+                with open(os.path.join(self.dir, "trace.jsonl"), "a") as fh:
+                    fh.write(json.dumps(entry, ensure_ascii=False) + "\n")
+            except OSError as error:
+                log.warning("job trace write failed: %s", error)
+
+    def read_trace(self, session_id: str | None = None, limit: int = 200) -> list[dict]:
+        """The trace lines, newest last, optionally only one session. Empty when nothing happened."""
+        try:
+            with open(os.path.join(self.dir, "trace.jsonl")) as fh:
+                rows = [json.loads(line) for line in fh if line.strip()]
+        except (OSError, ValueError):
+            return []
+        if session_id is not None:
+            rows = [row for row in rows if row.get("session_id") == session_id]
+        return rows[-max(1, int(limit)):]
+
+    def trace_text(self, session_id: str | None = None, limit: int = 200) -> str:
+        """The trace as one readable block, newest last, for a tool result or a wake."""
+        rows = self.read_trace(session_id, limit)
+        if not rows:
+            return "(no background jobs traced yet)"
+        return "\n".join(
+            f"{row.get('ts', 0):.3f} {row.get('job_id', '?')} {row.get('event', '?')} "
+            + (f"exit={row['exit_code']} " if row.get('exit_code') is not None else "")
+            + (f"dur={row['duration']}s " if row.get('duration') is not None else "")
+            + (row.get('detail') or row.get('command', '')) for row in rows)
+
     def _forget(self, job_id: str) -> None:
         for kind in ("json", "out", "err", "exit"):
             try:
@@ -299,6 +336,7 @@ class JobRunner:
             raise ToolError(f"shell not found: {error.strerror}") from error
         job.pid = job.proc.pid
         self._record(job)
+        self._trace("started", job)
         threading.Thread(target=self._watch, args=(job,), daemon=True, name=f"job-{job.id}").start()
         return f"Started background job {job.id}."
 
@@ -323,6 +361,20 @@ class JobRunner:
         elif job.pid:
             stop(job.pid)
 
+    def jobs_status(self) -> str:
+        """The job state for the bubble's note, from the trace: any job that finished without
+        being picked up yet. Called before a jobs-only ping, so the note is written at
+        the moment a job finishes, not only when the bubble next asks. The caller
+        already delivers the turn; this only says what is running and what is done."""
+        if not self.jobs:
+            return ""
+        rows = self.read_trace()
+        done = [row for row in rows if row.get("event") == "finished"]
+        running = [job for job in self.jobs.values() if job.status == "running"]
+        if done and not running:
+            return f"Background job {done[-1].get('job_id')} finished (exit {done[-1].get('exit_code')}); reading the result."
+        return self.running_line()
+
     def cancel(self, session_id: str, job_id: str) -> str:
         # No session check: a reset gives a new session id, and wake_listing lists every job of
         # this agent, so a job listed on a wake must be cancellable from the new session too.
@@ -334,6 +386,7 @@ class JobRunner:
         if job.status != "running":
             return f"{job_id} already {job.status}."
         job.cancelled = True
+        self._trace("cancelled", job)
         self._stop(job)
         return f"Cancelled {job_id}."
 
@@ -373,6 +426,7 @@ class JobRunner:
                 continue
             job.pid, job.wall, job.adopted = int(record["pid"]), float(record["wall"]), True
             job.started = time.monotonic() - (time.time() - job.wall)
+            self._trace("adopted", job)
             if not _alive(job.pid, job.command):
                 job.status = "exited"  # settled now, so the note for the session does not call it running
             with self._lock:
@@ -445,6 +499,9 @@ class JobRunner:
             "summary": summary,
             "status": job.status,
         }
+        self._trace("finished", job, exit_code=code, duration=payload["duration"],
+                    status=job.status, detail=redact(_summary(stdout, stderr, cut_out, cut_err),
+                                                    self.secrets)[:TAIL] if (stdout or stderr) else "")
         if not self._closed:
             self._hooks(job, payload, secret)
         if self._closed:
