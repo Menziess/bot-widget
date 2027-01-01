@@ -3067,10 +3067,10 @@ class BubbleHover(unittest.TestCase):
         bubble = self.open_settings()
         switches = [w for w in bubble._control_widgets if isinstance(w, Switch)]
         buttons = [w for w in bubble._control_widgets if isinstance(w, ActionButton)]
-        self.assertEqual(len(switches), 8)
+        self.assertEqual(len(switches), 9)
         self.assertEqual(action_labels(buttons), ["Quit Bot Widget"])
         self.assertEqual([w.isChecked() for w in switches],
-                         [True, False, False, True, False, True, False, True])
+                         [False, True, False, False, True, False, True, False, True])
         rows = [w.geometry().top() for w in switches]
         self.assertEqual(rows, sorted(rows), "in the order of the page")
         self.assertEqual(len(set(rows)), len(rows), "each in a row of its own")
@@ -3081,7 +3081,7 @@ class BubbleHover(unittest.TestCase):
         sent = []
         bubble.command.connect(sent.append)
         next(w for w in bubble._control_widgets if isinstance(w, Switch)).click()
-        self.assertEqual(sent, ["toggle/sound"])
+        self.assertEqual(sent, ["toggle/voice_hotkey"])
 
     def test_the_arrow_on_a_page_leads_back_to_the_command_list_and_that_to_the_chat(self):
         bubble = self.open_settings()
