@@ -447,6 +447,24 @@ class Turns(unittest.IsolatedAsyncioTestCase):
                 await agent.prompt("s", prompt)
         self.assertEqual(store.get("open_turn"), "1", "a turn cut off by a vanished client is picked up again")
 
+    async def test_a_wake_is_stored_as_a_notice_not_a_user_message(self):
+        """A wake must not become the turn's user_text and bury the user's own question."""
+        from unittest import mock
+
+        from acp.schema import PromptResponse, TextContentBlock
+
+        from harness.agent.agent import LeanAgent
+        agent = LeanAgent("Test", mock.Mock(model="m"), folder=self.folder)
+        store = SessionStore(self.folder)
+        self.addCleanup(store.close)
+        agent.stores["s"] = store
+        with mock.patch.object(LeanAgent, "_answer", return_value=PromptResponse(stop_reason="end_turn")):
+            await agent.prompt("s", [TextContentBlock(type="text", text="What is this output about?")])
+            await agent.prompt("s", [TextContentBlock(type="text", text="queue_empty: 3 tasks")], wake=True)
+        roles = [(m["role"], m["text"]) for m in store.messages()]
+        self.assertIn(("user", "What is this output about?"), roles)
+        self.assertIn(("notice", "queue_empty: 3 tasks"), roles)
+
     async def test_a_cancel_mid_stream_stops_the_answer_and_says_cancelled(self):
         self.model.first_delay = 0.0
         async with self.client() as client:

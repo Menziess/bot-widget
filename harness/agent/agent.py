@@ -611,7 +611,9 @@ class LeanAgent:
         self._route = router.classify(text, self.router_classifier)
         store = main
         if text != RESUME_PROMPT:
-            main.add("user", text)
+            # A wake is system news, not the user: store it as a notice so a later wake never
+            # becomes the turn's user_text and buries the user's own question.
+            main.add("notice" if kwargs.get("wake") else "user", text)
             store = await self._skill_target(main, text)
         elif self._skill_waiting(main):
             store = self._skill_store()
@@ -753,8 +755,11 @@ class LeanAgent:
         offered = {name for name in self.tools.tools if self.tools.find(name) is not None}
         history = store.messages(limit=12)
         earlier_users = [m["text"] for m in history if m["role"] == "user"]
+        # The turn is about the user's own message; a wake (notice) only supplies user_text
+        # when no user message exists at all (a pure wake turn).
         turn = Turn(user_text=next(
-            (m["text"] for m in reversed(store.messages()) if m["role"] in ("user", "notice")), ""),
+            (m["text"] for m in reversed(store.messages()) if m["role"] == "user"), "")
+            or next((m["text"] for m in reversed(store.messages()) if m["role"] == "notice"), ""),
                     earlier=tuple(m["text"] for m in history if m["role"] == "bot"),
                     prior_user=earlier_users[-2] if len(earlier_users) >= 2 else "",
                     offered=offered, skill_on=skill_on)
@@ -1276,7 +1281,7 @@ class LeanAgent:
         """
         steers = self._steers.pop(session_id, [])
         for text, wake in steers:
-            store.add("user", text)
+            store.add("notice" if wake else "user", text)
             messages.append({"role": "user", "content": text})
             if wake and self.jobs:
                 if listing := self.jobs.wake_listing():
