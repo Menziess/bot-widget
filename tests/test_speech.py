@@ -581,6 +581,23 @@ class BubbleVoice(unittest.TestCase):
         self.assertFalse(self.bubble._voice_release_watcher.isActive())
         transcribe.assert_not_called()
 
+    def test_dismissing_the_bubble_drops_an_unfinished_recording(self):
+        """Should stop the recorder and transcribe nothing when close_bubble hides the bubble mid-hold."""
+        recorder = mock.Mock()
+        with mock.patch.object(speech, "Recorder", return_value=recorder), \
+             mock.patch.object(speech, "transcribe_wav", return_value="Hallo bot") as transcribe:
+            self.bubble._entry.mic_button.pressed.emit()
+            self.bubble.kind = "say"  # close_bubble only acts on an open bubble
+            self.assertTrue(self.bubble.close_bubble("unpin"))
+            for _ in range(10):  # past the release watcher's 40 ms interval
+                self.app.processEvents()
+                time.sleep(0.01)
+        self.assertTrue(recorder.stop.called)
+        self.assertIsNone(self.bubble._recording)
+        self.assertFalse(self.bubble.isVisible())
+        self.assertFalse(self.bubble._voice_release_watcher.isActive())
+        transcribe.assert_not_called()
+
     def test_a_press_with_something_missing_offers_setup_and_records_nothing(self):
         """Should ask to set voice input up instead of starting the recorder."""
         self.face.offer_voice_setup = mock.Mock()

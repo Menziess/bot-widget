@@ -2877,6 +2877,7 @@ class BubbleWindow(QWidget):
             self._physics_on = False
             self._commands_forced = False
             self._show_commands([])
+            self._cancel_recording()  # hiding is the usual dismissal, not close(): drop a hold in progress
             self.hide()
             self._placed()
             return
