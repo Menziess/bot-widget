@@ -1136,6 +1136,27 @@ class BubbleWindow(QWidget):
         recorder.stop()
         threading.Thread(target=self._transcribe_now, args=(path,), daemon=True, name="speech").start()
 
+    def _cancel_recording(self):
+        """A closed bubble drops an unfinished hold: stop the recorder and delete its clip, without transcribing it.
+
+        Without this the release watcher keeps polling a dead bubble and transcribes the clip into it later.
+        """
+        self._voice_release_watcher.stop()
+        self._voice_mouse_down = False
+        if self._recording is None:
+            return
+        recorder, path = self._recording, self._record_path
+        self._recording, self._record_path = None, None
+        recorder.stop()
+        try:
+            os.remove(path)
+        except OSError:
+            pass
+
+    def close(self):
+        self._cancel_recording()
+        return super().close()
+
     def _voice_mouse_released(self):
         """The mouse button went up while the bubble had moved the mic out from under the pointer: end the hold."""
         if QApplication.mouseButtons() & Qt.LeftButton:
