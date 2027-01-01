@@ -210,6 +210,9 @@ PRE_FINISH_CHECKLIST = (
 )
 # Above this fill, build() first drops the lowest-scored memories instead of waiting for a summary.
 TRIM_FILL = 0.9
+REINJECT_MARKER = "Re-injected last read file after summary:"
+REINJECT_HEAD = 1024  # bytes of the last-read file kept when re-injecting it after a summary
+REINJECT_TAIL = 1024  # bytes from the end, so a long file keeps both ends verbatim
 RESULT_KEEP = 6  # tool results from earlier turns offered to the next request
 RESULT_SHARE = 0.3  # of the room left after the pinned prefix; older results shrink to stubs beyond it
 CACHE_IDLE_SECONDS = 3900  # past the 5-minute cache lifetime; stubbing older results waits for this idle gap
@@ -966,6 +969,41 @@ def snapshot_tool_results(store) -> list[dict]:
     return [dict(row) for row in rows] if isinstance(rows, list) else []
 
 
+def _last_read_block(store, workspace: str | None = None) -> str:
+    """The head and tail of the most recently read file, re-read from disk after a summary.
+
+    Only when a summary exists and `last_read` still names a regular file, so a short session
+    never sees it and a deleted file adds nothing. Bounded to REINJECT_HEAD + REINJECT_TAIL
+    bytes: a long file keeps both ends verbatim and the middle is left to a fresh read."""
+    import os
+
+    try:
+        if not store.summary:
+            return ""
+        path = store.get("last_read")
+    except Exception:
+        return ""
+    if not path:
+        return ""
+    candidate = os.path.expanduser(str(path))
+    if not os.path.isabs(candidate) and workspace and os.path.isfile(os.path.join(workspace, candidate)):
+        candidate = os.path.join(workspace, candidate)
+    try:
+        if not os.path.isfile(candidate):
+            return ""
+        size = os.path.getsize(candidate)
+        with open(candidate, "rb") as fh:
+            if size <= REINJECT_HEAD + REINJECT_TAIL:
+                body = fh.read().decode(errors="replace")
+            else:
+                head = fh.read(REINJECT_HEAD).decode(errors="replace")
+                fh.seek(max(0, size - REINJECT_TAIL))
+                body = head + "\n…\n" + fh.read(REINJECT_TAIL).decode(errors="replace")
+    except OSError:
+        return ""
+    return f"{REINJECT_MARKER} {candidate}\n{body}"
+
+
 def build(store, bot: str, model_window: int = 0, model=None, workspace: str | None = None,
           tools: list[dict] | None = None, cached: bool = True,
           fill_ratio_value: float | None = None, tail: list[dict] | None = None) -> list[dict]:
@@ -1036,6 +1074,11 @@ def build(store, bot: str, model_window: int = 0, model=None, workspace: str | N
         _anchor_date(messages)
     _append_pre_finish_checklist(messages, store, fill_ratio_value)
     tail_start = len(messages)
+    reinjected = _last_read_block(store, workspace)
+    if reinjected:
+        # Right before the per-turn tail, after the cache boundary: the bytes can change
+        # when the file is edited, so the block is never marked for the prefix cache.
+        messages.append({"role": "system", "text": reinjected, "cache": False})
     if tail_names:
         # Before add_tail, so the reminder stays the last message.
         messages.append({"role": "user", "text": "Available tools: " + ", ".join(tail_names)})
