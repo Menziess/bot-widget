@@ -128,11 +128,20 @@ class WriteBatch(unittest.IsolatedAsyncioTestCase):
         self.assertIn("declined", results[1].lower())
 
     def test_write_and_edit_descriptions_say_independent_writes_may_share_a_step(self):
-        """Should tell the model independent writes can share a step, still confirming each."""
+        """Should tell the model independent writes to different files go in one step,
+        and consecutive writes to the same file share one confirm (not one per write)."""
         descriptions = {tool.name: tool.description
                         for tool in workspace_builtins(self.workspace, EditStore())}
-        self.assertIn("Batch writes; each confirms.", descriptions["write_file"])
-        self.assertIn("Batch writes; each confirms.", descriptions["edit"])
+        for name in ("write_file", "edit"):
+            description = descriptions[name]
+            self.assertIn("Independent", description)
+            self.assertIn("different files", description)
+            self.assertIn("one step", description)
+            self.assertIn("one confirm", description)
+            self.assertNotIn("each confirms", description)
+            self.assertLessEqual(len(description), 80)
+        self.assertIn("same one confirm", descriptions["write_file"])
+        self.assertIn("same file one confirm", descriptions["edit"])
 
 
 if __name__ == "__main__":

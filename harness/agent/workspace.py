@@ -1444,7 +1444,7 @@ def workspace_builtins(workspace: str, edit: EditStore, store=None) -> list[Tool
               "properties": {"name": {"type": "string"}, "path": {"type": "string"}, "limit": {"type": "integer"}},
               "required": ["name"]},
              lambda a: find_files(workspace, a["name"], int(a.get("limit") or 50), str(a.get("path") or ""))),
-        Tool("write_file", "Write exactly as given, newline-ended, any folder. Batch writes; each confirms.",
+        Tool("write_file", "Write exactly, newline. Independent, different files one step; same one confirm.",
              {"type": "object",
               "properties": {
                   "path": {"type": "string"},
@@ -1453,7 +1453,7 @@ def workspace_builtins(workspace: str, edit: EditStore, store=None) -> list[Tool
               "required": ["path", "content"]},
              lambda a: edit.write(workspace, a["path"], lambda: _ws_write(workspace, a["path"], a["content"])),
              writes=True),
-        Tool("edit", "Edit exact text, any folder; returns diff. Batch writes; each confirms.",
+        Tool("edit", "Edit exact text. Independent, different files one step; same file one confirm.",
              {"type": "object",
               "properties": {
                   "path": {"type": "string"},
