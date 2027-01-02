@@ -65,12 +65,14 @@ from harness.agent.turn import (
 )
 from harness.agent.workspace import (
     _diff_text,
+    _is_secret_path,
     _real_path,
     _segment_read_only,
     compute_edit,
     outside_workspace,
     prefix_matches,
     project_root,
+    replace_once,
     shell_refused,
     shell_segments,
     shell_texts,
@@ -1983,14 +1985,29 @@ class LeanAgent:
             if item.get("cache_key"):
                 seen_cache_keys[item["cache_key"]] = item["result"]
 
-        # 5) Execute writes serially, checking "stop when good enough".
-        for item in writes:
+        # 5) Execute writes serially, checking "stop when good enough". Consecutive
+        # write_file/edit calls to the same path share one confirm, in order.
+        index = 0
+        while index < len(writes):
+            item = writes[index]
             if item.get("deduped"):
+                index += 1
                 continue  # dedup already handled
+            group = self._consecutive_write_batch(writes, index)
+            group_ok = len(group) > 1
+            for member in group:
+                if not await self._should_write(session_id, store, member["call"]):
+                    group_ok = False
+                    break
+            if group_ok:
+                if await self._try_batch_writes(session_id, store, group):
+                    index += len(group)
+                    continue
             if not await self._should_write(session_id, store, item["call"]):
                 item["result"] = ("Skipping write: the preceding read of this path failed or was denied.")
-                continue
-            item["result"] = await self._use_tool(session_id, store, item["call"])
+            else:
+                item["result"] = await self._use_tool(session_id, store, item["call"])
+            index += 1
 
         # 6) Restore original order.
         results = []
@@ -2007,6 +2024,120 @@ class LeanAgent:
                     break
 
         return results
+
+    @staticmethod
+    def _call_arguments(call: dict) -> dict | None:
+        try:
+            arguments = json.loads(repair_json((call.get("function") or {}).get("arguments") or "{}"))
+        except json.JSONDecodeError:
+            return None
+        return arguments if isinstance(arguments, dict) else None
+
+    def _consecutive_write_batch(self, writes: list, index: int) -> list:
+        """Consecutive write_file/edit items from *index* that share one real path."""
+        workspace = getattr(self.tools, "workspace", "") or ""
+        first = writes[index]["call"]
+        first_name = (first.get("function") or {}).get("name") or ""
+        first_args = self._call_arguments(first)
+        if first_name not in ("write_file", "edit") or not first_args or not first_args.get("path"):
+            return []
+        try:
+            target = _real_path(workspace, str(first_args["path"]))
+        except Exception:
+            return []
+        group = [writes[index]]
+        for item in writes[index + 1:]:
+            name = (item["call"].get("function") or {}).get("name") or ""
+            args = self._call_arguments(item["call"])
+            if name not in ("write_file", "edit") or not args or not args.get("path"):
+                break
+            try:
+                if _real_path(workspace, str(args["path"])) != target:
+                    break
+            except Exception:
+                break
+            group.append(item)
+        return group
+
+    async def _try_batch_writes(self, session_id: str, store: SessionStore, group: list) -> bool:
+        """One confirm for a batch of write_file/edit calls to one path, listing every hunk.
+
+        Returns False when the calls must run individually instead: diff mode is not 'ask', a
+        saved rule already allows one of them, or a preview hunk does not apply in order."""
+        workspace = getattr(self.tools, "workspace", "") or ""
+        if self.diff_edit_mode != "ask":
+            return False
+        parsed = []
+        for item in group:
+            name = (item["call"].get("function") or {}).get("name") or ""
+            arguments = self._call_arguments(item["call"])
+            tool = self.tools.find(name)
+            if tool is None or arguments is None or not arguments.get("path"):
+                return False
+            verdict = self._verdict(name, arguments)
+            remembered = verdict is True or getattr(self.tools, "permission", "ask") == "allow_all"
+            if remembered:
+                return False
+            parsed.append((item, name, arguments, tool, verdict is False))
+        path = str(parsed[0][2]["path"])
+        real = _real_path(workspace, path)
+        if _is_secret_path(real):
+            return False
+        try:
+            with open(real, errors="replace") as fh:
+                current = fh.read()
+        except OSError:
+            current = ""
+        hunks = []
+        for _item, name, arguments, _tool, _denied in parsed:
+            if name == "edit":
+                try:
+                    after = replace_once(current, str(arguments.get("old_string", "")),
+                                         str(arguments.get("new_string", "")),
+                                         bool(arguments.get("replace_all")))
+                except ToolError:
+                    return False
+            else:
+                after = str(arguments.get("content", ""))
+            hunks.append(f"{name} {path}:\n{_diff_text(path, current, after)}")
+            current = after
+        for item, name, arguments, _tool, _denied in parsed:
+            await self._tool_call(session_id, item["call"]["id"], tool_title(name, arguments),
+                                  "pending", "in_progress")
+        rules, saves = [], []
+        for _item, name, arguments, _tool, denied in parsed:
+            item_rules, save = self._always(name, arguments, no=denied)
+            rules.extend(rule for rule in item_rules if rule not in rules)
+            if save is not None:
+                saves.append(save)
+        outside = outside_workspace(workspace, path)
+        title = f"{parsed[0][1]} {path} ({len(parsed)} changes)" + (" (outside the workspace)" if outside else "")
+        choice = await self._ask_choice(session_id, parsed[0][0]["call"]["id"], title,
+                                       ", ".join(rules), diff="\n\n".join(hunks))
+        if choice not in ("allow", "allow_always"):
+            for item, name, _arguments, _tool, _denied in parsed:
+                await self._tool_call(session_id, item["call"]["id"], title, "completed", "failed")
+                item["result"] = self._not_done(store, name, choice, item["call"]["id"])
+            return True
+        if choice == "allow_always":
+            for save in saves:
+                save()
+        else:
+            for _item, name, arguments, _tool, _denied in parsed:
+                self._remember(name, arguments)
+        for item, name, arguments, tool, _denied in parsed:
+            await self._begin_self_edit(name, arguments, workspace)
+            try:
+                result = await self._run_tool(session_id, tool, arguments)
+            except ToolError as error:
+                await self._tool_call(session_id, item["call"]["id"], title, "completed", "failed")
+                item["result"] = self._note_tool(store, name, f"failed: {error}",
+                                                 _failure_description(name, str(error)), item["call"]["id"])
+                continue
+            await self._tool_call(session_id, item["call"]["id"], title, "completed", "completed")
+            self.tools.mark_used(name)
+            item["result"] = self._note_tool(store, name, "ok", result, item["call"]["id"])
+        return True
 
     async def _should_write(self, session_id: str, store: SessionStore, call: dict) -> bool:
         """Skip a write when an earlier read of the same path failed or was denied.
